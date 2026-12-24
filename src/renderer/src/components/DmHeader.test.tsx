@@ -61,7 +61,7 @@ describe('DmHeader', () => {
     expect(onSetTableMode).toHaveBeenCalledWith('vtt')
   })
 
-  it('shows VTT mode as current and that the remote table is not hosted', () => {
+  it('shows VTT mode as current for laptop browser seats', () => {
     render(
       <DmHeader
         campaign={campaign}
@@ -74,7 +74,7 @@ describe('DmHeader', () => {
     )
     expect(screen.getByRole('radio', { name: 'VTT mode' }).getAttribute('aria-checked')).toBe('true')
     expect(screen.getByRole('radio', { name: 'Table mode' }).getAttribute('aria-checked')).toBe('false')
-    expect(screen.getByText(/VTT mode · remote table not hosted/)).toBeTruthy()
+    expect(screen.getByText(/VTT mode · laptop browser seats/)).toBeTruthy()
   })
 
   it('shows a placeholder when no campaign is open', () => {
