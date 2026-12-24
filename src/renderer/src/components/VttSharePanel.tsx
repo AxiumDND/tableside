@@ -8,7 +8,8 @@ export default function VttSharePanel({
   onRotateLink,
   onKick,
   onRemove,
-  onResetPassword
+  onResetPassword,
+  onAssignToken
 }: {
   state?: VttHostState
   onShare?: () => void
@@ -18,7 +19,9 @@ export default function VttSharePanel({
   onKick?: (id: string) => void
   onRemove?: (id: string) => void
   onResetPassword?: (id: string) => void
+  onAssignToken?: (id: string, tokenId: string | null) => void
 }) {
+  const pcTokens = (state.mapTokens ?? []).filter((token) => token.kind === 'pc')
   return (
     <section
       aria-label="Remote table"
@@ -98,7 +101,28 @@ export default function VttSharePanel({
                   <td className="py-1 pr-3">{seat.characterName}</td>
                   <td className="py-1 pr-3">{seat.username}</td>
                   <td className="py-1 pr-3">{seatStatusLabel(seat.status)}</td>
-                  <td className="py-1 pr-3 text-muted">{seat.tokenLabel}</td>
+                  <td className="py-1 pr-3">
+                    <label className="sr-only" htmlFor={`assign-${seat.id}`}>
+                      Assign token for {seat.characterName}
+                    </label>
+                    <select
+                      id={`assign-${seat.id}`}
+                      aria-label={`Assign token for ${seat.characterName}`}
+                      className="rounded border border-line bg-ink px-1 py-0.5 text-[11px]"
+                      value={seat.assignedTokenId ?? ''}
+                      disabled={!state.sharing || pcTokens.length === 0}
+                      onChange={(event) =>
+                        onAssignToken?.(seat.id, event.target.value ? event.target.value : null)
+                      }
+                    >
+                      <option value="">Unassigned</option>
+                      {pcTokens.map((token) => (
+                        <option key={token.id} value={token.id}>
+                          {token.label}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
                   <td className="py-1">
                     <div className="flex flex-wrap gap-1">
                       <button
@@ -131,8 +155,8 @@ export default function VttSharePanel({
           </table>
         )}
         <p className="mt-1 text-[11px] text-muted">
-          Map sync and token moves are not in this build. Token stays Unassigned until the DM can
-          assign one.
+          Show a battle map to players, then assign each signed-in seat a PC token. Players can move
+          only that token. They cannot paint fog.
         </p>
       </div>
     </section>

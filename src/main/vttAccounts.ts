@@ -25,6 +25,9 @@ export type StoredAccount = {
   kicked: boolean
   createdAt: string
   lastSeenAt: string | null
+  assignedTokenId: string | null
+  assignedTokenLabel: string | null
+  assignedMapPath: string | null
 }
 
 export type AccountFile = {
@@ -105,7 +108,13 @@ function normalizeAccount(raw: unknown): StoredAccount | null {
     passwordResetRequired: row.passwordResetRequired === true || !row.passwordHash,
     kicked: row.kicked === true,
     createdAt: typeof row.createdAt === 'string' ? row.createdAt : nowIso(),
-    lastSeenAt: typeof row.lastSeenAt === 'string' ? row.lastSeenAt : null
+    lastSeenAt: typeof row.lastSeenAt === 'string' ? row.lastSeenAt : null,
+    assignedTokenId: typeof row.assignedTokenId === 'string' && row.assignedTokenId.trim() ? row.assignedTokenId.trim() : null,
+    assignedTokenLabel:
+      typeof row.assignedTokenLabel === 'string' && row.assignedTokenLabel.trim()
+        ? row.assignedTokenLabel.trim()
+        : null,
+    assignedMapPath: typeof row.assignedMapPath === 'string' && row.assignedMapPath.trim() ? row.assignedMapPath.trim() : null
   }
 }
 
@@ -153,7 +162,8 @@ export function publicSeat(account: StoredAccount, signedIn: boolean): VttPublic
     username: account.username,
     characterName: account.characterName,
     status,
-    tokenLabel: 'Unassigned',
+    tokenLabel: account.assignedTokenLabel || 'Unassigned',
+    assignedTokenId: account.assignedTokenId,
     lastSeenAt: account.lastSeenAt
   }
 }
@@ -189,7 +199,10 @@ export async function registerAccount(
     passwordResetRequired: false,
     kicked: false,
     createdAt: nowIso(),
-    lastSeenAt: nowIso()
+    lastSeenAt: nowIso(),
+    assignedTokenId: null,
+    assignedTokenLabel: null,
+    assignedMapPath: null
   }
   file.accounts.push(account)
   return { ok: true, account }
@@ -268,6 +281,32 @@ export function kickAccount(account: StoredAccount): void {
 
 export function clearKicks(file: AccountFile): void {
   for (const account of file.accounts) account.kicked = false
+}
+
+export function assignAccountToken(
+  file: AccountFile,
+  accountId: string,
+  token: { id: string; label: string; mapPath: string } | null
+): StoredAccount | null {
+  const account = findAccountById(file, accountId)
+  if (!account) return null
+  if (!token) {
+    account.assignedTokenId = null
+    account.assignedTokenLabel = null
+    account.assignedMapPath = null
+    return account
+  }
+  for (const other of file.accounts) {
+    if (other.id !== accountId && other.assignedTokenId === token.id && other.assignedMapPath === token.mapPath) {
+      other.assignedTokenId = null
+      other.assignedTokenLabel = null
+      other.assignedMapPath = null
+    }
+  }
+  account.assignedTokenId = token.id
+  account.assignedTokenLabel = token.label
+  account.assignedMapPath = token.mapPath
+  return account
 }
 
 export function removeAccount(file: AccountFile, id: string): boolean {
