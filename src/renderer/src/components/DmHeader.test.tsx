@@ -38,6 +38,43 @@ describe('DmHeader', () => {
     expect(screen.queryByRole('button', { name: 'Tools' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Hide sidebar' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Show right panel' })).toBeNull()
+    expect(screen.getByRole('radio', { name: 'Table mode' }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByRole('radio', { name: 'VTT mode' }).getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByText(/second-monitor player view/)).toBeTruthy()
+  })
+
+  it('switches night mode from the header control', async () => {
+    const user = userEvent.setup()
+    const onSetTableMode = vi.fn()
+    render(
+      <DmHeader
+        campaign={campaign}
+        rightPanel={null}
+        combatCount={0}
+        mixerActive={false}
+        tableMode="table"
+        onSetTableMode={onSetTableMode}
+        {...noopHandlers}
+      />
+    )
+    await user.click(screen.getByRole('radio', { name: 'VTT mode' }))
+    expect(onSetTableMode).toHaveBeenCalledWith('vtt')
+  })
+
+  it('shows VTT mode as current and that the remote table is not hosted', () => {
+    render(
+      <DmHeader
+        campaign={campaign}
+        rightPanel={null}
+        combatCount={0}
+        mixerActive={false}
+        tableMode="vtt"
+        {...noopHandlers}
+      />
+    )
+    expect(screen.getByRole('radio', { name: 'VTT mode' }).getAttribute('aria-checked')).toBe('true')
+    expect(screen.getByRole('radio', { name: 'Table mode' }).getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByText(/VTT mode · remote table not hosted/)).toBeTruthy()
   })
 
   it('shows a placeholder when no campaign is open', () => {
