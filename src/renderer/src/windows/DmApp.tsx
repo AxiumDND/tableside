@@ -217,6 +217,9 @@ export default function DmApp() {
     const stopPlayerWindow = window.tabledm.onPlayerWindow?.(setPlayerWindowOpen)
     const stopUpdate = window.tabledm.onAppUpdate(setUpdateNotice)
     const stopVtt = window.tabledm.onVttState(setVttState)
+    const stopVttMap = window.tabledm.onVttMapNoteChanged?.(() => {
+      setNoteReloadToken((n) => n + 1)
+    })
     const stopDisplays = window.tabledm.onDisplaysChanged((screens) => {
       setDisplays(screens)
       setPlayerDisplayId((current) =>
@@ -229,6 +232,7 @@ export default function DmApp() {
       stopPlayerWindow?.()
       stopUpdate()
       stopVtt()
+      stopVttMap?.()
       stopDisplays()
     }
   }, [refresh, setPlayer])
@@ -474,6 +478,9 @@ export default function DmApp() {
           }}
           onResetPassword={(id) => {
             void window.tabledm.resetVttPassword(id).then(setVttState)
+          }}
+          onAssignToken={(id, tokenId) => {
+            void window.tabledm.assignVttToken(id, tokenId).then(setVttState)
           }}
         />
       ) : null}

@@ -1,4 +1,4 @@
-/** Password-login remote table. Map sync and token moves are a later slice. */
+/** Password-login remote table with shared map, fog, tokens, and assigned moves. */
 
 export const VTT_MAX_SEATS = 6
 export const VTT_MIN_PASSWORD_LENGTH = 8
@@ -19,8 +19,15 @@ export type VttPublicSeat = {
   username: string
   characterName: string
   status: VttSeatStatus
-  tokenLabel: 'Unassigned'
+  tokenLabel: string
+  assignedTokenId: string | null
   lastSeenAt: string | null
+}
+
+export type VttMapTokenOption = {
+  id: string
+  label: string
+  kind: 'pc' | 'npc' | 'monster'
 }
 
 export type VttHostState = {
@@ -32,9 +39,41 @@ export type VttHostState = {
   setupNote: string
   seats: VttPublicSeat[]
   seatCap: number
+  mapTokens: VttMapTokenOption[]
 }
 
 export type VttPlayerSession = {
+  username: string
+  characterName: string
+}
+
+export type VttTableToken = {
+  id: string
+  x: number
+  y: number
+  size: number
+  label: string
+  kind: 'pc' | 'npc' | 'monster'
+  imageUrl: string | null
+  overlayTags?: { label: string; tone?: 'blood' | 'muted' }[]
+  space?: string
+}
+
+export type VttTableSnapshot = {
+  view: 'idle' | 'art' | 'map'
+  title: string
+  imageUrl: string | null
+  artFixed: boolean
+  camera: { zoom: number; centerX: number; centerY: number } | null
+  fog: string
+  fogSize: number
+  tokens: VttTableToken[]
+  pins: { id: string; x: number; y: number; label: string }[]
+  tokenScale: number
+  gridX: number
+  gridY: number
+  mapAspect: number
+  assignedTokenId: string | null
   username: string
   characterName: string
 }
@@ -52,7 +91,8 @@ export function emptyVttHostState(): VttHostState {
     tableLink: null,
     setupNote: VTT_SETUP_NOTE,
     seats: [],
-    seatCap: VTT_MAX_SEATS
+    seatCap: VTT_MAX_SEATS,
+    mapTokens: []
   }
 }
 
@@ -108,4 +148,20 @@ export function seatStatusLabel(status: VttSeatStatus): string {
   if (status === 'kicked') return 'Kicked'
   if (status === 'reset') return 'Password reset'
   return 'Account created'
+}
+
+export function parseTokenMove(raw: {
+  tokenId?: unknown
+  x?: unknown
+  y?: unknown
+}): FieldResult<{ tokenId: string; x: number; y: number }> {
+  if (typeof raw.tokenId !== 'string' || !raw.tokenId.trim()) {
+    return { ok: false, error: 'Move your assigned token.' }
+  }
+  const x = typeof raw.x === 'number' ? raw.x : Number(raw.x)
+  const y = typeof raw.y === 'number' ? raw.y : Number(raw.y)
+  if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    return { ok: false, error: 'Token position is not valid.' }
+  }
+  return { ok: true, value: { tokenId: raw.tokenId.trim(), x, y } }
 }
