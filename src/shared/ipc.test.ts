@@ -111,7 +111,9 @@ describe('IPC channels', () => {
       vttKickSeat: 'vtt:kick-seat',
       vttRemoveSeat: 'vtt:remove-seat',
       vttResetPassword: 'vtt:reset-password',
-      vttState: 'vtt:state'
+      vttAssignToken: 'vtt:assign-token',
+      vttState: 'vtt:state',
+      vttMapNoteChanged: 'vtt:map-note-changed'
     })
   })
 })

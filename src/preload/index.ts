@@ -289,10 +289,17 @@ const api = {
   kickVttSeat: (id: string): Promise<VttHostState> => ipcRenderer.invoke(IPC.vttKickSeat, id),
   removeVttSeat: (id: string): Promise<VttHostState> => ipcRenderer.invoke(IPC.vttRemoveSeat, id),
   resetVttPassword: (id: string): Promise<VttHostState> => ipcRenderer.invoke(IPC.vttResetPassword, id),
+  assignVttToken: (id: string, tokenId: string | null): Promise<VttHostState> =>
+    ipcRenderer.invoke(IPC.vttAssignToken, { id, tokenId }),
   onVttState: (callback: (state: VttHostState) => void) => {
     const listener = (_event: unknown, state: VttHostState) => callback(state)
     ipcRenderer.on(IPC.vttState, listener)
     return () => ipcRenderer.removeListener(IPC.vttState, listener)
+  },
+  onVttMapNoteChanged: (callback: () => void) => {
+    const listener = () => callback()
+    ipcRenderer.on(IPC.vttMapNoteChanged, listener)
+    return () => ipcRenderer.removeListener(IPC.vttMapNoteChanged, listener)
   }
 }
 

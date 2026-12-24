@@ -300,7 +300,7 @@ app.whenReady().then(async () => {
     }
   })
 
-  configureVttRuntime({ getDmWindow: () => dmWindow })
+  configureVttRuntime({ getDmWindow: () => dmWindow, getCampaignFolder: () => campaignFolder })
   registerIpc()
 
   const settings = await readSettings()

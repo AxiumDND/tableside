@@ -12,6 +12,7 @@ const sharing: VttHostState = {
   hostStatus: 'Sharing',
   hostDetail: 'Players open the one table link in a laptop browser and sign in with a Tableside password.',
   tableLink: 'https://127.0.0.1:17443/t/abc123',
+  mapTokens: [{ id: 'nessa', label: 'Nessa Pike', kind: 'pc' }],
   seats: [
     {
       id: 'seat-1',
@@ -19,6 +20,7 @@ const sharing: VttHostState = {
       characterName: 'Sister Vale',
       status: 'signed-in',
       tokenLabel: 'Unassigned',
+      assignedTokenId: null,
       lastSeenAt: null
     }
   ]
@@ -45,22 +47,26 @@ describe('VttSharePanel', () => {
     const onKick = vi.fn()
     const onRemove = vi.fn()
     const onResetPassword = vi.fn()
+    const onAssignToken = vi.fn()
     render(
       <VttSharePanel
         state={sharing}
         onKick={onKick}
         onRemove={onRemove}
         onResetPassword={onResetPassword}
+        onAssignToken={onAssignToken}
       />
     )
     expect(screen.getByText('https://127.0.0.1:17443/t/abc123')).toBeTruthy()
     expect(screen.getByText('Sister Vale')).toBeTruthy()
     expect(screen.getByText('mira')).toBeTruthy()
     expect(screen.getByText('Signed in')).toBeTruthy()
-    expect(screen.getByText('Unassigned')).toBeTruthy()
+    expect(screen.getByLabelText('Assign token for Sister Vale')).toBeTruthy()
+    await user.selectOptions(screen.getByLabelText('Assign token for Sister Vale'), 'nessa')
     await user.click(screen.getByRole('button', { name: 'Kick' }))
     await user.click(screen.getByRole('button', { name: 'Reset password' }))
     await user.click(screen.getByRole('button', { name: 'Remove seat' }))
+    expect(onAssignToken).toHaveBeenCalledWith('seat-1', 'nessa')
     expect(onKick).toHaveBeenCalledWith('seat-1')
     expect(onResetPassword).toHaveBeenCalledWith('seat-1')
     expect(onRemove).toHaveBeenCalledWith('seat-1')

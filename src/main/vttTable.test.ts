@@ -1,9 +1,16 @@
-import { mkdtemp, readFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { request as httpsRequest } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { emptyPlayerState, type PlayerState } from '../shared/types'
+import { extractMapNote } from '../shared/mapNoteFence'
 import { createVttTable, type VttTable } from './vttTable'
+
+const PNG_1X1 = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64'
+)
 
 type JsonResult = {
   status: number
@@ -59,15 +66,27 @@ function requestJson(
   })
 }
 
-function requestText(port: number, path: string): Promise<{ status: number; body: string }> {
+function requestText(
+  port: number,
+  path: string,
+  cookie?: string | null
+): Promise<{ status: number; body: string; bytes: Buffer }> {
   return new Promise((resolve, reject) => {
     const req = httpsRequest(
-      { host: '127.0.0.1', port, path, method: 'GET', rejectUnauthorized: false },
+      {
+        host: '127.0.0.1',
+        port,
+        path,
+        method: 'GET',
+        rejectUnauthorized: false,
+        headers: cookie ? { Cookie: cookie } : {}
+      },
       (res) => {
         const chunks: Buffer[] = []
         res.on('data', (chunk) => chunks.push(chunk as Buffer))
         res.on('end', () => {
-          resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') })
+          const bytes = Buffer.concat(chunks)
+          resolve({ status: res.statusCode ?? 0, body: bytes.toString('utf8'), bytes })
         })
       }
     )
@@ -101,7 +120,7 @@ describe('VTT local host login', () => {
     const page = await requestText(address.port, `/t/${code}`)
     expect(page.status).toBe(200)
     expect(page.body).toContain('Create account')
-    expect(page.body).toContain('Map sync and token moves come next')
+    expect(page.body).toContain('The DM has not shared a map')
 
     const created = await requestJson(address.port, 'POST', '/api/register', {
       code,
@@ -211,5 +230,179 @@ describe('VTT local host login', () => {
 
     await table.removeSeat(seatId)
     expect(table.getState().seats).toEqual([])
+  })
+})
+
+describe('VTT shared map and token moves', () => {
+  let table: VttTable | null = null
+
+  afterEach(async () => {
+    await table?.stop()
+    table = null
+  })
+
+  it('shows the shared map to signed-in players and lets a seat move only its assigned token', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'tableside-vtt-map-'))
+    const campaign = join(dir, 'campaign')
+    await mkdir(join(campaign, 'Maps', 'Art'), { recursive: true })
+    await writeFile(join(campaign, 'Maps', 'Art', 'cave.png'), PNG_1X1)
+    await writeFile(
+      join(campaign, 'Maps', 'Cave.md'),
+      `# Cave
+
+\`\`\`map
+image: cave.png
+pins: []
+tokens:
+  - id: nessa
+    kind: pc
+    source: Party/PC — Nessa Pike.md
+    x: 0.25
+    y: 0.25
+    label: Nessa Pike
+  - id: bren
+    kind: pc
+    source: Party/PC — Bren Oak.md
+    x: 0.75
+    y: 0.75
+    label: Bren Oak
+  - id: cultist
+    kind: monster
+    x: 0.5
+    y: 0.5
+    label: Cultist
+tokenScale: 0.05
+pinsLocked: true
+fogSize: 8
+fog: AQ==
+\`\`\`
+`,
+      'utf8'
+    )
+
+    let player: PlayerState = {
+      ...emptyPlayerState(),
+      imageSrc: 'tabledm://file/?path=Maps%2FArt%2Fcave.png',
+      imageTitle: 'Cave',
+      mapView: {
+        zoom: 1,
+        centerX: 0.5,
+        centerY: 0.5,
+        fog: 'AQ==',
+        fogSize: 8,
+        tokens: [
+          { id: 'nessa', x: 0.25, y: 0.25, size: 0.05, label: 'Nessa Pike', kind: 'pc', imageSrc: null },
+          { id: 'bren', x: 0.75, y: 0.75, size: 0.05, label: 'Bren Oak', kind: 'pc', imageSrc: null },
+          { id: 'cultist', x: 0.5, y: 0.5, size: 0.05, label: 'Cultist', kind: 'monster', imageSrc: null }
+        ]
+      }
+    }
+
+    table = createVttTable({
+      dataDir: dir,
+      port: 0,
+      bindHost: '127.0.0.1',
+      advertiseHost: '127.0.0.1',
+      getCampaignFolder: () => campaign,
+      getPlayerState: () => player,
+      setPlayerState: (next) => {
+        player = next
+      }
+    })
+    const shared = await table.share()
+    const address = table.address()
+    if (!address || !shared.tableLink) throw new Error('host did not start')
+    const code = shared.tableLink.split('/t/')[1] ?? ''
+
+    const blocked = await requestJson(address.port, 'GET', '/api/table')
+    expect(blocked.status).toBe(401)
+
+    const mira = await requestJson(address.port, 'POST', '/api/register', {
+      code,
+      username: 'mira',
+      password: 'longenough',
+      confirmPassword: 'longenough',
+      characterName: 'Sister Vale'
+    })
+    const rowan = await requestJson(address.port, 'POST', '/api/register', {
+      code,
+      username: 'rowan',
+      password: 'longenough',
+      confirmPassword: 'longenough',
+      characterName: 'Oak'
+    })
+    expect(mira.status).toBe(200)
+    expect(rowan.status).toBe(200)
+
+    const picture = await requestText(address.port, '/api/asset/picture', mira.cookie)
+    expect(picture.status).toBe(200)
+    expect(picture.bytes.subarray(0, 8).equals(PNG_1X1.subarray(0, 8))).toBe(true)
+
+    const seen = await requestJson(address.port, 'GET', '/api/table', undefined, mira.cookie)
+    expect(seen.status).toBe(200)
+    expect(seen.body.view).toBe('map')
+    expect(seen.body.fog).toBe('AQ==')
+    expect(seen.body.assignedTokenId).toBeNull()
+    expect(Array.isArray(seen.body.tokens) && (seen.body.tokens as { id: string }[]).map((token) => token.id)).toEqual([
+      'nessa',
+      'bren',
+      'cultist'
+    ])
+
+    const seatId = table.getState().seats.find((seat) => seat.username === 'mira')?.id
+    if (!seatId) throw new Error('missing mira')
+    await table.assignToken(seatId, 'nessa')
+    expect(table.getState().seats.find((seat) => seat.username === 'mira')?.tokenLabel).toBe('Nessa Pike')
+
+    const stolen = await requestJson(
+      address.port,
+      'POST',
+      '/api/token-move',
+      { tokenId: 'cultist', x: 0.2, y: 0.2 },
+      mira.cookie
+    )
+    expect(stolen.status).toBe(403)
+
+    const otherPc = await requestJson(
+      address.port,
+      'POST',
+      '/api/token-move',
+      { tokenId: 'bren', x: 0.2, y: 0.2 },
+      mira.cookie
+    )
+    expect(otherPc.status).toBe(403)
+
+    const fog = await requestJson(address.port, 'POST', '/api/fog', { fog: '' }, mira.cookie)
+    expect(fog.status).toBe(403)
+
+    const moved = await requestJson(
+      address.port,
+      'POST',
+      '/api/token-move',
+      { tokenId: 'nessa', x: 0.12, y: 0.11 },
+      mira.cookie
+    )
+    expect(moved.status).toBe(200)
+    const nessa = (moved.body.tokens as { id: string; x: number; y: number }[]).find((token) => token.id === 'nessa')
+    expect(nessa?.x).toBeCloseTo(0.125)
+    expect(nessa?.y).toBeCloseTo(0.125)
+    expect(player.mapView?.tokens?.find((token) => token.id === 'nessa')?.x).toBeCloseTo(0.125)
+
+    const saved = extractMapNote(await readFile(join(campaign, 'Maps', 'Cave.md'), 'utf8'))
+    expect(saved?.tokens.find((token) => token.id === 'nessa')?.x).toBeCloseTo(0.125)
+
+    const otherSeat = await requestJson(address.port, 'GET', '/api/table', undefined, rowan.cookie)
+    const otherNessa = (otherSeat.body.tokens as { id: string; x: number }[]).find((token) => token.id === 'nessa')
+    expect(otherNessa?.x).toBeCloseTo(0.125)
+
+    player = {
+      ...player,
+      mapView: null,
+      imageSrc: 'tabledm://file/?path=Maps%2FArt%2Fcave.png',
+      imageTitle: 'Portrait'
+    }
+    const art = await requestJson(address.port, 'GET', '/api/table', undefined, mira.cookie)
+    expect(art.body.view).toBe('art')
+    expect(art.body.artFixed).toBe(true)
   })
 })

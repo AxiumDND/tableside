@@ -5,6 +5,7 @@ import {
   getVttState,
   kickVttSeat,
   removeVttSeat,
+  assignVttToken,
   resetVttPassword,
   rotateVttLink,
   shareVttTable,
@@ -20,4 +21,9 @@ export function registerVttIpc(): void {
   ipcMain.handle(IPC.vttKickSeat, (_e, id: unknown) => kickVttSeat(String(id ?? '')))
   ipcMain.handle(IPC.vttRemoveSeat, (_e, id: unknown) => removeVttSeat(String(id ?? '')))
   ipcMain.handle(IPC.vttResetPassword, (_e, id: unknown) => resetVttPassword(String(id ?? '')))
+  ipcMain.handle(IPC.vttAssignToken, (_e, payload: unknown) => {
+    const row = payload && typeof payload === 'object' ? (payload as { id?: unknown; tokenId?: unknown }) : {}
+    const tokenId = typeof row.tokenId === 'string' && row.tokenId.trim() ? row.tokenId.trim() : null
+    return assignVttToken(String(row.id ?? ''), tokenId)
+  })
 }

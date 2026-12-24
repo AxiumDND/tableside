@@ -1,17 +1,24 @@
 import { randomBytes } from 'node:crypto'
+import { createReadStream, existsSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createServer, type Server } from 'node:https'
 import { networkInterfaces } from 'node:os'
+import type { PlayerMapView, PlayerState } from '../shared/types'
+import { emptyPlayerState } from '../shared/types'
 import {
   VTT_DEFAULT_PORT,
   VTT_MAX_SEATS,
   VTT_SESSION_COOKIE,
   VTT_SETUP_NOTE,
   emptyVttHostState,
+  parseTokenMove,
   type VttHostState,
-  type VttPlayerSession
+  type VttMapTokenOption,
+  type VttPlayerSession,
+  type VttTableSnapshot
 } from '../shared/vtt'
 import {
+  assignAccountToken,
   clearKicks,
   createAccountStore,
   findAccountById,
@@ -28,6 +35,14 @@ import {
   type AccountStore,
   type StoredAccount
 } from './vttAccounts'
+import {
+  findLiveMapNote,
+  mapAspectForNote,
+  mimeForPath,
+  persistAssignedTokenMove,
+  resolveTabledmFile,
+  type LiveMapNote
+} from './vttCampaign'
 import { vttPlayerPageHtml } from './vttPlayerPage'
 import { loadOrCreateLocalCert } from './vttTls'
 
@@ -39,6 +54,11 @@ export type VttTableOptions = {
   bindHost?: string
   advertiseHost?: string
   onChange?: () => void
+  getCampaignFolder?: () => string | null
+  getPlayerState?: () => PlayerState
+  setPlayerState?: (next: PlayerState) => void
+  onMapNoteWritten?: (path: string) => void
+  resolveBundledAsset?: (src: string) => string | null
 }
 
 type Session = {
@@ -56,6 +76,8 @@ export type VttTable = {
   kickSeat: (id: string) => Promise<VttHostState>
   removeSeat: (id: string) => Promise<VttHostState>
   resetPassword: (id: string) => Promise<VttHostState>
+  assignToken: (id: string, tokenId: string | null) => Promise<VttHostState>
+  refreshLiveMap: () => Promise<void>
   address: () => { port: number; host: string } | null
 }
 
@@ -136,6 +158,19 @@ function cookieHeader(token: string | null): string {
   return `${VTT_SESSION_COOKIE}=${encodeURIComponent(token)}; HttpOnly; Secure; SameSite=Lax; Path=/`
 }
 
+function sendFile(res: ServerResponse, path: string): void {
+  if (!existsSync(path)) {
+    send(res, 404, { error: 'Not found.' })
+    return
+  }
+  res.writeHead(200, {
+    'Content-Type': mimeForPath(path),
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff'
+  })
+  createReadStream(path).pipe(res)
+}
+
 export function createVttTable(options: VttTableOptions): VttTable {
   const store: AccountStore = createAccountStore(options.dataDir)
   const bindHost = options.bindHost ?? '0.0.0.0'
@@ -146,6 +181,8 @@ export function createVttTable(options: VttTableOptions): VttTable {
   let server: Server | null = null
   let boundPort = 0
   const sessions = new Map<string, Session>()
+  let liveMap: LiveMapNote | null = null
+  let mapAspect = 1
 
   async function persist(): Promise<void> {
     await store.save(file)
@@ -162,6 +199,22 @@ export function createVttTable(options: VttTableOptions): VttTable {
     loaded = true
   }
 
+  function playerState(): PlayerState {
+    return options.getPlayerState?.() ?? emptyPlayerState()
+  }
+
+  async function refreshLiveMap(): Promise<void> {
+    const folder = options.getCampaignFolder?.() ?? null
+    const state = playerState()
+    if (!folder || !state.imageSrc || !state.mapView) {
+      liveMap = null
+      mapAspect = 1
+      return
+    }
+    liveMap = await findLiveMapNote(folder, state.imageSrc)
+    mapAspect = liveMap ? await mapAspectForNote(folder, liveMap) : 1
+  }
+
   function signedInIds(): Set<string> {
     return new Set([...sessions.values()].map((session) => session.accountId))
   }
@@ -172,8 +225,15 @@ export function createVttTable(options: VttTableOptions): VttTable {
     return `https://${host}:${boundPort}/t/${file.tableCode}`
   }
 
+  function mapTokens(): VttMapTokenOption[] {
+    const view = playerState().mapView
+    if (!view?.tokens) return []
+    return view.tokens.map((token) => ({ id: token.id, label: token.label, kind: token.kind }))
+  }
+
   function getState(): VttHostState {
-    if (!server) return { ...emptyVttHostState(), seats: publicSeats(file, new Set()) }
+    const tokens = mapTokens()
+    if (!server) return { ...emptyVttHostState(), seats: publicSeats(file, new Set()), mapTokens: tokens }
     const link = tableLink()
     return {
       listening: true,
@@ -185,7 +245,8 @@ export function createVttTable(options: VttTableOptions): VttTable {
       tableLink: link,
       setupNote: VTT_SETUP_NOTE,
       seats: publicSeats(file, signedInIds()),
-      seatCap: VTT_MAX_SEATS
+      seatCap: VTT_MAX_SEATS,
+      mapTokens: tokens
     }
   }
 
@@ -229,6 +290,147 @@ export function createVttTable(options: VttTableOptions): VttTable {
     if (sharing) return false
     send(res, 403, { error: 'The DM has not opened the table.' })
     return true
+  }
+
+  function assetUrl(kind: 'picture' | 'token', id?: string): string {
+    if (kind === 'picture') return '/api/asset/picture'
+    return `/api/asset/token/${encodeURIComponent(id ?? '')}`
+  }
+
+  function assignedOnLiveMap(account: StoredAccount): string | null {
+    if (!account.assignedTokenId) return null
+    if (liveMap && account.assignedMapPath && account.assignedMapPath !== liveMap.path) return null
+    const tokens = playerState().mapView?.tokens ?? liveMap?.data.tokens ?? []
+    return tokens.some((token) => token.id === account.assignedTokenId) ? account.assignedTokenId : null
+  }
+
+  function snapshotFor(account: StoredAccount): VttTableSnapshot {
+    const state = playerState()
+    const view = state.mapView
+    const assignedTokenId = assignedOnLiveMap(account)
+    if (state.imageSrc && view) {
+      return {
+        view: 'map',
+        title: state.imageTitle || 'Map',
+        imageUrl: assetUrl('picture'),
+        artFixed: false,
+        camera: { zoom: view.zoom, centerX: view.centerX, centerY: view.centerY },
+        fog: view.fog ?? '',
+        fogSize: view.fogSize || 96,
+        tokens: (view.tokens ?? []).map((token) => ({
+          id: token.id,
+          x: token.x,
+          y: token.y,
+          size: token.size,
+          label:
+            assignedTokenId === token.id
+              ? account.characterName
+              : token.label,
+          kind: token.kind,
+          imageUrl: token.imageSrc ? assetUrl('token', token.id) : null,
+          overlayTags: token.overlayTags,
+          space: liveMap?.data.tokens.find((item) => item.id === token.id)?.space
+        })),
+        pins: view.pins ?? [],
+        tokenScale: liveMap?.data.tokenScale ?? 0.05,
+        gridX: liveMap?.data.gridX ?? 0,
+        gridY: liveMap?.data.gridY ?? 0,
+        mapAspect,
+        assignedTokenId,
+        username: account.username,
+        characterName: account.characterName
+      }
+    }
+    if (state.imageSrc) {
+      return {
+        view: 'art',
+        title: state.imageTitle || 'Art',
+        imageUrl: assetUrl('picture'),
+        artFixed: true,
+        camera: null,
+        fog: '',
+        fogSize: 96,
+        tokens: [],
+        pins: [],
+        tokenScale: 0.05,
+        gridX: 0,
+        gridY: 0,
+        mapAspect: 1,
+        assignedTokenId,
+        username: account.username,
+        characterName: account.characterName
+      }
+    }
+    return {
+      view: 'idle',
+      title: '',
+      imageUrl: null,
+      artFixed: true,
+      camera: null,
+      fog: '',
+      fogSize: 96,
+      tokens: [],
+      pins: [],
+      tokenScale: 0.05,
+      gridX: 0,
+      gridY: 0,
+      mapAspect: 1,
+      assignedTokenId,
+      username: account.username,
+      characterName: account.characterName
+    }
+  }
+
+  function allowedAsset(kind: 'picture' | 'token', tokenId?: string): string | null {
+    const folder = options.getCampaignFolder?.() ?? null
+    const state = playerState()
+    if (kind === 'picture') {
+      return resolveTabledmFile(folder, state.imageSrc, options.resolveBundledAsset)
+    }
+    const token = state.mapView?.tokens?.find((item) => item.id === tokenId)
+    return resolveTabledmFile(folder, token?.imageSrc, options.resolveBundledAsset)
+  }
+
+  async function applyTokenMove(
+    account: StoredAccount,
+    tokenId: string,
+    x: number,
+    y: number
+  ): Promise<{ ok: true; snapshot: VttTableSnapshot } | { ok: false; status: number; error: string }> {
+    if (!account.assignedTokenId || account.assignedTokenId !== tokenId) {
+      return { ok: false, status: 403, error: 'You can move only the token the DM assigned to you.' }
+    }
+    const folder = options.getCampaignFolder?.() ?? null
+    if (!folder) return { ok: false, status: 409, error: 'No campaign is open.' }
+    await refreshLiveMap()
+    if (!liveMap) return { ok: false, status: 409, error: 'The DM has not shared a map.' }
+    if (account.assignedMapPath && account.assignedMapPath !== liveMap.path) {
+      return { ok: false, status: 403, error: 'You can move only the token the DM assigned to you.' }
+    }
+    const current = liveMap.data.tokens.find((token) => token.id === tokenId)
+    if (!current) return { ok: false, status: 404, error: 'That token is not on this map.' }
+    const saved = await persistAssignedTokenMove({
+      campaignFolder: folder,
+      mapPath: liveMap.path,
+      tokenId,
+      x,
+      y
+    })
+    if (!saved) return { ok: false, status: 404, error: 'That token is not on this map.' }
+    liveMap = { ...liveMap, markdown: saved.markdown, data: saved.data }
+    const state = playerState()
+    if (state.mapView) {
+      const nextView: PlayerMapView = {
+        ...state.mapView,
+        tokens: (state.mapView.tokens ?? []).map((token) =>
+          token.id === tokenId ? { ...token, x: saved.token.x, y: saved.token.y } : token
+        )
+      }
+      options.setPlayerState?.({ ...state, mapView: nextView })
+    }
+    options.onMapNoteWritten?.(liveMap.path)
+    notify()
+    return { ok: true, snapshot: snapshotFor(account) }
   }
 
   async function handleApi(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
@@ -355,6 +557,84 @@ export function createVttTable(options: VttTableOptions): VttTable {
       return
     }
 
+    if (req.method === 'GET' && url.pathname === '/api/table') {
+      if (rejectClosed(res)) return
+      const account = sessionAccount(req)
+      if (!account) {
+        send(res, 401, { error: 'Sign in with your username and password.' })
+        return
+      }
+      await refreshLiveMap()
+      send(res, 200, snapshotFor(account))
+      return
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/asset/picture') {
+      if (rejectClosed(res)) return
+      const account = sessionAccount(req)
+      if (!account) {
+        send(res, 401, { error: 'Sign in with your username and password.' })
+        return
+      }
+      const path = allowedAsset('picture')
+      if (!path) {
+        send(res, 404, { error: 'Not found.' })
+        return
+      }
+      sendFile(res, path)
+      return
+    }
+
+    const tokenAsset = /^\/api\/asset\/token\/([^/]+)$/.exec(url.pathname)
+    if (req.method === 'GET' && tokenAsset) {
+      if (rejectClosed(res)) return
+      const account = sessionAccount(req)
+      if (!account) {
+        send(res, 401, { error: 'Sign in with your username and password.' })
+        return
+      }
+      const path = allowedAsset('token', decodeURIComponent(tokenAsset[1] ?? ''))
+      if (!path) {
+        send(res, 404, { error: 'Not found.' })
+        return
+      }
+      sendFile(res, path)
+      return
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/token-move') {
+      if (rejectClosed(res)) return
+      const account = sessionAccount(req)
+      if (!account) {
+        send(res, 401, { error: 'Sign in with your username and password.' })
+        return
+      }
+      const body = await readJson(req)
+      const parsed = parseTokenMove(body)
+      if (!parsed.ok) {
+        send(res, 400, { error: parsed.error })
+        return
+      }
+      const moved = await applyTokenMove(account, parsed.value.tokenId, parsed.value.x, parsed.value.y)
+      if (!moved.ok) {
+        send(res, moved.status, { error: moved.error })
+        return
+      }
+      send(res, 200, moved.snapshot)
+      return
+    }
+
+    if (req.method === 'POST' && (url.pathname === '/api/fog' || url.pathname === '/api/token-claim')) {
+      if (rejectClosed(res)) return
+      const account = sessionAccount(req)
+      if (!account) {
+        send(res, 401, { error: 'Sign in with your username and password.' })
+        return
+      }
+      send(res, 403, { error: 'Players cannot paint fog or claim a token.' })
+      return
+    }
+
     send(res, 404, { error: 'Not found.' })
   }
 
@@ -423,6 +703,7 @@ export function createVttTable(options: VttTableOptions): VttTable {
       await ensureLoaded()
       await listen()
       sharing = true
+      await refreshLiveMap()
       return getState()
     },
     async endShare() {
@@ -473,6 +754,21 @@ export function createVttTable(options: VttTableOptions): VttTable {
       }
       return getState()
     },
+    async assignToken(id: string, tokenId: string | null) {
+      await ensureLoaded()
+      await refreshLiveMap()
+      if (!tokenId) {
+        assignAccountToken(file, id, null)
+        await persist()
+        return getState()
+      }
+      const token = mapTokens().find((item) => item.id === tokenId && item.kind === 'pc')
+      if (!token || !liveMap) return getState()
+      assignAccountToken(file, id, { id: token.id, label: token.label, mapPath: liveMap.path })
+      await persist()
+      return getState()
+    },
+    refreshLiveMap,
     address() {
       if (!server) return null
       return { port: boundPort, host: advertiseAddress(options.advertiseHost) }
