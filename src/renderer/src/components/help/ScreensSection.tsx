@@ -10,8 +10,9 @@ export function ScreensSection() {
             Header: campaign name, <strong>Table mode</strong> / <strong>VTT mode</strong>, Campaign, Combat, Music,{' '}
             <strong>Help & settings</strong>. Campaign look lives under Settings (also on <Code>Start Here</Code>).
             DM-only — the player TV stays black. <strong>Table mode</strong> is the default in-person night: this
-            console and the local player TV. <strong>VTT mode</strong> is the remote-table path and shows host status
-            and the table link area. This build does not yet host a player site, so remote join is not available.
+            console and the local player TV. <strong>VTT mode</strong> can <strong>Share table</strong>: this PC serves a
+            local player site and one table link. Players choose a username and password, set a character name, and sign
+            in later with that username. Map sync and token moves are not in this build. Internet setup is not verified.
           </>,
           <>
             Left: <strong>Players see</strong> preview, file tree, dice tray — open by default. The left panel icon

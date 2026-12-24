@@ -110,10 +110,22 @@ vi.mock('./bookLibrary', () => ({
   openBooksFolder: vi.fn()
 }))
 
+vi.mock('./vttRuntime', () => ({
+  getVttState: vi.fn(async () => ({ listening: false })),
+  shareVttTable: vi.fn(async () => ({ listening: true })),
+  endVttShare: vi.fn(async () => ({ sharing: false })),
+  stopVttHost: vi.fn(async () => ({ listening: false })),
+  rotateVttLink: vi.fn(async () => ({ listening: true })),
+  kickVttSeat: vi.fn(async () => ({ listening: true })),
+  removeVttSeat: vi.fn(async () => ({ listening: true })),
+  resetVttPassword: vi.fn(async () => ({ listening: true }))
+}))
+
 import { registerAppIpc } from './registerAppIpc'
 import { registerCampaignIpc } from './registerCampaignIpc'
 import { registerMixerIpc } from './registerMixerIpc'
 import { registerPlayerIpc } from './registerPlayerIpc'
+import { registerVttIpc } from './registerVttIpc'
 
 function invoke(channel: string, ...args: unknown[]): unknown {
   const handler = ipc.handles.get(channel)
@@ -135,6 +147,7 @@ describe('main IPC registration', () => {
       setCampaignFolder: vi.fn(async () => null),
       showOpenDialog: vi.fn(async () => ({ canceled: true, filePaths: [] }))
     })
+    registerVttIpc()
   })
 
   afterEach(() => {
@@ -148,7 +161,8 @@ describe('main IPC registration', () => {
       IPC.appUpdate,
       IPC.playerWindow,
       IPC.playerState,
-      IPC.mixerState
+      IPC.mixerState,
+      IPC.vttState
     ])
     const updater = new Set<string>([IPC.appCheckUpdate, IPC.appStartUpdate, IPC.appDismissUpdate])
     for (const channel of Object.values(IPC)) {
