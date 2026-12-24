@@ -359,6 +359,8 @@ export interface AppSettings {
   updateChannel?: 'stable' | 'beta'
   /** Percent inset around Show to players stills (0–20). Default 4. Maps stay edge-to-edge. */
   playerImagePadPct?: number
+  /** Last DM night type. Default Table mode (in-person laptop + TV). */
+  tableMode?: 'table' | 'vtt'
 }
 
 /** Optional image when creating a map or sheet note. */

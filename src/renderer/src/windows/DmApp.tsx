@@ -34,6 +34,8 @@ import QuickLinksBar from '../components/QuickLinksBar'
 import ToolsPanel from '../components/ToolsPanel'
 import { adjacentCampaignFile, canonicalFolder } from '../../../shared/campaignLayout'
 import { asRightPanelId, asToolsTabId, type RightPanelId, type ToolsTabId } from '../../../shared/rightPanel'
+import { parseTableMode, type TableMode } from '../../../shared/tableMode'
+import VttSharePanel from '../components/VttSharePanel'
 import { enrichNpcSheet } from '../lib/npcCreate'
 import type { NpcQuickCreateInput } from '../components/NpcPanel'
 import { usePlayerPlayback } from '../hooks/usePlayerPlayback'
@@ -142,6 +144,7 @@ export default function DmApp() {
   const [theme, setTheme] = useState<ThemeId>('classic')
   const [playerWindowOpen, setPlayerWindowOpen] = useState(false)
   const [recentCampaigns, setRecentCampaigns] = useState<RecentCampaign[]>([])
+  const [tableMode, setTableMode] = useState<TableMode>('table')
   const [updateNotice, setUpdateNotice] = useState<AppUpdateNotice | null>(null)
   const skipRestoredCombatShow = useRef(true)
   const prevBoxOfDoomRef = useRef(player.boxOfDoom)
@@ -172,6 +175,7 @@ export default function DmApp() {
     setTheme(nextTheme)
     applyThemeToDocument(nextTheme)
     setRecentCampaigns(prefs.recentCampaigns ?? [])
+    setTableMode(parseTableMode(prefs.tableMode))
     const restoredPanel = asRightPanelId(prefs.rightPanel)
     setRightPanel(restoredPanel)
     setLastRightPanel(asRightPanelId(prefs.lastRightPanel) ?? restoredPanel ?? 'combat')
@@ -419,6 +423,11 @@ export default function DmApp() {
         onOpenCampaign={openFolder}
         recentCampaigns={recentCampaigns}
         onOpenRecent={(folder) => void openRecent(folder)}
+        tableMode={tableMode}
+        onSetTableMode={(next) => {
+          setTableMode(next)
+          void window.tabledm.saveSettings({ tableMode: next })
+        }}
         onToggleCombat={() => changeRightPanel((open) => (open === 'combat' ? null : 'combat'))}
         onToggleMusic={() => {
           changeRightPanel((open) => (open === 'music' ? null : 'music'))
@@ -426,6 +435,7 @@ export default function DmApp() {
         }}
         onToggleHelp={() => changeRightPanel((open) => (open === 'help' ? null : 'help'))}
       />
+      {tableMode === 'vtt' ? <VttSharePanel /> : null}
       <QuickLinksBar
         notes={campaign ? flattenNotes(campaign.tree) : []}
         images={campaign ? flattenImages(campaign.tree) : []}
