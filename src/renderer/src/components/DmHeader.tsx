@@ -1,5 +1,6 @@
 import type { CampaignInfo, RecentCampaign } from '../../../shared/types'
 import { getSystemPack } from '../../../shared/systemPack'
+import { TABLE_MODES, tableModeLabel, type TableMode } from '../../../shared/tableMode'
 import { APP_NAME, APP_VERSION } from '../../../shared/version'
 import appIcon from '../assets/icon.png'
 import RecentCampaignMenu from './RecentCampaignMenu'
@@ -12,23 +13,32 @@ function buttonClass(active: boolean): string {
   }`
 }
 
+function modeButtonClass(active: boolean): string {
+  return `rounded px-2 py-0.5 text-[11px] ${
+    active ? 'bg-amber font-semibold text-on-amber' : 'text-muted hover:text-parchment'
+  }`
+}
+
 export default function DmHeader({
   campaign,
   rightPanel,
   combatCount,
   mixerActive,
+  tableMode = 'table',
   recentCampaigns = [],
   onNewCampaign,
   onOpenCampaign,
   onOpenRecent,
   onToggleCombat,
   onToggleMusic,
-  onToggleHelp
+  onToggleHelp,
+  onSetTableMode
 }: {
   campaign: CampaignInfo | null
   rightPanel: RightPanel
   combatCount: number
   mixerActive: boolean
+  tableMode?: TableMode
   recentCampaigns?: RecentCampaign[]
   onNewCampaign: () => void
   onOpenCampaign: () => void
@@ -36,7 +46,10 @@ export default function DmHeader({
   onToggleCombat: () => void
   onToggleMusic: () => void
   onToggleHelp: () => void
+  onSetTableMode?: (mode: TableMode) => void
 }) {
+  const tablePath =
+    tableMode === 'vtt' ? 'VTT mode · remote table not hosted' : 'second-monitor player view'
   return (
     <header className="flex items-center gap-3 border-b border-line bg-panel px-4 py-2">
       <div>
@@ -49,9 +62,30 @@ export default function DmHeader({
         </div>
         <div className="text-[11px] text-muted">
           {campaign
-            ? `${getSystemPack(campaign.system).shortLabel} · second-monitor player view`
-            : 'Table tool · second-monitor player view'}
+            ? `${getSystemPack(campaign.system).shortLabel} · ${tablePath}`
+            : `Table tool · ${tablePath}`}
         </div>
+      </div>
+      <div
+        role="radiogroup"
+        aria-label="Night mode"
+        className="flex shrink-0 rounded border border-line p-0.5"
+      >
+        {TABLE_MODES.map((mode) => {
+          const selected = tableMode === mode
+          return (
+            <button
+              key={mode}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              onClick={() => onSetTableMode?.(mode)}
+              className={modeButtonClass(selected)}
+            >
+              {tableModeLabel(mode)}
+            </button>
+          )
+        })}
       </div>
       <div className="ml-4 min-w-0 flex-1">
         <div className="truncate text-sm">{campaign?.name ?? 'No campaign open'}</div>

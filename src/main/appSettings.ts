@@ -7,6 +7,7 @@ import { emptySettings } from '../shared/types'
 import { parseUpdateChannel, type UpdateChannel } from '../shared/updateChannel'
 import { parseDiceLookPresetId } from '../shared/diceLookPreset'
 import { clampPlayerImagePadPct } from '../shared/playerImagePad'
+import { parseTableMode } from '../shared/tableMode'
 import { ensureBooksHome } from './bookLibrary'
 import { ensureConvertGuide, revealConvertGuide } from './convertGuide'
 
@@ -89,7 +90,8 @@ function normalizeSettings(raw: AppSettings): AppSettings {
     playerImagePadPct:
       raw.playerImagePadPct == null ? undefined : clampPlayerImagePadPct(raw.playerImagePadPct),
     diceLookPreset:
-      raw.diceLookPreset == null ? undefined : parseDiceLookPresetId(raw.diceLookPreset)
+      raw.diceLookPreset == null ? undefined : parseDiceLookPresetId(raw.diceLookPreset),
+    tableMode: raw.tableMode == null ? undefined : parseTableMode(raw.tableMode)
   }
 }
 
@@ -120,6 +122,9 @@ export async function patchSettings(partial: AppSettings): Promise<AppSettings> 
   }
   if (partial.diceLookPreset !== undefined) {
     next.diceLookPreset = parseDiceLookPresetId(partial.diceLookPreset)
+  }
+  if (partial.tableMode !== undefined) {
+    next.tableMode = parseTableMode(partial.tableMode)
   }
   await writeSettings(next)
   if (partial.theme !== undefined) deps.onThemeChanged?.(settings.theme)

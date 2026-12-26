@@ -6,11 +6,13 @@ How the DM console and player window work during a session. **New to Tableside?*
 
 | Area | Role |
 | --- | --- |
-| Header | Campaign name, **Campaign** menu (recents + Open / New), Combat / Music / Help & settings |
+| Header | Campaign name, **Table mode** / **VTT mode**, **Campaign** menu (recents + Open / New), Combat / Music / Help & settings |
 | Quick links | Strip under the header: left/right panel glyphs, **Party**, **NPCs** (show portrait on the TV), **Conditions**, **Skills**, **Lookup**, **Prep** (NPC / Links), **Table** (Dice / Timer / Improvise), **Calendar**. The calendar can hide; **Show to players** is a sun / moon mark on the TV, not the clock. |
 | Left column | Mini **Players see** preview, campaign file tree, dice tray |
 | Center | Open note, image, PDF, or audio preview |
 | Right (optional) | Combat tracker, Music mixer, a Quick-bar tool page (Lookup, NPC, Improvise, Dice, Timer, Links), or Help & settings |
+
+**Table mode** is the default. It is the in-person night below: this console plus the local player TV. **VTT mode** is the remote-table path. It shows host status and the table link area. This build does not yet host a player site or accept remote logins. Switching back to Table mode hides that remote strip. The last chosen mode is remembered.
 
 Two Electron windows open: the DM console, and a fullscreen **player** window on a second monitor. **Close** on the Players see preview shuts the player window so you can use the TV for something else. Pick a monitor or **Show to players** to open it again. **Theme** is a campaign setting (Classic fantasy, Light, Sci-fi, Vampire, Cyberpunk, Digital rain): New campaign asks for it, Open applies `campaign.json`, and you can change it from **Help & settings** or **Start Here**. Sci-fi can turn on **Hologram portraits** for party, NPC, beast, and gear art. Digital rain can turn on **Falling code** in the file list and notes. The player TV stays black.
 

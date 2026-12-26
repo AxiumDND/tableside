@@ -7,8 +7,11 @@ export function ScreensSection() {
       <Ul
         items={[
           <>
-            Header: campaign name, New / Open, Combat, Music, <strong>Help & settings</strong>. Campaign look lives
-            under Settings (also on <Code>Start Here</Code>). DM-only — the player TV stays black.
+            Header: campaign name, <strong>Table mode</strong> / <strong>VTT mode</strong>, Campaign, Combat, Music,{' '}
+            <strong>Help & settings</strong>. Campaign look lives under Settings (also on <Code>Start Here</Code>).
+            DM-only — the player TV stays black. <strong>Table mode</strong> is the default in-person night: this
+            console and the local player TV. <strong>VTT mode</strong> is the remote-table path and shows host status
+            and the table link area. This build does not yet host a player site, so remote join is not available.
           </>,
           <>
             Left: <strong>Players see</strong> preview, file tree, dice tray — open by default. The left panel icon
