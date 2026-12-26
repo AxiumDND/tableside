@@ -118,7 +118,8 @@ vi.mock('./vttRuntime', () => ({
   rotateVttLink: vi.fn(async () => ({ listening: true })),
   kickVttSeat: vi.fn(async () => ({ listening: true })),
   removeVttSeat: vi.fn(async () => ({ listening: true })),
-  resetVttPassword: vi.fn(async () => ({ listening: true }))
+  resetVttPassword: vi.fn(async () => ({ listening: true })),
+  assignVttToken: vi.fn(async () => ({ listening: true }))
 }))
 
 import { registerAppIpc } from './registerAppIpc'
@@ -162,7 +163,8 @@ describe('main IPC registration', () => {
       IPC.playerWindow,
       IPC.playerState,
       IPC.mixerState,
-      IPC.vttState
+      IPC.vttState,
+      IPC.vttMapNoteChanged
     ])
     const updater = new Set<string>([IPC.appCheckUpdate, IPC.appStartUpdate, IPC.appDismissUpdate])
     for (const channel of Object.values(IPC)) {

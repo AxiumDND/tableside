@@ -52,6 +52,11 @@ let playerScaleRetries = 0
 let playerWindowWarmup = true
 const programmaticPlayerCloses = new WeakSet<BrowserWindow>()
 let playerState: PlayerState = emptyPlayerState()
+let playerStateListener: (() => void) | null = null
+
+export function setPlayerStateListener(listener: (() => void) | null): void {
+  playerStateListener = listener
+}
 let crawlStopTimer: ReturnType<typeof setTimeout> | null = null
 let legendStopTimer: ReturnType<typeof setTimeout> | null = null
 let crawlPromoteTimer: ReturnType<typeof setTimeout> | null = null
@@ -329,6 +334,7 @@ export function sendMixerStateToPlayer(state: MixerState): void {
 export function sendPlayerState(): void {
   playerWindow?.webContents.send(IPC.playerState, playerState)
   deps.getDmWindow()?.webContents.send(IPC.playerState, playerState)
+  playerStateListener?.()
 }
 
 export function listDisplays(): DisplayInfo[] {

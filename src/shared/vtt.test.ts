@@ -3,6 +3,7 @@ import {
   emptyVttHostState,
   parseCharacterName,
   parsePassword,
+  parseTokenMove,
   parseUsername,
   passwordsMatch,
   usernameKey
@@ -34,5 +35,14 @@ describe('VTT login fields', () => {
     expect(state.tableLink).toBeNull()
     expect(state.hostStatus).toBe('Off')
     expect(state.setupNote).toMatch(/not verified/)
+    expect(state.mapTokens).toEqual([])
+  })
+
+  it('accepts a token move payload and rejects a missing token', () => {
+    expect(parseTokenMove({ tokenId: 'nessa', x: 0.2, y: 0.3 })).toEqual({
+      ok: true,
+      value: { tokenId: 'nessa', x: 0.2, y: 0.3 }
+    })
+    expect(parseTokenMove({ x: 0.2, y: 0.3 }).ok).toBe(false)
   })
 })
