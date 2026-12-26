@@ -49,6 +49,8 @@ import { registerAppIpc } from './registerAppIpc'
 import { registerCampaignIpc } from './registerCampaignIpc'
 import { registerMixerIpc } from './registerMixerIpc'
 import { registerPlayerIpc } from './registerPlayerIpc'
+import { registerVttIpc } from './registerVttIpc'
+import { configureVttRuntime, stopVttHost } from './vttRuntime'
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -245,6 +247,7 @@ function registerIpc(): void {
   })
   registerPlayerIpc()
   registerMixerIpc({ getCampaignFolder: () => campaignFolder })
+  registerVttIpc()
   registerCampaignIpc({
     getCampaignFolder: () => campaignFolder,
     setCampaignFolder,
@@ -297,6 +300,7 @@ app.whenReady().then(async () => {
     }
   })
 
+  configureVttRuntime({ getDmWindow: () => dmWindow })
   registerIpc()
 
   const settings = await readSettings()
@@ -346,6 +350,10 @@ app.whenReady().then(async () => {
       syncPlayerWindow()
     }
   })
+})
+
+app.on('before-quit', () => {
+  void stopVttHost()
 })
 
 app.on('window-all-closed', () => {

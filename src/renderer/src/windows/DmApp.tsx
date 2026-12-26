@@ -35,6 +35,7 @@ import ToolsPanel from '../components/ToolsPanel'
 import { adjacentCampaignFile, canonicalFolder } from '../../../shared/campaignLayout'
 import { asRightPanelId, asToolsTabId, type RightPanelId, type ToolsTabId } from '../../../shared/rightPanel'
 import { parseTableMode, type TableMode } from '../../../shared/tableMode'
+import { emptyVttHostState, type VttHostState } from '../../../shared/vtt'
 import VttSharePanel from '../components/VttSharePanel'
 import { enrichNpcSheet } from '../lib/npcCreate'
 import type { NpcQuickCreateInput } from '../components/NpcPanel'
@@ -145,6 +146,7 @@ export default function DmApp() {
   const [playerWindowOpen, setPlayerWindowOpen] = useState(false)
   const [recentCampaigns, setRecentCampaigns] = useState<RecentCampaign[]>([])
   const [tableMode, setTableMode] = useState<TableMode>('table')
+  const [vttState, setVttState] = useState<VttHostState>(emptyVttHostState())
   const [updateNotice, setUpdateNotice] = useState<AppUpdateNotice | null>(null)
   const skipRestoredCombatShow = useRef(true)
   const prevBoxOfDoomRef = useRef(player.boxOfDoom)
@@ -175,7 +177,13 @@ export default function DmApp() {
     setTheme(nextTheme)
     applyThemeToDocument(nextTheme)
     setRecentCampaigns(prefs.recentCampaigns ?? [])
-    setTableMode(parseTableMode(prefs.tableMode))
+    const nextMode = parseTableMode(prefs.tableMode)
+    setTableMode(nextMode)
+    if (nextMode === 'vtt') {
+      void window.tabledm.getVttState().then(setVttState)
+    } else {
+      setVttState(emptyVttHostState())
+    }
     const restoredPanel = asRightPanelId(prefs.rightPanel)
     setRightPanel(restoredPanel)
     setLastRightPanel(asRightPanelId(prefs.lastRightPanel) ?? restoredPanel ?? 'combat')
@@ -208,6 +216,7 @@ export default function DmApp() {
     const stopMixer = window.tabledm.onMixerState(setMixer)
     const stopPlayerWindow = window.tabledm.onPlayerWindow?.(setPlayerWindowOpen)
     const stopUpdate = window.tabledm.onAppUpdate(setUpdateNotice)
+    const stopVtt = window.tabledm.onVttState(setVttState)
     const stopDisplays = window.tabledm.onDisplaysChanged((screens) => {
       setDisplays(screens)
       setPlayerDisplayId((current) =>
@@ -219,6 +228,7 @@ export default function DmApp() {
       stopMixer()
       stopPlayerWindow?.()
       stopUpdate()
+      stopVtt()
       stopDisplays()
     }
   }, [refresh, setPlayer])
@@ -427,6 +437,12 @@ export default function DmApp() {
         onSetTableMode={(next) => {
           setTableMode(next)
           void window.tabledm.saveSettings({ tableMode: next })
+          if (next === 'table') {
+            setVttState(emptyVttHostState())
+            void window.tabledm.stopVttHost()
+          } else {
+            void window.tabledm.getVttState().then(setVttState)
+          }
         }}
         onToggleCombat={() => changeRightPanel((open) => (open === 'combat' ? null : 'combat'))}
         onToggleMusic={() => {
@@ -435,7 +451,32 @@ export default function DmApp() {
         }}
         onToggleHelp={() => changeRightPanel((open) => (open === 'help' ? null : 'help'))}
       />
-      {tableMode === 'vtt' ? <VttSharePanel /> : null}
+      {tableMode === 'vtt' ? (
+        <VttSharePanel
+          state={vttState}
+          onShare={() => {
+            void window.tabledm.shareVttTable().then(setVttState)
+          }}
+          onEndShare={() => {
+            void window.tabledm.endVttShare().then(setVttState)
+          }}
+          onCopyLink={() => {
+            if (vttState.tableLink) void navigator.clipboard.writeText(vttState.tableLink)
+          }}
+          onRotateLink={() => {
+            void window.tabledm.rotateVttLink().then(setVttState)
+          }}
+          onKick={(id) => {
+            void window.tabledm.kickVttSeat(id).then(setVttState)
+          }}
+          onRemove={(id) => {
+            void window.tabledm.removeVttSeat(id).then(setVttState)
+          }}
+          onResetPassword={(id) => {
+            void window.tabledm.resetVttPassword(id).then(setVttState)
+          }}
+        />
+      ) : null}
       <QuickLinksBar
         notes={campaign ? flattenNotes(campaign.tree) : []}
         images={campaign ? flattenImages(campaign.tree) : []}

@@ -17,6 +17,7 @@ import type { SheetTemplateKind } from '../shared/sheetTemplates'
 import type { BookLibrary } from '../shared/books'
 import type { AppUpdateNotice } from '../shared/appUpdate'
 import type { CampaignCurrency } from '../shared/currencies'
+import type { VttHostState } from '../shared/vtt'
 import { IPC } from '../shared/ipc'
 
 const api = {
@@ -279,6 +280,19 @@ const api = {
     const listener = (_event: unknown, notice: AppUpdateNotice) => callback(notice)
     ipcRenderer.on(IPC.appUpdate, listener)
     return () => ipcRenderer.removeListener(IPC.appUpdate, listener)
+  },
+  getVttState: (): Promise<VttHostState> => ipcRenderer.invoke(IPC.vttGetState),
+  shareVttTable: (): Promise<VttHostState> => ipcRenderer.invoke(IPC.vttShare),
+  endVttShare: (): Promise<VttHostState> => ipcRenderer.invoke(IPC.vttEndShare),
+  stopVttHost: (): Promise<VttHostState> => ipcRenderer.invoke(IPC.vttStopHost),
+  rotateVttLink: (): Promise<VttHostState> => ipcRenderer.invoke(IPC.vttRotateLink),
+  kickVttSeat: (id: string): Promise<VttHostState> => ipcRenderer.invoke(IPC.vttKickSeat, id),
+  removeVttSeat: (id: string): Promise<VttHostState> => ipcRenderer.invoke(IPC.vttRemoveSeat, id),
+  resetVttPassword: (id: string): Promise<VttHostState> => ipcRenderer.invoke(IPC.vttResetPassword, id),
+  onVttState: (callback: (state: VttHostState) => void) => {
+    const listener = (_event: unknown, state: VttHostState) => callback(state)
+    ipcRenderer.on(IPC.vttState, listener)
+    return () => ipcRenderer.removeListener(IPC.vttState, listener)
   }
 }
 

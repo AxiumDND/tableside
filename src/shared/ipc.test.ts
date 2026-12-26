@@ -102,7 +102,16 @@ describe('IPC channels', () => {
       campaignDeleteFile: 'campaign:delete-file',
       campaignSaveToLibrary: 'campaign:save-to-library',
       booksLoad: 'books:load',
-      booksOpenFolder: 'books:open-folder'
+      booksOpenFolder: 'books:open-folder',
+      vttGetState: 'vtt:get-state',
+      vttShare: 'vtt:share',
+      vttEndShare: 'vtt:end-share',
+      vttStopHost: 'vtt:stop-host',
+      vttRotateLink: 'vtt:rotate-link',
+      vttKickSeat: 'vtt:kick-seat',
+      vttRemoveSeat: 'vtt:remove-seat',
+      vttResetPassword: 'vtt:reset-password',
+      vttState: 'vtt:state'
     })
   })
 })

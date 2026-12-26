@@ -37,7 +37,7 @@ With no campaign yet, Tableside copies **Greystead — The Pale Well** (a level-
 | Control | What it does |
 | --- | --- |
 | **Sample** | Open the bundled Greystead one-shot (empty start screen only) |
-| **Table mode / VTT mode** | Header switch. **Table mode** (default) is this in-person night. **VTT mode** shows host status and the table link area; this release does not host a remote player site. |
+| **Table mode / VTT mode** | Header switch. **Table mode** (default) is this in-person night. **VTT mode** can **Share table**: this PC serves a local player site and one table link. Players create a username and password, or sign in later. Map sync and token moves are not in this build. Internet port forward and the 5G check are not verified. |
 | **Campaign** | Menu: recent folders, then **Open campaign…** (any folder) or **New campaign…** (system, look, empty folder) |
 | **Quick links** | Strip under the header: sidebar glyphs, **Party**, **Conditions**, **Lookup**, **Prep**, **Table**, **Calendar** (hide when unused; optional sun / moon on the player TV) |
 
