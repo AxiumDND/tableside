@@ -28,7 +28,7 @@ User data stays in `%APPDATA%\Tableside` and `~/.config/Tableside`. The player c
 
 `TABLESIDE_USER_DATA` and `TABLESIDE_PLAYER_DATA` override those folders. Share table listens on port 443, and the table link is `https://<host>/t/<code>`. `TABLESIDE_PORT` can override that port for a local check. The player client trusts the house certificate on the DM PC.
 
-Local TV video playback uses `ffmpeg` on the DM PC. Packages are built with `cargo packager` from `native/apps/tableside` and `native/apps/tableside-player`. On Linux, `bash native/pack-linux.sh` builds the `.deb` and AppImage packages. Windows builds NSIS installers. Electron stays the installed table app until those Windows and Linux packages exist.
+Local TV video playback uses `ffmpeg` on the DM PC. Packages are built with `cargo packager` from `native/apps/tableside` and `native/apps/tableside-player`. On Linux, `bash native/pack-linux.sh` builds the `.deb` and AppImage packages. Windows builds NSIS installers. Electron stays the installed table app until a cutover release.
 
 The updater embeds the public key in `native/updater.pub`. Signed updates need `CARGO_PACKAGER_SIGN_PRIVATE_KEY` and `CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD` in GitHub Actions secrets. If those secrets are absent, packaging skips signing. This build checks for a signed native update and refuses an unsigned one. The private key is not stored in the repository.
 

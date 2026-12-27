@@ -323,6 +323,21 @@ impl PlayerApp {
                     }
                 }
             }
+            for pin in &snapshot.pins {
+                let center = Pos2::new(
+                    fitted.min.x + pin.x * fitted.width(),
+                    fitted.min.y + pin.y * fitted.height(),
+                );
+                ui.painter()
+                    .circle_filled(center, 7.0, Color32::from_rgb(0xE0, 0xC3, 0x6A));
+                ui.painter().text(
+                    center + Vec2::new(10.0, 0.0),
+                    egui::Align2::LEFT_CENTER,
+                    &pin.label,
+                    egui::FontId::proportional(14.0),
+                    Color32::from_rgb(0xE0, 0xC3, 0x6A),
+                );
+            }
             for token in &snapshot.tokens {
                 let center = Pos2::new(
                     fitted.min.x + token.x * fitted.width(),

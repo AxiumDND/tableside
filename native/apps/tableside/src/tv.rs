@@ -14,7 +14,7 @@ pub fn draw_tv(
     textures: &mut TextureCache,
     video_player: &mut VideoPlayer,
 ) {
-    let rect = ui.max_rect();
+    let rect = ui.max_rect().intersect(ui.clip_rect());
     ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
     if let Some(legend) = &player.legend {
         draw_legend(ui, legend);
@@ -335,62 +335,276 @@ fn draw_phone(
     campaign_folder: Option<&std::path::Path>,
     textures: &mut TextureCache,
 ) {
-    draw_card(ui, &phone.title, "Incoming call");
-    if let (Some(folder), Some(src), Some(rel)) = (
-        campaign_folder,
-        phone.photo_src.as_deref(),
-        phone.photo_src.as_deref().and_then(parse_tabledm_file),
-    ) {
-        let _ = src;
-        if let Some(tex) = textures.get(ui.ctx(), &folder.join(rel)) {
-            let fitted = fit(ui.max_rect().shrink(120.0), tex.size_vec2());
-            ui.painter().image(
-                tex.id(),
-                fitted,
-                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                Color32::WHITE,
-            );
-        }
+    let rect = ui.max_rect();
+    ui.painter()
+        .rect_filled(rect, 0.0, Color32::from_rgb(0x08, 0x08, 0x0C));
+    let phone_size = Vec2::new(
+        (rect.width() * 0.28).clamp(240.0, 360.0),
+        (rect.height() * 0.78).clamp(420.0, 640.0),
+    );
+    let body = Rect::from_center_size(rect.center(), phone_size);
+    ui.painter()
+        .rect_filled(body, 36.0, Color32::from_rgb(0x16, 0x16, 0x1C));
+    ui.painter().rect_stroke(
+        body,
+        36.0,
+        egui::Stroke::new(3.0, Color32::from_rgb(0x3A, 0x3A, 0x48)),
+        egui::StrokeKind::Outside,
+    );
+    let screen = body.shrink2(Vec2::new(16.0, 22.0));
+    ui.painter()
+        .rect_filled(screen, 26.0, Color32::from_rgb(0x0C, 0x10, 0x18));
+    ui.painter().rect_filled(
+        Rect::from_center_size(
+            Pos2::new(screen.center().x, screen.min.y + 16.0),
+            Vec2::new(72.0, 10.0),
+        ),
+        5.0,
+        Color32::from_rgb(0x22, 0x22, 0x2C),
+    );
+    ui.painter().text(
+        Pos2::new(screen.center().x, screen.min.y + 48.0),
+        egui::Align2::CENTER_CENTER,
+        "Incoming Call",
+        egui::FontId::proportional(16.0),
+        Color32::from_rgb(0xB8, 0xC4, 0xD8),
+    );
+    let avatar = Pos2::new(screen.center().x, screen.center().y - 24.0);
+    let photo = phone
+        .photo_src
+        .as_deref()
+        .and_then(parse_tabledm_file)
+        .and_then(|rel| campaign_folder.and_then(|folder| textures.get(ui.ctx(), &folder.join(rel))));
+    if let Some(tex) = photo {
+        let photo_rect = Rect::from_center_size(avatar, Vec2::splat(128.0));
+        ui.painter().image(
+            tex.id(),
+            photo_rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+        ui.painter()
+            .circle_stroke(avatar, 66.0, egui::Stroke::new(3.0, GOLD));
+    } else {
+        ui.painter()
+            .circle_filled(avatar, 64.0, Color32::from_rgb(0x2A, 0x34, 0x48));
+        ui.painter().text(
+            avatar,
+            egui::Align2::CENTER_CENTER,
+            phone
+                .title
+                .chars()
+                .next()
+                .unwrap_or('?')
+                .to_uppercase()
+                .to_string(),
+            egui::FontId::proportional(42.0),
+            GOLD,
+        );
     }
+    ui.painter().text(
+        Pos2::new(screen.center().x, avatar.y + 92.0),
+        egui::Align2::CENTER_CENTER,
+        if phone.title.is_empty() {
+            "Unknown"
+        } else {
+            &phone.title
+        },
+        egui::FontId::proportional(26.0),
+        Color32::WHITE,
+    );
+    ui.painter().text(
+        Pos2::new(screen.center().x, avatar.y + 122.0),
+        egui::Align2::CENTER_CENTER,
+        "mobile · ringing",
+        egui::FontId::proportional(14.0),
+        Color32::from_rgb(0xB8, 0xC4, 0xD8),
+    );
+    let decline = Pos2::new(screen.center().x - 48.0, screen.max.y - 52.0);
+    let accept = Pos2::new(screen.center().x + 48.0, screen.max.y - 52.0);
+    ui.painter()
+        .circle_filled(decline, 22.0, Color32::from_rgb(0xC4, 0x3B, 0x3B));
+    ui.painter()
+        .circle_filled(accept, 22.0, Color32::from_rgb(0x3B, 0xA8, 0x5A));
+    ui.ctx().request_repaint();
 }
 
 fn draw_box(ui: &mut egui::Ui, doom: &tableside_core::player::PlayerBoxOfDoom) {
     let rect = ui.max_rect();
+    ui.painter()
+        .rect_filled(rect, 0.0, Color32::from_rgb(0x0C, 0x08, 0x08));
     ui.painter().text(
-        rect.center() - Vec2::new(0.0, 40.0),
+        Pos2::new(rect.center().x, rect.min.y + 56.0),
         egui::Align2::CENTER_CENTER,
-        if doom.label.is_empty() { "Box of Doom" } else { &doom.label },
-        egui::FontId::proportional(32.0),
+        if doom.label.is_empty() {
+            "Box of Doom"
+        } else {
+            &doom.label
+        },
+        egui::FontId::proportional(28.0),
         GOLD,
     );
+    let face = doom
+        .d20
+        .map(|value| value.to_string())
+        .unwrap_or_else(|| "?".into());
+    let die = Rect::from_center_size(rect.center() - Vec2::new(0.0, 12.0), Vec2::splat(168.0));
+    let tone = match doom.success {
+        Some(true) => Color32::from_rgb(0x2E, 0x6A, 0x3A),
+        Some(false) => Color32::from_rgb(0x7A, 0x2A, 0x2A),
+        None => Color32::from_rgb(0x3A, 0x2C, 0x20),
+    };
+    ui.painter().rect_filled(die, 18.0, tone);
+    ui.painter().rect_stroke(
+        die,
+        18.0,
+        egui::Stroke::new(4.0, GOLD),
+        egui::StrokeKind::Outside,
+    );
+    ui.painter().text(
+        die.center(),
+        egui::Align2::CENTER_CENTER,
+        face,
+        egui::FontId::proportional(72.0),
+        Color32::WHITE,
+    );
+    let signed = if doom.modifier >= 0 {
+        format!("+ {}", doom.modifier)
+    } else {
+        format!("− {}", doom.modifier.abs())
+    };
     let detail = match (doom.d20, doom.total, doom.success) {
         (Some(d20), Some(total), Some(success)) => format!(
-            "d20 {d20} + {} = {total} vs DC {} · {}",
-            doom.modifier,
+            "{d20} {signed} = {total}  ·  DC {}  ·  {}",
             doom.dc,
-            if success { "success" } else { "failure" }
+            if success { "Success" } else { "Failure" }
         ),
-        _ => format!("DC {} · waiting", doom.dc),
+        _ => format!("DC {} · waiting to roll", doom.dc),
     };
     ui.painter().text(
-        rect.center() + Vec2::new(0.0, 16.0),
+        Pos2::new(rect.center().x, die.max.y + 48.0),
         egui::Align2::CENTER_CENTER,
         detail,
-        egui::FontId::proportional(24.0),
+        egui::FontId::proportional(26.0),
         Color32::WHITE,
     );
 }
 
 fn draw_hourglass(ui: &mut egui::Ui, glass: &tableside_core::player::PlayerHourglass) {
     let rect = ui.max_rect();
+    let duration = glass.duration_ms.max(1) as f32;
+    let remaining = glass.remaining_ms.max(0) as f32;
+    let progress = (remaining / duration).clamp(0.0, 1.0);
     let secs = (glass.remaining_ms.max(0) / 1000) as u32;
+    let urgent = glass.remaining_ms > 0 && glass.remaining_ms <= 30_000;
+    let expired = glass.remaining_ms <= 0;
+    let sand = if expired {
+        Color32::from_rgb(0x8A, 0x6A, 0x38)
+    } else if urgent {
+        Color32::from_rgb(0xE0, 0x6A, 0x3A)
+    } else {
+        Color32::from_rgb(0xE0, 0xC3, 0x6A)
+    };
+    ui.painter()
+        .rect_filled(rect, 0.0, Color32::from_rgb(0x0A, 0x08, 0x06));
     ui.painter().text(
-        Pos2::new(rect.center().x, rect.max.y - 48.0),
+        Pos2::new(rect.center().x, rect.min.y + 48.0),
         egui::Align2::CENTER_CENTER,
-        format!("{:02}:{:02}", secs / 60, secs % 60),
-        egui::FontId::proportional(42.0),
+        "Time",
+        egui::FontId::proportional(20.0),
         GOLD,
     );
+    let glass_h = (rect.height() * 0.52).clamp(220.0, 420.0);
+    let glass_w = glass_h * 0.55;
+    let origin = Pos2::new(rect.center().x - glass_w / 2.0, rect.center().y - glass_h / 2.0 - 8.0);
+    let wood = Color32::from_rgb(0x3A, 0x26, 0x12);
+    let brass = Color32::from_rgb(0xC4, 0xA0, 0x5A);
+    ui.painter().rect_filled(
+        Rect::from_min_size(origin + Vec2::new(-8.0, 0.0), Vec2::new(glass_w + 16.0, 16.0)),
+        4.0,
+        wood,
+    );
+    ui.painter().rect_filled(
+        Rect::from_min_size(
+            origin + Vec2::new(-8.0, glass_h - 16.0),
+            Vec2::new(glass_w + 16.0, 16.0),
+        ),
+        4.0,
+        wood,
+    );
+    let left = origin.x + 10.0;
+    let right = origin.x + glass_w - 10.0;
+    let top = origin.y + 20.0;
+    let neck_y = origin.y + glass_h * 0.48;
+    let bottom = origin.y + glass_h - 20.0;
+    let neck_l = rect.center().x - 8.0;
+    let neck_r = rect.center().x + 8.0;
+    let upper = [
+        Pos2::new(left, top),
+        Pos2::new(right, top),
+        Pos2::new(neck_r, neck_y),
+        Pos2::new(neck_l, neck_y),
+    ];
+    let lower = [
+        Pos2::new(neck_l, neck_y + 18.0),
+        Pos2::new(neck_r, neck_y + 18.0),
+        Pos2::new(right, bottom),
+        Pos2::new(left, bottom),
+    ];
+    ui.painter().add(egui::Shape::convex_polygon(
+        upper.to_vec(),
+        Color32::from_rgb(0x1A, 0x22, 0x2A),
+        egui::Stroke::new(2.5, brass),
+    ));
+    ui.painter().add(egui::Shape::convex_polygon(
+        lower.to_vec(),
+        Color32::from_rgb(0x1A, 0x22, 0x2A),
+        egui::Stroke::new(2.5, brass),
+    ));
+    let upper_fill = neck_y - (neck_y - top) * progress;
+    ui.painter().add(egui::Shape::convex_polygon(
+        vec![
+            Pos2::new(left + (neck_l - left) * ((upper_fill - top) / (neck_y - top)).clamp(0.0, 1.0), upper_fill),
+            Pos2::new(right - (right - neck_r) * ((upper_fill - top) / (neck_y - top)).clamp(0.0, 1.0), upper_fill),
+            Pos2::new(neck_r, neck_y),
+            Pos2::new(neck_l, neck_y),
+        ],
+        sand,
+        egui::Stroke::NONE,
+    ));
+    let lower_fill = bottom - (bottom - (neck_y + 18.0)) * (1.0 - progress);
+    ui.painter().add(egui::Shape::convex_polygon(
+        vec![
+            Pos2::new(neck_l, lower_fill.max(neck_y + 18.0)),
+            Pos2::new(neck_r, lower_fill.max(neck_y + 18.0)),
+            Pos2::new(right, bottom),
+            Pos2::new(left, bottom),
+        ],
+        sand,
+        egui::Stroke::NONE,
+    ));
+    if glass.running && progress > 0.02 && progress < 0.98 {
+        ui.painter().rect_filled(
+            Rect::from_center_size(
+                Pos2::new(rect.center().x, neck_y + 9.0),
+                Vec2::new(4.0, 22.0),
+            ),
+            2.0,
+            sand,
+        );
+    }
+    ui.painter().text(
+        Pos2::new(rect.center().x, origin.y + glass_h + 36.0),
+        egui::Align2::CENTER_CENTER,
+        if expired {
+            "Time".into()
+        } else {
+            format!("{:02}:{:02}", secs / 60, secs % 60)
+        },
+        egui::FontId::proportional(42.0),
+        if urgent || expired { sand } else { GOLD },
+    );
+    ui.ctx().request_repaint();
 }
 
 fn draw_card(ui: &mut egui::Ui, title: &str, subtitle: &str) {
@@ -413,10 +627,12 @@ fn draw_card(ui: &mut egui::Ui, title: &str, subtitle: &str) {
 
 fn draw_dice(ui: &mut egui::Ui, dice: &tableside_core::player::DiceThrow) {
     let rect = ui.max_rect();
-    let mut x = rect.center().x - (dice.faces.len() as f32 * 70.0) / 2.0;
+    let die_size = (rect.height() * 0.22).clamp(120.0, 180.0);
+    let gap = die_size + 18.0;
+    let mut x = rect.center().x - (dice.faces.len() as f32 * gap) / 2.0;
     let y = rect.center().y;
     for (sides, face) in &dice.faces {
-        let die = Rect::from_center_size(Pos2::new(x + 32.0, y), Vec2::splat(64.0));
+        let die = Rect::from_center_size(Pos2::new(x + die_size / 2.0, y), Vec2::splat(die_size));
         ui.painter()
             .rect_filled(die, 8.0, Color32::from_rgb(0xF4, 0xEC, 0xD8));
         ui.painter().rect_stroke(
@@ -429,23 +645,23 @@ fn draw_dice(ui: &mut egui::Ui, dice: &tableside_core::player::DiceThrow) {
             die.center(),
             egui::Align2::CENTER_CENTER,
             format!("{face}"),
-            egui::FontId::proportional(28.0),
+            egui::FontId::proportional((die_size * 0.42).max(36.0)),
             Color32::BLACK,
         );
         ui.painter().text(
-            Pos2::new(die.center().x, die.max.y + 12.0),
+            Pos2::new(die.center().x, die.max.y + 14.0),
             egui::Align2::CENTER_TOP,
             format!("d{sides}"),
-            egui::FontId::proportional(12.0),
+            egui::FontId::proportional(18.0),
             GOLD,
         );
-        x += 70.0;
+        x += gap;
     }
     ui.painter().text(
-        Pos2::new(rect.center().x, y + 80.0),
+        Pos2::new(rect.center().x, y + die_size / 2.0 + 42.0),
         egui::Align2::CENTER_TOP,
         format!("{} = {}", dice.expr, dice.total),
-        egui::FontId::proportional(32.0),
+        egui::FontId::proportional(36.0),
         GOLD,
     );
 }

@@ -8,9 +8,10 @@ use eframe::egui::{self, Color32, Pos2, Rect, Sense, Vec2};
 use parking_lot::Mutex;
 use tableside_core::audio::{scan_audio, AudioLibrary};
 use tableside_core::campaign::{
-    copy_dir, first_note, load_campaign, read_note, resolve_map_image, sample_revision, save_combat,
-    write_note, Campaign, CampaignTreeNode,
+    copy_dir, create_campaign, first_note, load_campaign, read_note, resolve_map_image,
+    resolve_note_link, sample_revision, save_combat, write_note, Campaign, CampaignTreeNode,
 };
+use tableside_core::layout::SystemId;
 use tableside_core::combat::{Combatant, CombatantKind};
 use tableside_core::crawl::extract_crawl;
 use tableside_core::dice::roll_expr;
@@ -120,6 +121,8 @@ pub struct DmApp {
     tv_textures: TextureCache,
     hourglass_until: Option<i64>,
     video: VideoPlayer,
+    monitors: usize,
+    new_system: SystemId,
 }
 
 impl DmApp {
@@ -129,6 +132,7 @@ impl DmApp {
         {
             let _ = gtk::init();
         }
+        let monitors = monitor_count();
         let data_dir = user_data_dir();
         let _ = fs::create_dir_all(&data_dir);
         let host = HostHandle::new(data_dir.clone());
@@ -161,8 +165,7 @@ impl DmApp {
             ambience_playing: None,
             dice_expr: "1d20".into(),
             dice_log: Vec::new(),
-            show_tv: std::env::var("TABLESIDE_FORCE_PLAYER").ok().as_deref() == Some("1")
-                || monitor_count(&cc.egui_ctx) > 1,
+            show_tv: force_player() || monitors > 1,
             status: "Open Sample to load Greystead.".into(),
             header_icon: None,
             web: WebPane::new(data_dir.join("dm-websheet")),
@@ -175,6 +178,8 @@ impl DmApp {
             tv_textures: TextureCache::new(),
             hourglass_until: None,
             video: VideoPlayer::new(),
+            monitors,
+            new_system: SystemId::Dnd5e,
         };
         app.open_sample();
         if std::env::var("TABLESIDE_DEMO_SHOW").ok().as_deref() == Some("1") {
@@ -220,8 +225,17 @@ impl DmApp {
             app.open_file("Sessions/Session 1 — Game Night Sheet.md");
             if scene == "crawl" {
                 app.play_crawl();
-            } else if matches!(scene.as_str(), "legend" | "gallery" | "video" | "phone" | "hyperspace") {
+            } else if matches!(
+                scene.as_str(),
+                "legend" | "gallery" | "video" | "phone" | "hyperspace"
+            ) {
                 app.play_scene(&scene);
+            } else if scene == "hourglass" {
+                app.start_hourglass(60_000);
+            } else if scene == "box" {
+                app.roll_box_of_doom();
+            } else if scene == "dice" {
+                app.roll("2d6+3", true);
             }
         }
         if std::env::var("TABLESIDE_DEMO_SHARE").ok().as_deref() == Some("1") {
@@ -511,6 +525,58 @@ impl DmApp {
         self.show_tv = true;
     }
 
+    fn start_hourglass(&mut self, duration_ms: i64) {
+        let mut player = self.player.lock();
+        player.hourglass = Some(PlayerHourglass {
+            duration_ms,
+            remaining_ms: duration_ms,
+            running: true,
+        });
+        drop(player);
+        self.hourglass_until = Some(now_ms() + duration_ms);
+        self.host.set_player_state(self.player.lock().clone());
+        self.show_tv = true;
+    }
+
+    fn roll_box_of_doom(&mut self) {
+        let d20 = (rand::random::<u8>() % 20 + 1) as i32;
+        let total = d20;
+        let mut player = self.player.lock();
+        player.clear_scenes();
+        player.box_of_doom = Some(PlayerBoxOfDoom {
+            dc: 15,
+            modifier: 0,
+            d20: Some(d20),
+            total: Some(total),
+            success: Some(total >= 15),
+            label: "Box of Doom".into(),
+        });
+        drop(player);
+        self.host.set_player_state(self.player.lock().clone());
+        self.show_tv = true;
+    }
+
+    fn show_demo_phone(&mut self) {
+        let photo = self.campaign.as_ref().and_then(|campaign| {
+            campaign
+                .files
+                .iter()
+                .find(|file| file.ends_with("Bren Oak.webp"))
+                .cloned()
+                .map(|rel| tabledm_file_url(&rel))
+        });
+        let mut player = self.player.lock();
+        player.crawl = None;
+        player.clear_scenes();
+        player.phone = Some(PlayerPhone {
+            title: "Bren Oak".into(),
+            photo_src: photo,
+        });
+        drop(player);
+        self.host.set_player_state(self.player.lock().clone());
+        self.show_tv = true;
+    }
+
     fn play_scene(&mut self, kind: &str) {
         let Some(campaign) = self.campaign.clone() else { return };
         let Some(path) = self.open_path.clone() else { return };
@@ -518,6 +584,9 @@ impl DmApp {
             .into_iter()
             .find(|scene| scene.kind == kind)
         else {
+            if kind == "phone" {
+                self.show_demo_phone();
+            }
             return;
         };
         let mut player = self.player.lock();
@@ -683,9 +752,21 @@ impl eframe::App for DmApp {
         while gtk::events_pending() {
             gtk::main_iteration_do(false);
         }
+        let monitors = monitor_count();
+        if monitors != self.monitors {
+            self.monitors = monitors;
+            if monitors > 1 {
+                self.show_tv = true;
+            } else if !force_player() {
+                self.show_tv = false;
+            }
+        }
         if self.player.lock().crawl.is_some()
             || self.player.lock().video.is_some()
             || self.player.lock().hyperspace.is_some()
+            || self.player.lock().hourglass.is_some()
+            || self.player.lock().phone.is_some()
+            || self.player.lock().box_of_doom.is_some()
         {
             ctx.request_repaint();
             ctx.request_repaint_of(egui::ViewportId::from_hash_of("tableside-tv"));
@@ -719,12 +800,15 @@ impl eframe::App for DmApp {
         if self.show_tv {
             let player = self.player.clone();
             let folder = self.campaign.as_ref().map(|c| c.folder.clone());
+            let mut tv = egui::ViewportBuilder::default()
+                .with_title("Tableside — Players")
+                .with_inner_size([1280.0, 720.0]);
+            if self.monitors > 1 {
+                tv = tv.with_monitor(1).with_fullscreen(true);
+            }
             ctx.show_viewport_immediate(
                 egui::ViewportId::from_hash_of("tableside-tv"),
-                egui::ViewportBuilder::default()
-                    .with_title("Tableside — Players")
-                    .with_fullscreen(monitor_count(&ctx) > 1)
-                    .with_inner_size([1280.0, 720.0]),
+                tv,
                 |ui, _class| {
                     if ui.input(|i| i.viewport().close_requested()) {
                         // handled after
@@ -751,6 +835,27 @@ impl eframe::App for DmApp {
                         self.open_folder(folder);
                     }
                 }
+                ui.menu_button("New campaign", |ui| {
+                    ui.selectable_value(&mut self.new_system, SystemId::Dnd5e, SystemId::Dnd5e.label());
+                    ui.selectable_value(&mut self.new_system, SystemId::Pf2e, SystemId::Pf2e.label());
+                    ui.selectable_value(&mut self.new_system, SystemId::V5, SystemId::V5.label());
+                    if ui.button("Choose folder…").clicked() {
+                        ui.close();
+                        if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                            let name = folder
+                                .file_name()
+                                .and_then(|value| value.to_str())
+                                .unwrap_or("Campaign")
+                                .to_string();
+                            match create_campaign(&folder, &name, self.new_system, "classic") {
+                                Ok(()) => self.open_folder(folder),
+                                Err(error) => {
+                                    self.status = format!("Could not create that campaign: {error}")
+                                }
+                            }
+                        }
+                    }
+                });
                 if ui
                     .selectable_label(self.mode == TableMode::Table, "Table mode")
                     .clicked()
@@ -828,31 +933,56 @@ impl eframe::App for DmApp {
             .default_size(280.0)
             .show(ui, |ui| {
                 ui.heading("Players see");
-                let preview = ui.available_rect_before_wrap();
-                let preview = Rect::from_min_size(preview.min, Vec2::new(ui.available_width(), 140.0));
-                ui.allocate_rect(preview, Sense::click());
-                {
-                    let state = self.player.lock().clone();
-                    let folder = self.campaign.as_ref().map(|c| c.folder.clone());
-                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(preview));
-                    if state.video.is_some() {
-                        child.centered_and_justified(|ui| {
-                            ui.label(if state.image_title.is_empty() {
-                                "Video on the player TV"
-                            } else {
-                                state.video.as_ref().map(|video| video.title.as_str()).unwrap_or("Video")
-                            });
-                        });
-                    } else {
-                        draw_tv(
-                            &mut child,
-                            &state,
-                            folder.as_deref(),
-                            &mut self.textures,
-                            &mut self.video,
-                        );
+                let (preview, _) = ui.allocate_exact_size(
+                    Vec2::new(ui.available_width(), 140.0),
+                    Sense::hover(),
+                );
+                let state = self.player.lock().clone();
+                let folder = self.campaign.as_ref().map(|c| c.folder.clone());
+                let painter = ui.painter().with_clip_rect(preview);
+                painter.rect_filled(preview, 4.0, Color32::BLACK);
+                if let (Some(folder), Some(src)) = (folder.as_deref(), state.image_src.as_deref()) {
+                    if let Some(rel) = tableside_core::paths::parse_tabledm_file(src) {
+                        if let Some(tex) = self.textures.get(ui.ctx(), &folder.join(rel)) {
+                            painter.image(
+                                tex.id(),
+                                preview.shrink(4.0),
+                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                Color32::WHITE,
+                            );
+                        }
                     }
                 }
+                let caption = if let Some(legend) = &state.legend {
+                    legend.title.clone()
+                } else if let Some(crawl) = &state.crawl {
+                    crawl.title.clone()
+                } else if let Some(gallery) = &state.gallery {
+                    gallery.title.clone()
+                } else if let Some(video) = &state.video {
+                    video.title.clone()
+                } else if let Some(phone) = &state.phone {
+                    format!("Call · {}", phone.title)
+                } else if state.hyperspace.is_some() {
+                    "Hyperspace".into()
+                } else if state.box_of_doom.is_some() {
+                    "Box of Doom".into()
+                } else if state.hourglass.is_some() {
+                    "Hourglass".into()
+                } else if let Some(dice) = &state.dice {
+                    format!("{} = {}", dice.expr, dice.total)
+                } else if !state.image_title.is_empty() {
+                    state.image_title.clone()
+                } else {
+                    state.campaign_title.clone()
+                };
+                painter.text(
+                    preview.center(),
+                    egui::Align2::CENTER_CENTER,
+                    caption,
+                    egui::FontId::proportional(16.0),
+                    GOLD,
+                );
                 if ui.button(if self.show_tv { "Hide player TV" } else { "Show player TV" }).clicked() {
                     self.show_tv = !self.show_tv;
                 }
@@ -952,33 +1082,18 @@ impl eframe::App for DmApp {
                     }
                 }
                 if ui.button("Hourglass 1 min").clicked() {
-                    let mut player = self.player.lock();
-                    player.hourglass = Some(PlayerHourglass {
-                        duration_ms: 60_000,
-                        remaining_ms: 60_000,
-                        running: true,
-                    });
-                    drop(player);
-                    self.hourglass_until = Some(now_ms() + 60_000);
+                    self.start_hourglass(60_000);
+                }
+                if ui.button("Hourglass 5 min").clicked() {
+                    self.start_hourglass(300_000);
+                }
+                if self.player.lock().hourglass.is_some() && ui.button("Stop hourglass").clicked() {
+                    self.hourglass_until = None;
+                    self.player.lock().hourglass = None;
                     self.host.set_player_state(self.player.lock().clone());
-                    self.show_tv = true;
                 }
                 if ui.button("Box of Doom").clicked() {
-                    let d20 = (rand::random::<u8>() % 20 + 1) as i32;
-                    let total = d20;
-                    let mut player = self.player.lock();
-                    player.clear_scenes();
-                    player.box_of_doom = Some(PlayerBoxOfDoom {
-                        dc: 15,
-                        modifier: 0,
-                        d20: Some(d20),
-                        total: Some(total),
-                        success: Some(total >= 15),
-                        label: "Box of Doom".into(),
-                    });
-                    drop(player);
-                    self.host.set_player_state(self.player.lock().clone());
-                    self.show_tv = true;
+                    self.roll_box_of_doom();
                 }
             });
             if self.map_data.is_some() && !self.editing {
@@ -1004,9 +1119,20 @@ impl eframe::App for DmApp {
                     self.note_dirty = true;
                 }
             } else {
+                let mut follow = None;
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    draw_markdown(ui, &self.note_text, self.campaign.as_ref(), &path, &mut self.textures, &mut self.selected_image);
+                    follow = draw_markdown(
+                        ui,
+                        &self.note_text,
+                        self.campaign.as_ref(),
+                        &path,
+                        &mut self.textures,
+                        &mut self.selected_image,
+                    );
                 });
+                if let Some(target) = follow {
+                    self.open_file(&target);
+                }
             }
         });
 
@@ -1230,6 +1356,7 @@ impl DmApp {
         let mut end = false;
         let mut add_party = false;
         let mut show = false;
+        let mut dirty = false;
         ui.horizontal(|ui| {
             if ui.button("Add all players").clicked() {
                 add_party = true;
@@ -1291,20 +1418,25 @@ impl DmApp {
             if show {
                 campaign.combat.show_order_to_players = !campaign.combat.show_order_to_players;
             }
+            dirty = add_party || start || next || prev || end || show;
             ui.label(format!("Round {}", campaign.combat.round));
             let ids: Vec<String> = campaign.combat.combatants.iter().map(|c| c.id.clone()).collect();
             for id in ids {
                 if let Some(row) = campaign.combat.combatants.iter_mut().find(|c| c.id == id) {
                     ui.horizontal(|ui| {
                         ui.label(&row.name);
-                        ui.add(egui::DragValue::new(&mut row.initiative).prefix("Init "));
-                        ui.add(egui::DragValue::new(&mut row.hp).prefix("HP "));
+                        dirty |= ui
+                            .add(egui::DragValue::new(&mut row.initiative).prefix("Init "))
+                            .changed();
+                        dirty |= ui.add(egui::DragValue::new(&mut row.hp).prefix("HP ")).changed();
                         ui.label(format!("/ {}", row.max_hp));
                     });
                 }
             }
         }
-        self.persist_combat();
+        if dirty {
+            self.persist_combat();
+        }
     }
 
     fn draw_music(&mut self, ui: &mut egui::Ui) {
@@ -1420,7 +1552,8 @@ fn draw_markdown(
     note_path: &str,
     textures: &mut TextureCache,
     selected: &mut Option<String>,
-) {
+) -> Option<String> {
+    let mut follow = None;
     for line in markdown.lines() {
         if let Some(image) = wiki_image(line) {
             if let Some(campaign) = campaign {
@@ -1442,11 +1575,47 @@ fn draw_markdown(
         } else if line.trim().starts_with("> [!") {
             ui.colored_label(GOLD, line);
         } else if !line.trim().is_empty() {
-            ui.label(egui::RichText::new(line).color(INK));
+            if let Some(clicked) = draw_note_line(ui, line, campaign) {
+                follow = Some(clicked);
+            }
         } else {
             ui.add_space(6.0);
         }
     }
+    follow
+}
+
+fn draw_note_line(ui: &mut egui::Ui, line: &str, campaign: Option<&Campaign>) -> Option<String> {
+    let mut follow = None;
+    ui.horizontal_wrapped(|ui| {
+        let mut rest = line;
+        while let Some(start) = rest.find("[[") {
+            let before = &rest[..start];
+            if !before.is_empty() {
+                ui.label(egui::RichText::new(before).color(INK));
+            }
+            let after = &rest[start + 2..];
+            let Some(end) = after.find("]]") else {
+                ui.label(egui::RichText::new(&rest[start..]).color(INK));
+                return;
+            };
+            let raw = &after[..end];
+            let label = raw.split('|').nth(1).unwrap_or(raw).trim();
+            let target = campaign.and_then(|campaign| resolve_note_link(campaign, raw));
+            if let Some(path) = target {
+                if ui.link(label).clicked() {
+                    follow = Some(path);
+                }
+            } else {
+                ui.label(egui::RichText::new(label).color(GOLD));
+            }
+            rest = &after[end + 2..];
+        }
+        if !rest.is_empty() {
+            ui.label(egui::RichText::new(rest).color(INK));
+        }
+    });
+    follow
 }
 
 fn wiki_image(line: &str) -> Option<String> {
@@ -1502,7 +1671,26 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-fn monitor_count(ctx: &egui::Context) -> usize {
-    ctx.input(|i| i.raw.events.iter().count()).max(1);
+fn force_player() -> bool {
+    std::env::var("TABLESIDE_FORCE_PLAYER").ok().as_deref() == Some("1")
+}
+
+fn monitor_count() -> usize {
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(display) = gtk::gdk::Display::default() {
+            return display.n_monitors().max(1) as usize;
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetSystemMetrics(index: i32) -> i32;
+        }
+        const SM_CMONITORS: i32 = 80;
+        return unsafe { GetSystemMetrics(SM_CMONITORS).max(1) as usize };
+    }
+    #[allow(unreachable_code)]
     1
 }
