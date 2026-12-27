@@ -33,9 +33,9 @@ use tableside_core::paths::{parse_tabledm_file, tabledm_file_url};
 use tableside_core::player::PlayerState;
 use tableside_core::version::{APP_VERSION, PROTOCOL_VERSION};
 use tableside_core::vtt::{
-    parse_token_move, CrawlSnapshot, FieldResult, MixerSnapshot, MixerTrackRef, VttCamera, VttPin,
-    VttPlayerSession, VttPublicSeat, VttTableSnapshot, VttTableToken, VTT_DEFAULT_PORT,
-    VTT_SESSION_COOKIE, VTT_SETUP_NOTE,
+    format_table_link, parse_token_move, CrawlSnapshot, FieldResult, MixerSnapshot, MixerTrackRef,
+    VttCamera, VttPin, VttPlayerSession, VttPublicSeat, VttTableSnapshot, VttTableToken,
+    VTT_INTERNET_PORT, VTT_SESSION_COOKIE, VTT_SETUP_NOTE,
 };
 use tokio::sync::oneshot;
 
@@ -100,7 +100,7 @@ impl HostHandle {
                 file,
                 sharing: false,
                 listening: false,
-                port: VTT_DEFAULT_PORT,
+                port: VTT_INTERNET_PORT,
                 table_link: None,
                 campaign_folder: None,
                 campaign: None,
@@ -277,51 +277,40 @@ impl HostHandle {
         let data_dir = self.inner.lock().data_dir.clone();
         let cert = tls::load_or_create(&data_dir)?;
         let (tx, rx) = oneshot::channel();
-        let ports: Vec<u16> = if wanted == 0 {
-            vec![0]
-        } else {
-            (0..10).map(|i| wanted + i).collect()
-        };
-        let mut last_error = None;
-        for port in ports {
-            let handle = self.clone();
-            let rustls = cert.rustls_config().await?;
-            let addr = SocketAddr::from(([0, 0, 0, 0], port));
-            match std::net::TcpListener::bind(addr) {
-                Ok(listener) => {
-                    listener.set_nonblocking(true)?;
-                    let bound = listener.local_addr()?.port();
-                    let server = axum_server::from_tcp_rustls(listener, rustls);
-                    {
-                        let mut inner = handle.inner.lock();
-                        inner.listening = true;
-                        inner.port = bound;
-                        inner.table_link = Some(table_link(bound, &inner.file.table_code));
-                        inner.shutdown = Some(tx);
-                    }
-                    let app = router(handle.clone());
-                    tokio::spawn(async move {
-                        let _ = server.serve(app.into_make_service()).await;
-                    });
-                    let _ = rx;
-                    return Ok(());
+        let handle = self.clone();
+        let rustls = cert.rustls_config().await?;
+        let addr = SocketAddr::from(([0, 0, 0, 0], wanted));
+        match std::net::TcpListener::bind(addr) {
+            Ok(listener) => {
+                listener.set_nonblocking(true)?;
+                let bound = listener.local_addr()?.port();
+                let server = axum_server::from_tcp_rustls(listener, rustls);
+                {
+                    let mut inner = handle.inner.lock();
+                    inner.listening = true;
+                    inner.port = bound;
+                    inner.table_link = Some(table_link(bound, &inner.file.table_code));
+                    inner.shutdown = Some(tx);
                 }
-                Err(error) => last_error = Some(error),
+                let app = router(handle.clone());
+                tokio::spawn(async move {
+                    let _ = server.serve(app.into_make_service()).await;
+                });
+                let _ = rx;
+                Ok(())
             }
+            Err(error) if wanted == VTT_INTERNET_PORT => Err(anyhow::anyhow!(
+                "Could not listen on port 443. Internet play needs this port. {error}"
+            )),
+            Err(error) => Err(anyhow::anyhow!(
+                "Could not bind the house host on port {wanted}: {error}"
+            )),
         }
-        Err(anyhow::anyhow!(
-            "Could not bind the house host: {last_error:?}"
-        ))
     }
 }
 
 fn table_link(port: u16, code: &str) -> String {
-    let host = advertise_host();
-    if port == 443 {
-        format!("https://{host}/t/{code}")
-    } else {
-        format!("https://{host}:{port}/t/{code}")
-    }
+    format_table_link(&advertise_host(), port, code)
 }
 
 fn advertise_host() -> String {
@@ -1144,8 +1133,17 @@ pub fn mixer_track(id: &str, name: &str) -> MixerTrackRef {
     MixerTrackRef {
         id: id.to_string(),
         name: name.to_string(),
-        url: format!("/api/asset/audio/{id}"),
+        url: format!("/api/asset/audio/{}", urlencoding_id(id)),
     }
+}
+
+fn urlencoding_id(id: &str) -> String {
+    id.chars()
+        .map(|ch| match ch {
+            'A'..='Z' | 'a'..='z' | '0'..='9' | '-' | '_' | '.' | '~' => ch.to_string(),
+            _ => format!("%{:02X}", ch as u8),
+        })
+        .collect()
 }
 
 pub fn show_map_state(
@@ -1253,6 +1251,75 @@ mod tests {
         let tokens = state.map_view.unwrap().tokens;
         assert_eq!(tokens.len(), 1);
         assert_eq!(tokens[0].label, "Bren Oak");
+    }
+
+    #[tokio::test]
+    async fn share_publishes_current_audio_to_a_signed_in_seat() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("sting.wav");
+        std::fs::write(&wav, b"RIFF").unwrap();
+        let host = HostHandle::new(dir.path().to_path_buf());
+        let status = host.share(0).await.unwrap();
+        let link = status.table_link.expect("table link");
+        assert!(link.starts_with("https://"));
+        let port = host.inner.lock().port;
+        assert_ne!(port, 0);
+
+        let mut files = HashMap::new();
+        files.insert("music_sting".into(), wav.clone());
+        files.insert("sfx-1".into(), wav);
+        host.set_mixer(
+            MixerSnapshot {
+                music: Some(mixer_track("music_sting", "Audio/Music/General/sting.wav")),
+                sfx: vec![mixer_track("sfx-1", "Audio/Sfx/sting.wav")],
+                music_volume: 0.7,
+                sfx_volume: 0.8,
+                master_volume: 0.8,
+                ..Default::default()
+            },
+            files,
+        );
+
+        let cert = tls::load_or_create(dir.path()).unwrap();
+        let client = reqwest::Client::builder()
+            .danger_accept_invalid_certs(true)
+            .cookie_store(true)
+            .build()
+            .unwrap();
+        let origin = format!("https://127.0.0.1:{port}");
+        let code = host.inner.lock().file.table_code.clone();
+        let register = client
+            .post(format!("{origin}/api/register"))
+            .json(&serde_json::json!({
+                "code": code,
+                "username": "mira",
+                "password": "longenough",
+                "confirmPassword": "longenough",
+                "characterName": "Mira"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert!(register.status().is_success(), "{}", register.text().await.unwrap());
+        let table: VttTableSnapshot = client
+            .get(format!("{origin}/api/table"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(table.mixer.music.as_ref().unwrap().id, "music_sting");
+        assert_eq!(table.mixer.sfx[0].id, "sfx-1");
+        let audio = client
+            .get(format!("{origin}/api/asset/audio/music_sting"))
+            .send()
+            .await
+            .unwrap();
+        assert!(audio.status().is_success());
+        assert_eq!(audio.bytes().await.unwrap().as_ref(), b"RIFF");
+        let _ = cert;
+        host.stop().await;
     }
 }
 

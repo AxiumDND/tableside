@@ -381,6 +381,18 @@ impl PlayerApp {
         if let Some(track) = &snapshot.mixer.music {
             ui.label(format!("Music: {}", track.name));
         }
+        if !snapshot.mixer.sfx.is_empty() {
+            ui.label(format!(
+                "Sound: {}",
+                snapshot
+                    .mixer
+                    .sfx
+                    .iter()
+                    .map(|track| track.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
     }
 }
 

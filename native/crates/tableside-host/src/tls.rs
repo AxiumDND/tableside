@@ -44,6 +44,12 @@ pub fn install_crypto() {
     let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
+fn hostname() -> anyhow::Result<String> {
+    Ok(std::env::var("HOSTNAME")
+        .or_else(|_| std::env::var("COMPUTERNAME"))
+        .unwrap_or_default())
+}
+
 pub fn load_or_create(data_dir: &Path) -> anyhow::Result<HouseCert> {
     let dir = tls_dir(data_dir);
     let key_path = dir.join("key.pem");
@@ -55,15 +61,33 @@ pub fn load_or_create(data_dir: &Path) -> anyhow::Result<HouseCert> {
         });
     }
     fs::create_dir_all(&dir)?;
-    let mut params = CertificateParams::new(vec!["localhost".into(), "127.0.0.1".into()])?;
+    let mut names = vec!["localhost".to_string(), "127.0.0.1".to_string()];
+    if let Ok(host) = std::env::var("TABLESIDE_ADVERTISE_HOST") {
+        let host = host.trim().to_string();
+        if !host.is_empty() && !names.iter().any(|name| name == &host) {
+            names.push(host);
+        }
+    }
+    if let Ok(hostname) = hostname() {
+        if !hostname.is_empty() && !names.iter().any(|name| name == &hostname) {
+            names.push(hostname);
+        }
+    }
+    let mut params = CertificateParams::new(names.clone())?;
     params.distinguished_name = DistinguishedName::new();
     params
         .distinguished_name
         .push(DnType::CommonName, "Tableside local table");
-    params.subject_alt_names = vec![
-        SanType::DnsName("localhost".try_into()?),
-        SanType::IpAddress("127.0.0.1".parse()?),
-    ];
+    params.subject_alt_names = names
+        .iter()
+        .map(|name| {
+            if let Ok(ip) = name.parse() {
+                Ok(SanType::IpAddress(ip))
+            } else {
+                Ok(SanType::DnsName(name.as_str().try_into()?))
+            }
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
     let key = KeyPair::generate()?;
     let cert = params.self_signed(&key)?;
     let cert_pem = cert.pem();

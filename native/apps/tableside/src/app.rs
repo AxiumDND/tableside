@@ -207,17 +207,23 @@ impl DmApp {
             }
             app.persist_combat();
         }
-        if std::env::var("TABLESIDE_DEMO_SCENE").ok().as_deref() == Some("legend") {
+        if std::env::var("TABLESIDE_DEMO_FOG").ok().as_deref() == Some("1") {
+            app.paint_demo_fog();
+        }
+        if std::env::var("TABLESIDE_DEMO_AUDIO").ok().as_deref() == Some("1") {
+            app.play_demo_audio();
+        }
+        if let Ok(scene) = std::env::var("TABLESIDE_DEMO_SCENE") {
             app.open_file("Sessions/Session 1 — Game Night Sheet.md");
-            app.play_scene("legend");
+            if scene == "crawl" {
+                app.play_crawl();
+            } else if matches!(scene.as_str(), "legend" | "gallery" | "video" | "phone" | "hyperspace") {
+                app.play_scene(&scene);
+            }
         }
         if std::env::var("TABLESIDE_DEMO_SHARE").ok().as_deref() == Some("1") {
             app.mode = TableMode::Vtt;
-            let port = std::env::var("TABLESIDE_PORT")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(tableside_core::vtt::VTT_DEFAULT_PORT);
-            match app.runtime.block_on(app.host.share(port)) {
+            match app.runtime.block_on(app.host.share(share_port())) {
                 Ok(status) => {
                     app.status = status.table_link.unwrap_or_else(|| "Sharing.".into());
                 }
@@ -360,6 +366,64 @@ impl DmApp {
         drop(player);
         self.host.set_live_map(path, data);
         self.host.set_player_state(self.player.lock().clone());
+    }
+
+    fn paint_demo_fog(&mut self) {
+        if self.open_path.as_deref() != Some("Maps/Pale Well Caves.md") {
+            self.open_file("Maps/Pale Well Caves.md");
+        }
+        if self.map_data.as_ref().map(|data| data.tokens.is_empty()).unwrap_or(false) {
+            self.place_demo_tokens();
+        }
+        if self.fog_cells.is_empty() {
+            self.fog_cells = decode_fog("", DEFAULT_FOG_SIZE);
+        }
+        for (x, y) in [(0.22, 0.28), (0.34, 0.36), (0.70, 0.30), (0.78, 0.48), (0.62, 0.22)] {
+            paint_fog_disk(&mut self.fog_cells, x, y, 0.10, 1);
+        }
+        self.note_dirty = true;
+        if self.shown_map.is_none() {
+            self.show_to_players();
+        } else {
+            self.publish_shown_map();
+        }
+        self.show_tv = true;
+    }
+
+    fn play_demo_audio(&mut self) {
+        let Some(campaign) = self.campaign.clone() else { return };
+        if let Some(track) = self
+            .audio_lib
+            .music
+            .iter()
+            .flat_map(|playlist| playlist.tracks.iter())
+            .next()
+            .cloned()
+        {
+            self.mixer.play_music(
+                &campaign.folder.join(&track.relative_path),
+                self.volumes.0 * self.volumes.1,
+            );
+            self.music_playing = Some(track.relative_path);
+        }
+        if let Some(track) = self
+            .audio_lib
+            .sfx
+            .iter()
+            .flat_map(|playlist| playlist.tracks.iter())
+            .next()
+            .cloned()
+        {
+            self.mixer.play_sfx(
+                &campaign.folder.join(&track.relative_path),
+                self.volumes.0 * self.volumes.3,
+            );
+            self.sfx_seq += 1;
+            self.live_sfx
+                .push((format!("sfx-{}", self.sfx_seq), track.relative_path));
+        }
+        self.publish_mixer();
+        self.right = RightPanel::Music;
     }
 
     fn place_demo_tokens(&mut self) {
@@ -587,12 +651,14 @@ impl DmApp {
             ..Default::default()
         };
         if let (Some(campaign), Some(path)) = (&self.campaign, &self.music_playing) {
-            files.insert("music".into(), campaign.folder.join(path));
-            mixer.music = Some(tableside_host::mixer_track("music", path));
+            let id = mixer_file_id("music", path);
+            files.insert(id.clone(), campaign.folder.join(path));
+            mixer.music = Some(tableside_host::mixer_track(&id, path));
         }
         if let (Some(campaign), Some(path)) = (&self.campaign, &self.ambience_playing) {
-            files.insert("ambience".into(), campaign.folder.join(path));
-            mixer.ambience = Some(tableside_host::mixer_track("ambience", path));
+            let id = mixer_file_id("ambience", path);
+            files.insert(id.clone(), campaign.folder.join(path));
+            mixer.ambience = Some(tableside_host::mixer_track(&id, path));
         }
         if let Some(campaign) = &self.campaign {
             for (id, path) in &self.live_sfx {
@@ -684,11 +750,7 @@ impl eframe::App for DmApp {
                 }
                 if self.mode == TableMode::Vtt {
                     if ui.button("Share table").clicked() {
-                        let port = std::env::var("TABLESIDE_PORT")
-                            .ok()
-                            .and_then(|v| v.parse().ok())
-                            .unwrap_or(tableside_core::vtt::VTT_DEFAULT_PORT);
-                        match self.runtime.block_on(self.host.share(port)) {
+                        match self.runtime.block_on(self.host.share(share_port())) {
                             Ok(status) => {
                                 self.status = status
                                     .table_link
@@ -1009,6 +1071,7 @@ impl DmApp {
                     let value = if self.map_tool == MapTool::FogCover { 1 } else { 0 };
                     paint_fog_disk(&mut self.fog_cells, x, y, 0.04, value);
                     self.note_dirty = true;
+                    self.publish_shown_map();
                 }
             }
         }
@@ -1233,8 +1296,10 @@ impl DmApp {
             ui.collapsing(&playlist.name, |ui| {
                 for track in playlist.tracks {
                     if ui.button(&track.name).clicked() {
-                        self.mixer
-                            .play_music(&campaign.folder.join(&track.relative_path), self.volumes.0 * self.volumes.1);
+                        self.mixer.play_music(
+                            &campaign.folder.join(&track.relative_path),
+                            self.volumes.0 * self.volumes.1,
+                        );
                         self.music_playing = Some(track.relative_path);
                         self.publish_mixer();
                     }
@@ -1364,6 +1429,21 @@ fn fit(bounds: Rect, size: Vec2) -> Rect {
     }
     let scale = (bounds.width() / size.x).min(bounds.height() / size.y);
     Rect::from_center_size(bounds.center(), size * scale)
+}
+
+fn mixer_file_id(kind: &str, path: &str) -> String {
+    let safe: String = path
+        .chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
+        .collect();
+    format!("{kind}_{safe}")
+}
+
+fn share_port() -> u16 {
+    std::env::var("TABLESIDE_PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(tableside_core::vtt::VTT_INTERNET_PORT)
 }
 
 fn now_ms() -> i64 {

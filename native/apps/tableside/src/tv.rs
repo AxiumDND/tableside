@@ -174,12 +174,16 @@ fn draw_crawl(ui: &mut egui::Ui, crawl: &tableside_core::player::PlayerCrawl) {
         egui::FontId::proportional(36.0),
         GOLD,
     );
-    ui.painter().text(
-        rect.center() + Vec2::new(0.0, 40.0),
-        egui::Align2::CENTER_TOP,
-        &crawl.body,
-        egui::FontId::proportional(20.0),
-        Color32::from_rgb(0xF4, 0xE4, 0xB3),
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink2(Vec2::new(80.0, 160.0)))
+            .layout(egui::Layout::top_down(egui::Align::Center)),
+    );
+    child.add_space(rect.height() * 0.42);
+    child.label(
+        egui::RichText::new(&crawl.body)
+            .size(20.0)
+            .color(Color32::from_rgb(0xF4, 0xE4, 0xB3)),
     );
 }
 

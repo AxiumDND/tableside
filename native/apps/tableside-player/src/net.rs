@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 use reqwest::blocking::Client;
-use reqwest::Certificate;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tableside_core::paths::player_data_dir;
@@ -49,7 +48,7 @@ impl TableClient {
         {
             let mut inner = self.inner.lock();
             if let Some(pinned) = &inner.fingerprint {
-                if pinned != &fingerprint && inner.origin == origin {
+                if pinned != &fingerprint {
                     return Err("The house certificate changed. Ask the DM before trusting it.".into());
                 }
             }
@@ -59,6 +58,7 @@ impl TableClient {
             inner.http = Some(client_with_cert(&pem)?);
         }
         save_pin(&fingerprint);
+        save_cert_pem(&pem);
         let inner = self.inner.lock();
         let http = inner.http.as_ref().unwrap();
         let url = format!("{}/api/gate?code={}", inner.origin, inner.code);
@@ -184,10 +184,14 @@ impl TableClient {
 }
 
 fn client_with_cert(pem: &str) -> Result<Client, String> {
-    let cert = Certificate::from_pem(pem.as_bytes()).map_err(|e| e.to_string())?;
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let der = pem_to_der(pem).ok_or("The house certificate could not be read.")?;
+    let config = rustls::ClientConfig::builder()
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(PinnedHouseCert { der }))
+        .with_no_client_auth();
     Client::builder()
-        .danger_accept_invalid_certs(true)
-        .add_root_certificate(cert)
+        .use_preconfigured_tls(config)
         .cookie_store(true)
         .build()
         .map_err(|e| e.to_string())
@@ -199,18 +203,23 @@ fn fetch_peer_cert(origin: &str) -> Result<String, String> {
     let host = url.host_str().ok_or("The table link has no host.")?;
     let port = url.port().unwrap_or(443);
     let stream = std::net::TcpStream::connect((host, port)).map_err(|e| e.to_string())?;
-    let connector = native_tls_connect(host, stream)?;
-    let der = connector.ok_or("The house host did not present a certificate.")?;
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(8)))
+        .ok();
+    stream
+        .set_write_timeout(Some(std::time::Duration::from_secs(8)))
+        .ok();
+    let der = capture_peer_cert(host, stream)?;
     Ok(der_to_pem(&der))
 }
 
-fn native_tls_connect(host: &str, stream: std::net::TcpStream) -> Result<Option<Vec<u8>>, String> {
-    // Use rustls to read the presented certificate, then pin it.
-    let mut root = rustls::RootCertStore::empty();
-    let _ = &mut root;
+fn capture_peer_cert(host: &str, stream: std::net::TcpStream) -> Result<Vec<u8>, String> {
+    let captured = Arc::new(Mutex::new(None));
     let config = rustls::ClientConfig::builder()
         .dangerous()
-        .with_custom_certificate_verifier(Arc::new(CaptureCert { der: Mutex::new(None) }))
+        .with_custom_certificate_verifier(Arc::new(CaptureCert {
+            der: captured.clone(),
+        }))
         .with_no_client_auth();
     let server_name = rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|e| e.to_string())?;
     let mut conn = rustls::ClientConnection::new(Arc::new(config), server_name).map_err(|e| e.to_string())?;
@@ -218,14 +227,13 @@ fn native_tls_connect(host: &str, stream: std::net::TcpStream) -> Result<Option<
     while conn.is_handshaking() {
         conn.complete_io(&mut stream).map_err(|e| e.to_string())?;
     }
-    Ok(conn
-        .peer_certificates()
-        .and_then(|certs| certs.first().map(|c| c.as_ref().to_vec())))
+    let der = captured.lock().clone();
+    der.ok_or_else(|| "The house host did not present a certificate.".into())
 }
 
 #[derive(Debug)]
 struct CaptureCert {
-    der: Mutex<Option<Vec<u8>>>,
+    der: Arc<Mutex<Option<Vec<u8>>>>,
 }
 
 impl rustls::client::danger::ServerCertVerifier for CaptureCert {
@@ -243,20 +251,88 @@ impl rustls::client::danger::ServerCertVerifier for CaptureCert {
 
     fn verify_tls12_signature(
         &self,
-        _message: &[u8],
-        _cert: &rustls::pki_types::CertificateDer<'_>,
-        _dss: &rustls::DigitallySignedStruct,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
     ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+        )
     }
 
     fn verify_tls13_signature(
         &self,
-        _message: &[u8],
-        _cert: &rustls::pki_types::CertificateDer<'_>,
-        _dss: &rustls::DigitallySignedStruct,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
     ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+        )
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+        rustls::crypto::ring::default_provider()
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
+}
+
+#[derive(Debug)]
+struct PinnedHouseCert {
+    der: Vec<u8>,
+}
+
+impl rustls::client::danger::ServerCertVerifier for PinnedHouseCert {
+    fn verify_server_cert(
+        &self,
+        end_entity: &rustls::pki_types::CertificateDer<'_>,
+        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
+        _server_name: &rustls::pki_types::ServerName<'_>,
+        _ocsp: &[u8],
+        _now: rustls::pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+        if end_entity.as_ref() == self.der.as_slice() {
+            Ok(rustls::client::danger::ServerCertVerified::assertion())
+        } else {
+            Err(rustls::Error::General(
+                "The house certificate does not match the trusted certificate.".into(),
+            ))
+        }
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+        )
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &rustls::pki_types::CertificateDer<'_>,
+        dss: &rustls::DigitallySignedStruct,
+    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+        )
     }
 
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
@@ -277,9 +353,13 @@ fn der_to_pem(der: &[u8]) -> String {
     pem
 }
 
+fn pem_to_der(pem: &str) -> Option<Vec<u8>> {
+    let body: String = pem.lines().filter(|line| !line.starts_with("-----")).collect();
+    base64::Engine::decode(&base64::engine::general_purpose::STANDARD, body).ok()
+}
+
 fn fingerprint_pem(pem: &str) -> String {
-    let body: String = pem.lines().filter(|l| !l.starts_with("-----")).collect();
-    let der = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, body).unwrap_or_default();
+    let der = pem_to_der(pem).unwrap_or_default();
     hex_encode(&Sha256::digest(der))
 }
 
@@ -299,6 +379,10 @@ fn pin_path() -> PathBuf {
     player_data_dir().join("house-cert.sha256")
 }
 
+fn cert_pem_path() -> PathBuf {
+    player_data_dir().join("house-cert.pem")
+}
+
 fn cookie_path() -> PathBuf {
     player_data_dir().join("session.cookie")
 }
@@ -312,6 +396,11 @@ fn save_pin(value: &str) {
     let _ = fs::write(pin_path(), value);
 }
 
+fn save_cert_pem(pem: &str) {
+    let _ = fs::create_dir_all(player_data_dir());
+    let _ = fs::write(cert_pem_path(), pem);
+}
+
 fn load_cookie() -> Option<String> {
     fs::read_to_string(cookie_path()).ok()
 }
@@ -319,4 +408,25 @@ fn load_cookie() -> Option<String> {
 fn save_cookie(value: &str) {
     let _ = fs::create_dir_all(player_data_dir());
     let _ = fs::write(cookie_path(), value);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pinned_cert_rejects_a_different_certificate() {
+        let pinned = PinnedHouseCert { der: vec![1, 2, 3] };
+        let other = rustls::pki_types::CertificateDer::from(vec![9, 9, 9]);
+        let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+        let result = rustls::client::danger::ServerCertVerifier::verify_server_cert(
+            &pinned,
+            &other,
+            &[],
+            &name,
+            &[],
+            rustls::pki_types::UnixTime::now(),
+        );
+        assert!(result.is_err());
+    }
 }

@@ -280,3 +280,35 @@ pub fn parse_table_link(raw: &str) -> Option<(String, String)> {
         Some((origin, code))
     }
 }
+
+pub fn format_table_link(host: &str, port: u16, code: &str) -> String {
+    if port == VTT_INTERNET_PORT {
+        format!("https://{host}/t/{code}")
+    } else {
+        format!("https://{host}:{port}/t/{code}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn internet_link_omits_port_443() {
+        assert_eq!(
+            format_table_link("table.example", 443, "pale-well"),
+            "https://table.example/t/pale-well"
+        );
+        let (origin, code) = parse_table_link("https://table.example/t/pale-well").unwrap();
+        assert_eq!(origin, "https://table.example");
+        assert_eq!(code, "pale-well");
+    }
+
+    #[test]
+    fn local_link_keeps_a_nonstandard_port() {
+        assert_eq!(
+            format_table_link("127.0.0.1", 17443, "pale-well"),
+            "https://127.0.0.1:17443/t/pale-well"
+        );
+    }
+}

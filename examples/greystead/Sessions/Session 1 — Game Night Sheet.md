@@ -6,6 +6,12 @@
 Hire in [[The Grey Mare]] → any **two** clues in [[Greystead]] → [[The Ridge Road]] → [[Pale Well Caves]] → **stop the rite or break it**. Next hook is Millhollow, not a sermon.
 [!/abstract]
 
+[!crawl] The Pale Well
+preface: Far off, the ridge is quiet.
+The mill wheel turns. The mayor's purse is already on the table.
+Lira has not come home. The caves under the pale stone keep their own count.
+[!/crawl]
+
 [!legend] The Pale Well
 look: mist
 It is a quiet season in the uplands. Grain waits at the mill. The watch argues over bandits on the ridge.

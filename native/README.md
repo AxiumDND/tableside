@@ -26,12 +26,14 @@ cargo run -p tableside-player
 
 User data stays in `%APPDATA%\Tableside` and `~/.config/Tableside`. The player client uses `Tableside Player` beside that folder so the Beyond cookie jar is separate.
 
-`TABLESIDE_USER_DATA` and `TABLESIDE_PLAYER_DATA` override those folders. `TABLESIDE_PORT` sets the house-host port (default 17443; internet nights use 443).
+`TABLESIDE_USER_DATA` and `TABLESIDE_PLAYER_DATA` override those folders. Share table listens on port 443, and the table link is `https://<host>/t/<code>`. `TABLESIDE_PORT` can override that port for a local check. The player client trusts the house certificate on the DM PC.
 
 ## Contracts kept
 
 - Existing campaign folders open without conversion
 - `vtt-table.json` seats keep the same username and password (`scrypt$` hashes)
 - Table mode does not listen
+- Internet play listens on port 443
+- The player client trusts the house certificate; it does not accept every certificate
 - The player client talks to `/api/gate`, `/api/register`, `/api/login`, `/api/table`, assets, and token moves
 - After this rewrite ships, a browser opening the table link only explains how to download the player client

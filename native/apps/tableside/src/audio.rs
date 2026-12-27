@@ -30,7 +30,7 @@ impl MixerEngine {
     }
 
     pub fn play_music(&mut self, path: &Path, volume: f32) {
-        self.music = play_on(&self.handle, path, volume, false);
+        self.music = play_on(&self.handle, path, volume, true);
     }
 
     pub fn play_ambience(&mut self, path: &Path, volume: f32) {

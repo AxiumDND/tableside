@@ -23,4 +23,4 @@ pub use combat::CombatState;
 pub use map::{extract_map_note, MapNoteData, MapToken};
 pub use player::PlayerState;
 pub use version::{APP_NAME, APP_VERSION, PROTOCOL_VERSION};
-pub use vtt::{VttTableSnapshot, VTT_DEFAULT_PORT, VTT_SESSION_COOKIE};
+pub use vtt::{VttTableSnapshot, VTT_DEFAULT_PORT, VTT_INTERNET_PORT, VTT_SESSION_COOKIE};
