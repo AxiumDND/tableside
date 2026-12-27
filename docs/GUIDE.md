@@ -28,7 +28,7 @@ Deeper reference: [TABLE.md](TABLE.md) (every control), [CAMPAIGN.md](CAMPAIGN.m
 3. If Windows says **Windows protected your PC**, click **More info**, then **Run anyway**. The installer is not code-signed. That is expected.
 4. Open **Tableside**.
 
-Installed copies check GitHub at launch. By default they only offer the latest stable release. Nothing downloads until you press **Install**. Help → Updates has **Include test (beta) updates** if you want Pre-releases. Offline, the app stays quiet.
+Installed copies check GitHub at launch. By default they only offer the latest stable release. Nothing downloads until you press **Install**. Help → Updates has **Include test (beta) updates** if you want Pre-releases. This last Electron build can also see a native Tableside release and open that installer. Offline, the app stays quiet.
 
 ## First launch
 

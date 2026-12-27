@@ -129,6 +129,8 @@ Hermetic Electron smoke: `npm run test:e2e` (builds first). The suite sets `TABL
 
 Installed copies on the default **stable** channel only see the GitHub release marked Latest. Help → Updates → **Include test (beta) updates** also offers Pre-releases. When a tagged build is ready for tables, run [Promote release](../.github/workflows/promote-release.yml) (`workflow_dispatch`, input `tag` such as `v1.8.18`) or `gh release edit v1.8.18 --prerelease=false --latest`. That flips the same tag — no rebuild. Leave the previous Latest in place until you promote.
 
+The last Electron build also looks for a native Tableside release whose assets are named like `Tableside_1.9.0_x64-setup.exe`, `Tableside_1.9.0_amd64.deb`, and `Tableside_1.9.0_x86_64.AppImage`. If that release is newer, Check for updates offers to download the matching package and open the installer. Older Electron copies still need this last Electron update first, because they only read `latest.yml` / `latest-linux.yml`. Do not mark a native release Latest until tables have that last Electron build.
+
 ## Packaging notes
 
 `electron-builder` ships `examples/greystead` as the only campaign extra resource, plus `srd-portraits`, `srd-items`, `srd-schools`, `stock-art`, `npc-portraits`, and `dice-sfx`. Product name is **Tableside** (`com.tabledm.app`).

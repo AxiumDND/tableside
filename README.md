@@ -37,7 +37,7 @@ About two minutes on the bundled **Greystead** one-shot: files, a game night she
 2. Open **Tableside** from the Start Menu.
 3. First launch opens **Greystead — The Pale Well**, a level-1 one-shot. **Sample** loads that same folder.
 
-Installed copies check GitHub at launch. By default they only offer the latest stable release. If a newer version exists, Tableside asks to install it. Nothing downloads until you press Install. Help → Updates has **Check for updates** and an **Include test (beta) updates** checkbox for Pre-releases. Offline, the app stays quiet.
+Installed copies check GitHub at launch. By default they only offer the latest stable release. If a newer version exists, Tableside asks to install it. Nothing downloads until you press Install. Help → Updates has **Check for updates** and an **Include test (beta) updates** checkbox for Pre-releases. This last Electron build can also see a native Tableside release and open that installer. Offline, the app stays quiet.
 
 ### Windows SmartScreen
 
