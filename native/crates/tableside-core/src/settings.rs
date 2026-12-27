@@ -22,6 +22,28 @@ pub fn read_electron_settings(data_dir: &Path) -> ElectronSettings {
         .unwrap_or_default()
 }
 
+pub fn remember_open_campaign(data_dir: &Path, campaign_folder: &Path, last_open_path: Option<&str>) {
+    let path = data_dir.join("settings.json");
+    let mut value = fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    if !value.is_object() {
+        value = serde_json::json!({});
+    }
+    if let Some(object) = value.as_object_mut() {
+        object.insert(
+            "campaignFolder".into(),
+            serde_json::Value::String(campaign_folder.to_string_lossy().into_owned()),
+        );
+        if let Some(note) = last_open_path {
+            object.insert("lastOpenPath".into(), serde_json::Value::String(note.to_string()));
+        }
+    }
+    let _ = fs::create_dir_all(data_dir);
+    let _ = fs::write(path, serde_json::to_vec_pretty(&value).unwrap_or_default());
+}
+
 pub fn restored_campaign_folder(settings: &ElectronSettings) -> Option<PathBuf> {
     let folder = PathBuf::from(settings.campaign_folder.as_deref()?.trim());
     if folder.as_os_str().is_empty() {
@@ -81,6 +103,25 @@ mod tests {
             Some("Sessions/Tonight.md")
         );
         assert_eq!(settings.table_mode.as_deref(), Some("vtt"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remembers_the_open_campaign_without_dropping_other_settings() {
+        let dir = std::env::temp_dir().join(format!("tableside-remember-{}", std::process::id()));
+        let campaign = dir.join("night");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&campaign).unwrap();
+        fs::write(campaign.join("campaign.json"), "{\"name\":\"Night\"}").unwrap();
+        fs::write(dir.join("settings.json"), r#"{"theme":"classic","tableMode":"vtt"}"#).unwrap();
+        remember_open_campaign(&dir, &campaign, Some("Sessions/Tonight.md"));
+        let settings = read_electron_settings(&dir);
+        assert_eq!(settings.theme.as_deref(), Some("classic"));
+        assert_eq!(settings.table_mode.as_deref(), Some("vtt"));
+        assert_eq!(
+            restored_campaign_folder(&settings).as_deref(),
+            Some(campaign.as_path())
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

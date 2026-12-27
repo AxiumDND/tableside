@@ -104,6 +104,22 @@ impl TableClient {
         )
     }
 
+    pub fn rename(&self, character_name: &str) -> Result<VttPlayerSession, String> {
+        let inner = self.inner.lock();
+        let http = inner.http.as_ref().ok_or("Connect to a table first.")?;
+        let mut req = http
+            .patch(format!("{}/api/me", inner.origin))
+            .json(&serde_json::json!({ "characterName": character_name }));
+        if let Some(cookie) = &inner.cookie {
+            req = req.header("Cookie", cookie);
+        }
+        let response = req.send().map_err(|e| e.to_string())?;
+        if !response.status().is_success() {
+            return Err(read_error(response));
+        }
+        response.json().map_err(|e| e.to_string())
+    }
+
     pub fn table(&self) -> Result<VttTableSnapshot, String> {
         let inner = self.inner.lock();
         let http = inner.http.as_ref().ok_or("Connect to a table first.")?;

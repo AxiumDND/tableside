@@ -30,7 +30,33 @@ impl MixerEngine {
     }
 
     pub fn play_music(&mut self, path: &Path, volume: f32) {
-        self.music = play_on(&self.handle, path, volume, true);
+        self.music = play_on(&self.handle, path, volume, false);
+    }
+
+    pub fn music_finished(&self) -> bool {
+        self.music.as_ref().map(|sink| sink.empty()).unwrap_or(false)
+    }
+
+    pub fn pause_music(&self) {
+        if let Some(sink) = &self.music {
+            sink.pause();
+        }
+    }
+
+    pub fn resume_music(&self) {
+        if let Some(sink) = &self.music {
+            sink.play();
+        }
+    }
+
+    pub fn music_paused(&self) -> bool {
+        self.music.as_ref().map(|sink| sink.is_paused()).unwrap_or(false)
+    }
+
+    pub fn stop_music(&mut self) {
+        if let Some(sink) = self.music.take() {
+            sink.stop();
+        }
     }
 
     pub fn play_ambience(&mut self, path: &Path, volume: f32) {

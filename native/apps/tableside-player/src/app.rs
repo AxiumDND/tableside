@@ -147,8 +147,17 @@ impl eframe::App for PlayerApp {
         egui::Panel::top("player-header").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading(format!("{PLAYER_APP_NAME}  {APP_VERSION}"));
-                if let Some(name) = &self.session_name {
-                    ui.label(name);
+                if self.session_name.is_some() {
+                    ui.text_edit_singleline(&mut self.character);
+                    if ui.button("Set name").clicked() {
+                        match self.client.rename(&self.character) {
+                            Ok(session) => {
+                                self.session_name = Some(session.character_name);
+                                self.error = None;
+                            }
+                            Err(error) => self.error = Some(error),
+                        }
+                    }
                 }
                 if ui.button(if self.show_beyond { "Hide Beyond" } else { "D&D Beyond" }).clicked() {
                     self.show_beyond = !self.show_beyond;
@@ -326,6 +335,7 @@ impl PlayerApp {
             if ui.button("Sign in").clicked() {
                 match self.client.login(&self.username, &self.password) {
                     Ok(session) => {
+                        self.character = session.character_name.clone();
                         self.session_name = Some(session.character_name);
                         self.error = None;
                     }
@@ -336,6 +346,7 @@ impl PlayerApp {
                 match self.client.register(&self.username, &self.password, &self.confirm, &self.character)
                 {
                     Ok(session) => {
+                        self.character = session.character_name.clone();
                         self.session_name = Some(session.character_name);
                         self.error = None;
                     }

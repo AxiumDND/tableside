@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
+use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Vec2};
@@ -22,7 +24,10 @@ use tableside_core::map::{extract_map_note, replace_map_fence, MapNoteData};
 use tableside_core::paths::{
     find_sample_source, find_srd_dir, sample_working_path, tabledm_file_url, user_data_dir,
 };
-use tableside_core::settings::{read_electron_settings, restored_campaign_folder, restored_note_path};
+use tableside_core::settings::{
+    read_electron_settings, remember_open_campaign, restored_campaign_folder, restored_note_path,
+};
+use tableside_core::update::UpdateOffer;
 use tableside_core::player::{
     DiceThrow, PlayerBoxOfDoom, PlayerCrawl, PlayerGallery, PlayerGallerySlide, PlayerHourglass,
     PlayerHyperspace, PlayerLegend, PlayerPhone, PlayerState, PlayerVideo,
@@ -35,6 +40,7 @@ use tableside_host::{show_map_data, HostHandle};
 use crate::audio::MixerEngine;
 use crate::theme::{self, GOLD, INK};
 use crate::tv::draw_tv;
+use crate::update::{self, UpdateCheck};
 use crate::video::VideoPlayer;
 use crate::webpane::WebPane;
 
@@ -124,6 +130,20 @@ pub struct DmApp {
     video: VideoPlayer,
     monitors: usize,
     new_system: SystemId,
+    note_history: Vec<String>,
+    history_index: usize,
+    navigating_history: bool,
+    file_query: String,
+    show_file_search: bool,
+    music_playlist: Option<String>,
+    music_index: usize,
+    music_loop: bool,
+    update_rx: Option<Receiver<UpdateCheck>>,
+    install_rx: Option<Receiver<Result<String, String>>>,
+    pending_update: Option<UpdateOffer>,
+    update_prompt: bool,
+    launch_check_started: bool,
+    update_from_button: bool,
 }
 
 impl DmApp {
@@ -181,6 +201,20 @@ impl DmApp {
             video: VideoPlayer::new(),
             monitors,
             new_system: SystemId::Dnd5e,
+            note_history: Vec::new(),
+            history_index: 0,
+            navigating_history: false,
+            file_query: String::new(),
+            show_file_search: false,
+            music_playlist: None,
+            music_index: 0,
+            music_loop: true,
+            update_rx: None,
+            install_rx: None,
+            pending_update: None,
+            update_prompt: false,
+            launch_check_started: false,
+            update_from_button: false,
         };
         app.restore_or_open_sample();
         if std::env::var("TABLESIDE_DEMO_SHOW").ok().as_deref() == Some("1") {
@@ -301,13 +335,18 @@ impl DmApp {
         match load_campaign(&folder) {
             Ok(campaign) => {
                 self.audio_lib = scan_audio(&campaign.folder);
+                self.load_audio_prefs(&campaign.folder);
                 self.player.lock().campaign_title = campaign.name.clone();
                 self.host.set_campaign(Some(campaign.folder.clone()));
+                let folder = campaign.folder.clone();
                 let first = first_note(&campaign);
                 self.campaign = Some(campaign);
+                self.note_history.clear();
+                self.history_index = 0;
                 if let Some(path) = first {
                     self.open_file(&path);
                 }
+                remember_open_campaign(&self.data_dir, &folder, self.open_path.as_deref());
                 self.status = "Campaign open.".into();
             }
             Err(error) => self.status = format!("Could not open that folder: {error}"),
@@ -316,7 +355,17 @@ impl DmApp {
 
     fn open_file(&mut self, relative: &str) {
         let Some(campaign) = &self.campaign else { return };
+        if !self.navigating_history && self.open_path.as_deref() != Some(relative) {
+            if !self.note_history.is_empty() {
+                self.note_history.truncate(self.history_index + 1);
+            }
+            self.note_history.push(relative.to_string());
+            self.history_index = self.note_history.len() - 1;
+        }
         self.open_path = Some(relative.to_string());
+        if let Some(folder) = self.campaign.as_ref().map(|campaign| campaign.folder.clone()) {
+            remember_open_campaign(&self.data_dir, &folder, Some(relative));
+        }
         self.editing = false;
         self.note_dirty = false;
         self.selected_image = None;
@@ -727,6 +776,186 @@ impl DmApp {
         }
     }
 
+    fn go_back(&mut self) {
+        if self.history_index == 0 || self.note_history.is_empty() {
+            return;
+        }
+        self.history_index -= 1;
+        let path = self.note_history[self.history_index].clone();
+        self.navigating_history = true;
+        self.open_file(&path);
+        self.navigating_history = false;
+    }
+
+    fn load_audio_prefs(&mut self, folder: &Path) {
+        let Ok(raw) = fs::read_to_string(folder.join("audio.json")) else {
+            return;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            return;
+        };
+        let number = |key: &str, fallback: f32| {
+            value.get(key).and_then(|item| item.as_f64()).map(|item| item as f32).unwrap_or(fallback)
+        };
+        self.volumes = (
+            number("masterVolume", self.volumes.0),
+            number("musicVolume", self.volumes.1),
+            number("ambienceVolume", self.volumes.2),
+            number("sfxVolume", self.volumes.3),
+        );
+        self.music_loop = value.get("loopPlaylist").and_then(|item| item.as_bool()).unwrap_or(true);
+    }
+
+    fn save_audio_prefs(&self) {
+        let Some(campaign) = &self.campaign else { return };
+        let path = campaign.folder.join("audio.json");
+        let mut value = fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+            .unwrap_or_else(|| serde_json::json!({}));
+        if let Some(object) = value.as_object_mut() {
+            object.insert("masterVolume".into(), serde_json::json!(self.volumes.0));
+            object.insert("musicVolume".into(), serde_json::json!(self.volumes.1));
+            object.insert("ambienceVolume".into(), serde_json::json!(self.volumes.2));
+            object.insert("sfxVolume".into(), serde_json::json!(self.volumes.3));
+            object.insert("loopPlaylist".into(), serde_json::json!(self.music_loop));
+        }
+        let _ = fs::write(path, serde_json::to_vec_pretty(&value).unwrap_or_default());
+    }
+
+    fn play_playlist_track(&mut self, playlist_id: &str, index: usize) {
+        let Some(campaign) = self.campaign.clone() else { return };
+        let Some(playlist) = self.audio_lib.music.iter().find(|playlist| playlist.id == playlist_id) else {
+            return;
+        };
+        let Some(track) = playlist.tracks.get(index).cloned() else { return };
+        self.mixer.play_music(
+            &campaign.folder.join(&track.relative_path),
+            self.volumes.0 * self.volumes.1,
+        );
+        self.music_playing = Some(track.relative_path);
+        self.music_playlist = Some(playlist_id.to_string());
+        self.music_index = index;
+        self.publish_mixer();
+        self.save_audio_prefs();
+    }
+
+    fn advance_finished_music(&mut self) {
+        if self.music_playlist.is_none() || self.mixer.music_paused() || !self.mixer.music_finished() {
+            return;
+        }
+        let Some(playlist_id) = self.music_playlist.clone() else { return };
+        let len = self
+            .audio_lib
+            .music
+            .iter()
+            .find(|playlist| playlist.id == playlist_id)
+            .map(|playlist| playlist.tracks.len())
+            .unwrap_or(0);
+        if len == 0 {
+            return;
+        }
+        let next = self.music_index + 1;
+        if next < len {
+            self.play_playlist_track(&playlist_id, next);
+        } else if self.music_loop {
+            self.play_playlist_track(&playlist_id, 0);
+        } else {
+            self.mixer.stop_music();
+            self.music_playing = None;
+            self.music_playlist = None;
+            self.publish_mixer();
+        }
+    }
+
+    fn start_update_check(&mut self, from_button: bool) {
+        if self.update_rx.is_some() {
+            return;
+        }
+        if from_button {
+            self.status = "Checking for updates…".into();
+        }
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = tx.send(update::check_for_update());
+        });
+        self.update_rx = Some(rx);
+        self.update_from_button = from_button;
+    }
+
+    fn poll_updates(&mut self) {
+        if !self.launch_check_started {
+            self.launch_check_started = true;
+            if update::running_packaged() {
+                self.start_update_check(false);
+            }
+        }
+        if let Some(rx) = &self.update_rx {
+            if let Ok(check) = rx.try_recv() {
+                self.update_rx = None;
+                match check {
+                    UpdateCheck::Available(offer) => {
+                        let dismissed = update::dismissed_version();
+                        self.status = update::check_message(&UpdateCheck::Available(offer.clone()));
+                        if self.update_from_button || dismissed.as_deref() != Some(offer.version.as_str()) {
+                            self.pending_update = Some(offer);
+                            self.update_prompt = true;
+                        }
+                    }
+                    other => {
+                        self.pending_update = None;
+                        self.update_prompt = false;
+                        self.status = update::check_message(&other);
+                    }
+                }
+            }
+        }
+        if let Some(rx) = &self.install_rx {
+            if let Ok(result) = rx.try_recv() {
+                self.install_rx = None;
+                match result {
+                    Ok(message) => self.status = message,
+                    Err(error) => self.status = error,
+                }
+            }
+        }
+    }
+
+    fn draw_update_prompt(&mut self, ctx: &egui::Context) {
+        if !self.update_prompt {
+            return;
+        }
+        let Some(offer) = self.pending_update.clone() else {
+            self.update_prompt = false;
+            return;
+        };
+        egui::Window::new("Tableside update")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label(format!("Tableside {} is available.", offer.version));
+                ui.label("Nothing downloads until you press Install.");
+                ui.horizontal(|ui| {
+                    if ui.button("Install").clicked() {
+                        let offer = offer.clone();
+                        self.update_prompt = false;
+                        self.status = format!("Downloading Tableside {}…", offer.version);
+                        let (tx, rx) = mpsc::channel();
+                        thread::spawn(move || {
+                            let _ = tx.send(update::install_offer(&offer));
+                        });
+                        self.install_rx = Some(rx);
+                    }
+                    if ui.button("Not now").clicked() {
+                        update::dismiss_version(&offer.version);
+                        self.update_prompt = false;
+                        self.pending_update = None;
+                    }
+                });
+            });
+    }
+
     fn persist_combat(&mut self) {
         if let Some(campaign) = &self.campaign {
             let _ = save_combat(&campaign.folder, &campaign.combat);
@@ -802,6 +1031,33 @@ impl eframe::App for DmApp {
             player.clear_picture();
             self.host.set_player_state(player.clone());
         }
+        if ctx.input(|i| i.modifiers.alt && i.key_pressed(egui::Key::T)) {
+            if let Some(campaign) = self.campaign.as_mut() {
+                campaign.combat.next_turn();
+            }
+            self.persist_combat();
+        }
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::S)) && self.editing {
+            self.save_note();
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if self.editing {
+                if let Some(path) = self.open_path.clone() {
+                    self.open_file(&path);
+                }
+            } else {
+                self.show_file_search = false;
+                self.file_query.clear();
+            }
+        }
+        if ctx.input(|i| (i.modifiers.command && i.key_pressed(egui::Key::F)) || i.key_pressed(egui::Key::Slash)) {
+            self.show_file_search = true;
+        }
+        if ctx.input(|i| i.modifiers.alt && i.key_pressed(egui::Key::ArrowLeft)) {
+            self.go_back();
+        }
+        self.advance_finished_music();
+        self.poll_updates();
         if let Some(until) = self.hourglass_until {
             let remaining = (until - now_ms()).max(0);
             let mut player = self.player.lock();
@@ -925,7 +1181,7 @@ impl eframe::App for DmApp {
                     self.right = RightPanel::Lookup;
                 }
                 if ui.button("Check for updates").clicked() {
-                    self.status = crate::update::check_for_update();
+                    self.start_update_check(true);
                 }
                 if ui.button("Web sheet").clicked() {
                     self.show_web = !self.show_web;
@@ -947,6 +1203,7 @@ impl eframe::App for DmApp {
             }
             ui.label(&self.status);
         });
+        self.draw_update_prompt(&ctx);
 
         egui::Panel::left("files")
             .resizable(true)
@@ -1007,7 +1264,26 @@ impl eframe::App for DmApp {
                     self.show_tv = !self.show_tv;
                 }
                 ui.separator();
-                ui.heading("Files");
+                ui.horizontal(|ui| {
+                    ui.heading("Files");
+                    if ui.button("Find").clicked() {
+                        self.show_file_search = !self.show_file_search;
+                    }
+                    if ui.button("Back").clicked() {
+                        self.go_back();
+                    }
+                });
+                if self.show_file_search {
+                    ui.text_edit_singleline(&mut self.file_query);
+                    let query = self.file_query.to_lowercase();
+                    if let Some(campaign) = self.campaign.clone() {
+                        for path in campaign.files.iter().filter(|path| path.to_lowercase().contains(&query)) {
+                            if ui.selectable_label(self.open_path.as_deref() == Some(path.as_str()), path).clicked() {
+                                self.open_file(path);
+                            }
+                        }
+                    }
+                }
                 egui::ScrollArea::vertical().id_salt("tree").show(ui, |ui| {
                     if let Some(campaign) = self.campaign.clone() {
                         for node in &campaign.tree {
@@ -1384,6 +1660,17 @@ impl DmApp {
             if ui.button("Start combat").clicked() {
                 start = true;
             }
+            if ui.button("Roll NPCs").clicked() {
+                if let Some(campaign) = self.campaign.as_mut() {
+                    for row in &mut campaign.combat.combatants {
+                        if row.kind != CombatantKind::Pc {
+                            row.initiative = roll_expr("1d20").total;
+                        }
+                    }
+                    campaign.combat.sort();
+                }
+                self.persist_combat();
+            }
         });
         ui.horizontal(|ui| {
             if ui.button("Previous turn").clicked() {
@@ -1423,6 +1710,11 @@ impl DmApp {
                 }
             }
             if start {
+                for row in &mut campaign.combat.combatants {
+                    if row.kind != CombatantKind::Pc && row.initiative == 0 {
+                        row.initiative = roll_expr("1d20").total;
+                    }
+                }
                 campaign.combat.start();
                 campaign.combat.show_order_to_players = true;
             }
@@ -1470,10 +1762,47 @@ impl DmApp {
             self.mixer
                 .set_volumes(self.volumes.0, self.volumes.1, self.volumes.2);
             self.publish_mixer();
+            self.save_audio_prefs();
+        }
+        ui.horizontal(|ui| {
+            if ui.button(if self.mixer.music_paused() { "Play" } else { "Pause" }).clicked() {
+                if self.mixer.music_paused() {
+                    self.mixer.resume_music();
+                } else {
+                    self.mixer.pause_music();
+                }
+            }
+            if ui.button("Skip").clicked() {
+                if let Some(playlist_id) = self.music_playlist.clone() {
+                    let len = self
+                        .audio_lib
+                        .music
+                        .iter()
+                        .find(|playlist| playlist.id == playlist_id)
+                        .map(|playlist| playlist.tracks.len())
+                        .unwrap_or(0);
+                    let next = self.music_index + 1;
+                    if next < len {
+                        self.play_playlist_track(&playlist_id, next);
+                    } else if self.music_loop && len > 0 {
+                        self.play_playlist_track(&playlist_id, 0);
+                    } else {
+                        self.mixer.stop_music();
+                        self.music_playing = None;
+                        self.music_playlist = None;
+                        self.publish_mixer();
+                    }
+                }
+            }
+            ui.checkbox(&mut self.music_loop, "Loop");
+        });
+        if let Some(path) = &self.music_playing {
+            ui.label(format!("Now playing {path}"));
         }
         if ui.button("Stop all").clicked() {
             self.mixer.stop_all();
             self.music_playing = None;
+            self.music_playlist = None;
             self.ambience_playing = None;
             self.live_sfx.clear();
             self.publish_mixer();
@@ -1482,14 +1811,12 @@ impl DmApp {
         ui.label("Music moods");
         for playlist in self.audio_lib.music.clone() {
             ui.collapsing(&playlist.name, |ui| {
-                for track in playlist.tracks {
+                if ui.button(format!("Play {}", playlist.name)).clicked() {
+                    self.play_playlist_track(&playlist.id, 0);
+                }
+                for (index, track) in playlist.tracks.iter().enumerate() {
                     if ui.button(&track.name).clicked() {
-                        self.mixer.play_music(
-                            &campaign.folder.join(&track.relative_path),
-                            self.volumes.0 * self.volumes.1,
-                        );
-                        self.music_playing = Some(track.relative_path);
-                        self.publish_mixer();
+                        self.play_playlist_track(&playlist.id, index);
                     }
                 }
             });
