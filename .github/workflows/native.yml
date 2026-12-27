@@ -56,9 +56,14 @@ jobs:
         env:
           CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY }}
           CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD }}
+        shell: bash
         run: |
           cargo install cargo-packager --locked
           cargo build --release -p tableside -p tableside-player
+          if [ -z "${CARGO_PACKAGER_SIGN_PRIVATE_KEY:-}" ]; then
+            unset CARGO_PACKAGER_SIGN_PRIVATE_KEY
+            unset CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD
+          fi
           (cd apps/tableside && cargo packager --release -f nsis)
           (cd apps/tableside-player && cargo packager --release -f nsis)
       - name: Upload Windows packages
