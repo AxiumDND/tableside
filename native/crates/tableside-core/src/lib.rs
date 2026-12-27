@@ -14,6 +14,7 @@ pub mod map;
 pub mod paths;
 pub mod player;
 pub mod scenes;
+pub mod settings;
 pub mod version;
 pub mod vtt;
 

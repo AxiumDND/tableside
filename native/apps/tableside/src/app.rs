@@ -22,6 +22,7 @@ use tableside_core::map::{extract_map_note, replace_map_fence, MapNoteData};
 use tableside_core::paths::{
     find_sample_source, find_srd_dir, sample_working_path, tabledm_file_url, user_data_dir,
 };
+use tableside_core::settings::{read_electron_settings, restored_campaign_folder, restored_note_path};
 use tableside_core::player::{
     DiceThrow, PlayerBoxOfDoom, PlayerCrawl, PlayerGallery, PlayerGallerySlide, PlayerHourglass,
     PlayerHyperspace, PlayerLegend, PlayerPhone, PlayerState, PlayerVideo,
@@ -181,7 +182,7 @@ impl DmApp {
             monitors,
             new_system: SystemId::Dnd5e,
         };
-        app.open_sample();
+        app.restore_or_open_sample();
         if std::env::var("TABLESIDE_DEMO_SHOW").ok().as_deref() == Some("1") {
             app.open_file("Maps/Pale Well Caves.md");
             app.place_demo_tokens();
@@ -257,6 +258,25 @@ impl DmApp {
             ));
         }
         app
+    }
+
+    fn restore_or_open_sample(&mut self) {
+        let settings = read_electron_settings(&self.data_dir);
+        if settings.table_mode.as_deref() == Some("vtt") {
+            self.mode = TableMode::Vtt;
+        }
+        if matches!(settings.right_panel.as_deref(), Some("music")) {
+            self.right = RightPanel::Music;
+        }
+        if let Some(folder) = restored_campaign_folder(&settings) {
+            self.open_folder(folder.clone());
+            if let Some(path) = restored_note_path(&folder, &settings) {
+                self.open_file(&path);
+            }
+            self.status = "Opened the last campaign from this PC.".into();
+            return;
+        }
+        self.open_sample();
     }
 
     fn open_sample(&mut self) {

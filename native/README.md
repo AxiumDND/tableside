@@ -35,6 +35,7 @@ The updater embeds the public key in `native/updater.pub`. Signed updates need `
 ## Contracts kept
 
 - Existing campaign folders open without conversion
+- Electron `settings.json` can restore the last campaign folder and last open note when those paths still exist
 - `vtt-table.json` seats keep the same username and password (`scrypt$` hashes)
 - Table mode does not listen
 - Internet play listens on port 443
