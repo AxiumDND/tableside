@@ -683,7 +683,10 @@ impl eframe::App for DmApp {
         while gtk::events_pending() {
             gtk::main_iteration_do(false);
         }
-        if self.player.lock().crawl.is_some() || self.player.lock().video.is_some() {
+        if self.player.lock().crawl.is_some()
+            || self.player.lock().video.is_some()
+            || self.player.lock().hyperspace.is_some()
+        {
             ctx.request_repaint();
             ctx.request_repaint_of(egui::ViewportId::from_hash_of("tableside-tv"));
         }

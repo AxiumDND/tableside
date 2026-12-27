@@ -33,7 +33,7 @@ pub fn draw_tv(
     } else if let Some(phone) = &player.phone {
         draw_phone(ui, phone, campaign_folder, textures);
     } else if let Some(jump) = &player.hyperspace {
-        draw_card(ui, &jump.title, "Hyperspace");
+        draw_hyperspace(ui, jump);
     } else if let Some(doom) = &player.box_of_doom {
         draw_box(ui, doom);
     } else if let Some(src) = &player.image_src {
@@ -213,21 +213,86 @@ fn draw_video(
 }
 
 fn draw_legend(ui: &mut egui::Ui, legend: &tableside_core::player::PlayerLegend) {
-    let rect = ui.max_rect().shrink(36.0);
-    ui.painter()
-        .rect_filled(rect, 8.0, Color32::from_rgb(0x2A, 0x1C, 0x12));
+    let rect = ui.max_rect();
+    let (night, panel, title, body) = legend_colors(&legend.look);
+    ui.painter().rect_filled(rect, 0.0, night);
+    let card = rect.shrink(36.0);
+    ui.painter().rect_filled(card, 8.0, panel);
     let mut child = ui.new_child(
         egui::UiBuilder::new()
-            .max_rect(rect.shrink(28.0))
+            .max_rect(card.shrink(28.0))
             .layout(egui::Layout::top_down(egui::Align::Center)),
     );
-    child.label(egui::RichText::new(&legend.title).size(34.0).color(GOLD));
+    child.label(egui::RichText::new(&legend.title).size(34.0).color(title));
     child.add_space(16.0);
-    child.label(
-        egui::RichText::new(&legend.body)
-            .size(20.0)
-            .color(Color32::from_rgb(0xF4, 0xE4, 0xB3)),
+    child.label(egui::RichText::new(&legend.body).size(20.0).color(body));
+}
+
+fn legend_colors(look: &str) -> (Color32, Color32, Color32, Color32) {
+    match look.trim().to_ascii_lowercase().as_str() {
+        "embers" => (
+            Color32::from_rgb(0x12, 0x0A, 0x06),
+            Color32::from_rgb(0x2A, 0x14, 0x08),
+            Color32::from_rgb(0xF0, 0xD9, 0xA0),
+            Color32::from_rgb(0xFF, 0xEC, 0xD2),
+        ),
+        "crimson" => (
+            Color32::from_rgb(0x14, 0x06, 0x08),
+            Color32::from_rgb(0x2C, 0x0C, 0x12),
+            Color32::from_rgb(0xE8, 0xB4, 0xB4),
+            Color32::from_rgb(0xF6, 0xD6, 0xD0),
+        ),
+        "neon" => (
+            Color32::from_rgb(0x06, 0x0A, 0x14),
+            Color32::from_rgb(0x0C, 0x16, 0x28),
+            Color32::from_rgb(0x7E, 0xE0, 0xFF),
+            Color32::from_rgb(0xD6, 0xF4, 0xFF),
+        ),
+        _ => (
+            Color32::from_rgb(0x0C, 0x10, 0x14),
+            Color32::from_rgb(0x2A, 0x1C, 0x12),
+            GOLD,
+            Color32::from_rgb(0xF4, 0xE4, 0xB3),
+        ),
+    }
+}
+
+fn draw_hyperspace(ui: &mut egui::Ui, jump: &tableside_core::player::PlayerHyperspace) {
+    let rect = ui.max_rect();
+    ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as f32)
+        .unwrap_or(0.0);
+    let center = rect.center();
+    let reach = rect.width().max(rect.height());
+    for i in 0..140 {
+        let angle = (i as f32 / 140.0) * std::f32::consts::TAU + (i % 5) as f32 * 0.11;
+        let speed = 0.22 + (i % 9) as f32 * 0.03;
+        let phase = ((now * speed) + i as f32 * 37.0) % reach;
+        let dist = 8.0 + phase;
+        let dir = Vec2::new(angle.cos(), angle.sin());
+        let start = center + dir * dist;
+        let end = center + dir * (dist + 22.0 + (i % 6) as f32 * 8.0);
+        if rect.expand(40.0).contains(start) || rect.expand(40.0).contains(end) {
+            ui.painter().line_segment(
+                [start, end],
+                egui::Stroke::new(1.6, Color32::from_rgb(0xC8, 0xDC, 0xFF)),
+            );
+        }
+    }
+    ui.painter().text(
+        Pos2::new(center.x, rect.max.y - 48.0),
+        egui::Align2::CENTER_CENTER,
+        if jump.title.is_empty() {
+            "Hyperspace"
+        } else {
+            &jump.title
+        },
+        egui::FontId::proportional(28.0),
+        GOLD,
     );
+    ui.ctx().request_repaint();
 }
 
 fn draw_gallery(
