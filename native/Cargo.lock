@@ -5510,12 +5510,12 @@ version = "1.9.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
- "cargo-packager-updater",
  "dirs 6.0.0",
  "eframe",
  "egui",
  "gtk",
  "image",
+ "minisign-verify",
  "parking_lot",
  "reqwest",
  "rodio",

@@ -1,9 +1,12 @@
 use std::collections::HashMap;
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Vec2};
 use tableside_core::fog::decode_fog;
 use tableside_core::paths::player_data_dir;
+use tableside_core::update::UpdateOffer;
 use tableside_core::version::{APP_VERSION, PLAYER_APP_NAME};
 use tableside_core::vtt::VttTableSnapshot;
 
@@ -11,6 +14,7 @@ use crate::audio::PlayerAudio;
 use crate::beyond::BeyondPane;
 use crate::crawl::draw_crawl;
 use crate::net::TableClient;
+use crate::update::{self, UpdateCheck};
 
 pub struct PlayerApp {
     client: TableClient,
@@ -30,6 +34,13 @@ pub struct PlayerApp {
     show_beyond: bool,
     audio: PlayerAudio,
     fingerprint: Option<String>,
+    update_rx: Option<Receiver<UpdateCheck>>,
+    install_rx: Option<Receiver<Result<String, String>>>,
+    pending_update: Option<UpdateOffer>,
+    update_prompt: bool,
+    update_status: Option<String>,
+    launch_check_started: bool,
+    update_from_button: bool,
 }
 
 impl PlayerApp {
@@ -60,6 +71,13 @@ impl PlayerApp {
             show_beyond: true,
             audio: PlayerAudio::new(),
             fingerprint: None,
+            update_rx: None,
+            install_rx: None,
+            pending_update: None,
+            update_prompt: false,
+            update_status: None,
+            launch_check_started: false,
+            update_from_button: false,
         };
         if std::env::var("TABLESIDE_DEMO_LOGIN").ok().as_deref() == Some("1") {
             match app.client.connect(&app.link) {
@@ -120,6 +138,7 @@ impl eframe::App for PlayerApp {
             gtk::main_iteration_do(false);
         }
         self.poll();
+        self.poll_updates(false);
         ctx.request_repaint_after(Duration::from_millis(200));
     }
 
@@ -135,13 +154,17 @@ impl eframe::App for PlayerApp {
                     self.show_beyond = !self.show_beyond;
                 }
                 if ui.button("Check for updates").clicked() {
-                    self.error = Some(crate::update::check_for_update());
+                    self.start_update_check(true);
                 }
             });
             if let Some(error) = &self.error {
                 ui.colored_label(Color32::LIGHT_RED, error);
             }
+            if let Some(status) = &self.update_status {
+                ui.label(status);
+            }
         });
+        self.draw_update_prompt(ui);
 
         if self.show_beyond {
             egui::Panel::right("beyond")
@@ -181,6 +204,99 @@ impl eframe::App for PlayerApp {
 }
 
 impl PlayerApp {
+    fn start_update_check(&mut self, from_button: bool) {
+        if self.update_rx.is_some() {
+            return;
+        }
+        if from_button {
+            self.update_status = Some("Checking for updates…".into());
+        }
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = tx.send(update::check_for_update());
+        });
+        self.update_rx = Some(rx);
+        self.update_from_button = from_button;
+    }
+
+    fn poll_updates(&mut self, from_button_wait: bool) {
+        let _ = from_button_wait;
+        if !self.launch_check_started {
+            self.launch_check_started = true;
+            if update::running_packaged() {
+                self.start_update_check(false);
+            }
+        }
+        if let Some(rx) = &self.update_rx {
+            if let Ok(check) = rx.try_recv() {
+                self.update_rx = None;
+                self.apply_update_check(check, self.update_from_button);
+            }
+        }
+        if let Some(rx) = &self.install_rx {
+            if let Ok(result) = rx.try_recv() {
+                self.install_rx = None;
+                match result {
+                    Ok(message) => self.update_status = Some(message),
+                    Err(error) => self.error = Some(error),
+                }
+            }
+        }
+    }
+
+    fn apply_update_check(&mut self, check: UpdateCheck, from_button: bool) {
+        match check {
+            UpdateCheck::Available(offer) => {
+                let dismissed = update::dismissed_version();
+                self.update_status = Some(update::check_message(&UpdateCheck::Available(offer.clone())));
+                if from_button || dismissed.as_deref() != Some(offer.version.as_str()) {
+                    self.pending_update = Some(offer);
+                    self.update_prompt = true;
+                }
+            }
+            other => {
+                self.pending_update = None;
+                self.update_prompt = false;
+                self.update_status = Some(update::check_message(&other));
+            }
+        }
+    }
+
+    fn draw_update_prompt(&mut self, ui: &mut egui::Ui) {
+        if !self.update_prompt {
+            return;
+        }
+        let Some(offer) = self.pending_update.clone() else {
+            self.update_prompt = false;
+            return;
+        };
+        egui::Window::new("Tableside Player update")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ui.ctx(), |ui| {
+                ui.label(format!("Tableside Player {} is available.", offer.version));
+                ui.label("Install the player client from the same release as the DM. Nothing downloads until you press Install.");
+                ui.horizontal(|ui| {
+                    if ui.button("Install").clicked() {
+                        let offer = offer.clone();
+                        self.update_prompt = false;
+                        self.update_status = Some(format!("Downloading Tableside Player {}…", offer.version));
+                        let (tx, rx) = mpsc::channel();
+                        thread::spawn(move || {
+                            let _ = tx.send(update::install_offer(&offer));
+                        });
+                        self.install_rx = Some(rx);
+                    }
+                    if ui.button("Not now").clicked() {
+                        update::dismiss_version(&offer.version);
+                        self.update_prompt = false;
+                        self.pending_update = None;
+                    }
+                });
+            });
+    }
+
     fn draw_signin(&mut self, ui: &mut egui::Ui) {
         ui.heading("Join the table");
         ui.label("Paste the table link, then sign in with your Tableside username and password.");
