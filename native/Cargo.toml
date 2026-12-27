@@ -1,0 +1,57 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/tableside-core",
+    "crates/tableside-host",
+    "apps/tableside",
+    "apps/tableside-player",
+]
+
+[workspace.package]
+version = "1.9.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/AxiumDND/tableside"
+rust-version = "1.95"
+
+[workspace.dependencies]
+tableside-core = { path = "crates/tableside-core" }
+tableside-host = { path = "crates/tableside-host" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+anyhow = "1"
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+hex = "0.4"
+rand = "0.9"
+regex = "1"
+scrypt = "0.12"
+sha1 = "0.10"
+sha2 = "0.10"
+subtle = "2"
+url = "2"
+walkdir = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "fs", "net", "time"] }
+axum = { version = "0.8", features = ["macros"] }
+axum-server = { version = "0.7", features = ["tls-rustls"] }
+tower-http = { version = "0.6", features = ["cors"] }
+rcgen = "0.13"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pemfile = "2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "cookies", "blocking"] }
+eframe = { version = "0.38.1", default-features = true }
+egui = "0.38.1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+wry = "0.58.2"
+rfd = "0.15"
+rodio = { version = "0.20", default-features = false, features = ["mp3", "wav", "vorbis", "flac"] }
+dirs = "6"
+uuid = { version = "1", features = ["v4"] }
+parking_lot = "0.12"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[profile.release]
+lto = true
+codegen-units = 1

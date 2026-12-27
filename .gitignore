@@ -22,3 +22,6 @@ examples/Pathfinder test/
 resources/local-portraits/
 /WOTC/
 examples/scifi test/
+/native/target
+/native/**/*.rs.bk
+

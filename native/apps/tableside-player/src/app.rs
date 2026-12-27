@@ -1,0 +1,347 @@
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use eframe::egui::{self, Color32, Pos2, Rect, Sense, Vec2};
+use tableside_core::fog::decode_fog;
+use tableside_core::paths::player_data_dir;
+use tableside_core::version::{APP_VERSION, PLAYER_APP_NAME};
+use tableside_core::vtt::VttTableSnapshot;
+
+use crate::audio::PlayerAudio;
+use crate::beyond::BeyondPane;
+use crate::net::TableClient;
+
+pub struct PlayerApp {
+    client: TableClient,
+    link: String,
+    username: String,
+    password: String,
+    confirm: String,
+    character: String,
+    session_name: Option<String>,
+    snapshot: Option<VttTableSnapshot>,
+    error: Option<String>,
+    textures: HashMap<String, egui::TextureHandle>,
+    last_poll: Instant,
+    pan: Vec2,
+    zoom: f32,
+    beyond: BeyondPane,
+    show_beyond: bool,
+    audio: PlayerAudio,
+    fingerprint: Option<String>,
+}
+
+impl PlayerApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let mut visuals = egui::Visuals::dark();
+        visuals.panel_fill = Color32::from_rgb(0x14, 0x0F, 0x0C);
+        cc.egui_ctx.set_visuals(visuals);
+        #[cfg(target_os = "linux")]
+        {
+            let _ = gtk::init();
+        }
+        let _ = std::fs::create_dir_all(player_data_dir());
+        let mut app = Self {
+            client: TableClient::new(),
+            link: std::env::var("TABLESIDE_TABLE_LINK").unwrap_or_default(),
+            username: String::new(),
+            password: String::new(),
+            confirm: String::new(),
+            character: String::new(),
+            session_name: None,
+            snapshot: None,
+            error: None,
+            textures: HashMap::new(),
+            last_poll: Instant::now() - Duration::from_secs(1),
+            pan: Vec2::ZERO,
+            zoom: 1.0,
+            beyond: BeyondPane::new(player_data_dir().join("beyond")),
+            show_beyond: true,
+            audio: PlayerAudio::new(),
+            fingerprint: None,
+        };
+        if std::env::var("TABLESIDE_DEMO_LOGIN").ok().as_deref() == Some("1") {
+            match app.client.connect(&app.link) {
+                Ok(fingerprint) => {
+                    app.fingerprint = Some(fingerprint);
+                    match app.client.login("mira", "longenough") {
+                        Ok(session) => app.session_name = Some(session.character_name),
+                        Err(error) => app.error = Some(error),
+                    }
+                }
+                Err(error) => app.error = Some(error),
+            }
+        }
+        app
+    }
+
+    fn poll(&mut self) {
+        if self.session_name.is_none() {
+            return;
+        }
+        if self.last_poll.elapsed() < Duration::from_millis(400) {
+            return;
+        }
+        self.last_poll = Instant::now();
+        match self.client.table() {
+            Ok(snapshot) => {
+                if snapshot.protocol_version != 0
+                    && snapshot.protocol_version != tableside_core::version::PROTOCOL_VERSION
+                {
+                    self.error = Some("Install the player client from the same release as the DM.".into());
+                }
+                self.audio.follow(&self.client, &snapshot.mixer);
+                self.snapshot = Some(snapshot);
+                self.error = None;
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    fn texture(&mut self, ctx: &egui::Context, url: &str) -> Option<egui::TextureHandle> {
+        if let Some(tex) = self.textures.get(url) {
+            return Some(tex.clone());
+        }
+        let bytes = self.client.picture(url).ok()?;
+        let image = image::load_from_memory(&bytes).ok()?.to_rgba8();
+        let size = [image.width() as usize, image.height() as usize];
+        let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+        let tex = ctx.load_texture(url, color, Default::default());
+        self.textures.insert(url.to_string(), tex.clone());
+        Some(tex)
+    }
+}
+
+impl eframe::App for PlayerApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(target_os = "linux")]
+        while gtk::events_pending() {
+            gtk::main_iteration_do(false);
+        }
+        self.poll();
+        ctx.request_repaint_after(Duration::from_millis(200));
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        egui::Panel::top("player-header").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.heading(format!("{PLAYER_APP_NAME}  {APP_VERSION}"));
+                if let Some(name) = &self.session_name {
+                    ui.label(name);
+                }
+                if ui.button(if self.show_beyond { "Hide Beyond" } else { "D&D Beyond" }).clicked() {
+                    self.show_beyond = !self.show_beyond;
+                }
+            });
+            if let Some(error) = &self.error {
+                ui.colored_label(Color32::LIGHT_RED, error);
+            }
+        });
+
+        if self.show_beyond {
+            egui::Panel::right("beyond")
+                .resizable(true)
+                .default_size(390.0)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("D&D Beyond · phone layout");
+                        if ui.button("Home").clicked() {
+                            self.beyond.go(tableside_core::beyond::BEYOND_HOME);
+                        }
+                        if ui.button("Characters").clicked() {
+                            self.beyond.go("https://www.dndbeyond.com/characters");
+                        }
+                    });
+                    ui.label("Sign in on Beyond’s own page. Tableside never asks for that password.");
+                    if let Some(error) = &self.beyond.error {
+                        ui.colored_label(Color32::LIGHT_RED, error);
+                    }
+                    self.beyond.ensure(frame);
+                    let rect = ui.available_rect_before_wrap();
+                    ui.add(egui::EmbeddedView::new(egui::Id::new("player-beyond")).above().size(rect.size()));
+                    self.beyond.place(Some(rect));
+                });
+        } else {
+            self.beyond.place(None);
+        }
+
+        egui::CentralPanel::default().show(ui, |ui| {
+            if self.session_name.is_none() {
+                self.draw_signin(ui);
+                return;
+            }
+            self.draw_table(ui, &ctx);
+        });
+    }
+}
+
+impl PlayerApp {
+    fn draw_signin(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Join the table");
+        ui.label("Paste the table link, then sign in with your Tableside username and password.");
+        ui.text_edit_singleline(&mut self.link);
+        if ui.button("Connect").clicked() {
+            match self.client.connect(&self.link) {
+                Ok(fingerprint) => {
+                    self.fingerprint = Some(fingerprint);
+                    self.error = None;
+                }
+                Err(error) => self.error = Some(error),
+            }
+        }
+        if let Some(fingerprint) = &self.fingerprint {
+            ui.label(format!("House certificate {}", &fingerprint[..fingerprint.len().min(16)]));
+        }
+        ui.separator();
+        ui.label("Username");
+        ui.text_edit_singleline(&mut self.username);
+        ui.label("Password");
+        ui.add(egui::TextEdit::singleline(&mut self.password).password(true));
+        ui.label("Confirm password (new seat)");
+        ui.add(egui::TextEdit::singleline(&mut self.confirm).password(true));
+        ui.label("Character name");
+        ui.text_edit_singleline(&mut self.character);
+        ui.horizontal(|ui| {
+            if ui.button("Sign in").clicked() {
+                match self.client.login(&self.username, &self.password) {
+                    Ok(session) => {
+                        self.session_name = Some(session.character_name);
+                        self.error = None;
+                    }
+                    Err(error) => self.error = Some(error),
+                }
+            }
+            if ui.button("Create seat").clicked() {
+                match self.client.register(&self.username, &self.password, &self.confirm, &self.character)
+                {
+                    Ok(session) => {
+                        self.session_name = Some(session.character_name);
+                        self.error = None;
+                    }
+                    Err(error) => self.error = Some(error),
+                }
+            }
+        });
+    }
+
+    fn draw_table(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let Some(snapshot) = self.snapshot.clone() else {
+            ui.label("Waiting for the table…");
+            return;
+        };
+        if let Some(crawl) = &snapshot.crawl {
+            ui.heading(&crawl.title);
+            if let Some(preface) = &crawl.preface {
+                ui.label(preface);
+            }
+            ui.label(&crawl.body);
+        }
+        if snapshot.show_initiative {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(format!("Round {}", snapshot.initiative_round.max(1)));
+                for entry in &snapshot.initiative {
+                    let text = if entry.active {
+                        egui::RichText::new(&entry.name).strong().color(Color32::from_rgb(0xE0, 0xC3, 0x6A))
+                    } else {
+                        egui::RichText::new(&entry.name)
+                    };
+                    ui.label(text);
+                }
+            });
+        }
+        if snapshot.view == "idle" && snapshot.crawl.is_none() {
+            ui.centered_and_justified(|ui| {
+                ui.label("The DM has not shown a picture yet.");
+            });
+            return;
+        }
+        let Some(url) = snapshot.image_url.clone() else { return };
+        let Some(tex) = self.texture(ctx, &url) else {
+            ui.label("Loading the table picture…");
+            return;
+        };
+        let available = ui.available_size();
+        let (rect, response) = ui.allocate_exact_size(available, Sense::click_and_drag());
+        if snapshot.view == "map" && !snapshot.art_fixed {
+            if response.dragged() && snapshot.assigned_token_id.is_none() {
+                self.pan += response.drag_delta();
+            }
+            if response.hovered() {
+                let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+                if scroll != 0.0 {
+                    self.zoom = (self.zoom * (1.0 + scroll * 0.001)).clamp(0.4, 4.0);
+                }
+            }
+        }
+        let mut fitted = fit(rect, tex.size_vec2() * self.zoom);
+        fitted = fitted.translate(self.pan);
+        ui.painter().image(
+            tex.id(),
+            fitted,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+        if snapshot.view == "map" {
+            let cells = decode_fog(&snapshot.fog, snapshot.fog_size);
+            let size = snapshot.fog_size.max(1) as f32;
+            let cw = fitted.width() / size;
+            let ch = fitted.height() / size;
+            for y in 0..snapshot.fog_size {
+                for x in 0..snapshot.fog_size {
+                    if cells.get((y * snapshot.fog_size + x) as usize).copied().unwrap_or(0) != 0 {
+                        let cell = Rect::from_min_size(
+                            Pos2::new(fitted.min.x + x as f32 * cw, fitted.min.y + y as f32 * ch),
+                            Vec2::new(cw + 0.4, ch + 0.4),
+                        );
+                        ui.painter()
+                            .rect_filled(cell, 0.0, Color32::from_black_alpha(200));
+                    }
+                }
+            }
+            for token in &snapshot.tokens {
+                let center = Pos2::new(
+                    fitted.min.x + token.x * fitted.width(),
+                    fitted.min.y + token.y * fitted.height(),
+                );
+                let assigned = snapshot.assigned_token_id.as_deref() == Some(token.id.as_str());
+                let color = if assigned {
+                    Color32::from_rgb(0xE0, 0xC3, 0x6A)
+                } else {
+                    Color32::from_rgb(0x4C, 0x8B, 0xF5)
+                };
+                ui.painter().circle_filled(center, 16.0, color);
+                ui.painter().text(
+                    center,
+                    egui::Align2::CENTER_CENTER,
+                    token.label.chars().next().unwrap_or('?'),
+                    egui::FontId::proportional(14.0),
+                    Color32::BLACK,
+                );
+                if assigned && response.drag_stopped() {
+                    if let Some(pos) = response.interact_pointer_pos() {
+                        if fitted.contains(pos) {
+                            let x = (pos.x - fitted.min.x) / fitted.width();
+                            let y = (pos.y - fitted.min.y) / fitted.height();
+                            match self.client.move_token(&token.id, x, y) {
+                                Ok(next) => self.snapshot = Some(next),
+                                Err(error) => self.error = Some(error),
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(track) = &snapshot.mixer.music {
+            ui.label(format!("Music: {}", track.name));
+        }
+    }
+}
+
+fn fit(bounds: Rect, size: Vec2) -> Rect {
+    if size.x <= 0.0 || size.y <= 0.0 {
+        return bounds;
+    }
+    let scale = (bounds.width() / size.x).min(bounds.height() / size.y);
+    Rect::from_center_size(bounds.center(), size * scale)
+}

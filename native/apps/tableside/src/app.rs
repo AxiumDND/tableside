@@ -1,0 +1,1043 @@
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use eframe::egui::{self, Color32, Pos2, Rect, Sense, Vec2};
+use parking_lot::Mutex;
+use tableside_core::audio::{scan_audio, AudioLibrary};
+use tableside_core::campaign::{
+    copy_dir, first_note, load_campaign, read_note, resolve_map_image, sample_revision, save_combat,
+    write_note, Campaign, CampaignTreeNode,
+};
+use tableside_core::combat::{Combatant, CombatantKind};
+use tableside_core::crawl::extract_crawl;
+use tableside_core::dice::roll_expr;
+use tableside_core::fog::{decode_fog, encode_fog, paint_fog_disk, DEFAULT_FOG_SIZE};
+use tableside_core::layout::{is_image_ext, is_note_ext};
+use tableside_core::lookup::{load_srd, search, LookupHit};
+use tableside_core::map::{extract_map_note, replace_map_fence, MapNoteData};
+use tableside_core::paths::{
+    find_sample_source, find_srd_dir, sample_working_path, tabledm_file_url, user_data_dir,
+};
+use tableside_core::player::{DiceThrow, PlayerCrawl, PlayerMapView, PlayerState};
+use tableside_core::version::{APP_NAME, APP_VERSION};
+use tableside_core::vtt::MixerSnapshot;
+use tableside_host::{show_map_state, HostHandle};
+
+use crate::audio::MixerEngine;
+use crate::theme::{self, GOLD, INK};
+use crate::tv::draw_tv;
+use crate::webpane::WebPane;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TableMode {
+    Table,
+    Vtt,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RightPanel {
+    Combat,
+    Music,
+    Lookup,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MapTool {
+    Pan,
+    FogCover,
+    FogClear,
+    Token,
+}
+
+pub struct TextureCache {
+    inner: HashMap<PathBuf, egui::TextureHandle>,
+}
+
+impl TextureCache {
+    fn new() -> Self {
+        Self {
+            inner: HashMap::new(),
+        }
+    }
+
+    pub fn get(&mut self, ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
+        if let Some(tex) = self.inner.get(path) {
+            return Some(tex.clone());
+        }
+        let bytes = fs::read(path).ok()?;
+        let image = image::load_from_memory(&bytes).ok()?.to_rgba8();
+        let size = [image.width() as usize, image.height() as usize];
+        let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+        let tex = ctx.load_texture(path.to_string_lossy(), color, Default::default());
+        self.inner.insert(path.to_path_buf(), tex.clone());
+        Some(tex)
+    }
+}
+
+pub struct DmApp {
+    data_dir: PathBuf,
+    campaign: Option<Campaign>,
+    open_path: Option<String>,
+    note_text: String,
+    note_dirty: bool,
+    editing: bool,
+    player: Arc<Mutex<PlayerState>>,
+    textures: TextureCache,
+    host: HostHandle,
+    runtime: tokio::runtime::Runtime,
+    mode: TableMode,
+    right: RightPanel,
+    map_tool: MapTool,
+    map_data: Option<MapNoteData>,
+    fog_cells: Vec<u8>,
+    selected_image: Option<String>,
+    lookup: Vec<LookupHit>,
+    lookup_query: String,
+    audio_lib: AudioLibrary,
+    mixer: MixerEngine,
+    music_playing: Option<String>,
+    ambience_playing: Option<String>,
+    dice_expr: String,
+    dice_log: Vec<String>,
+    show_tv: bool,
+    status: String,
+    header_icon: Option<egui::TextureHandle>,
+    web: WebPane,
+    show_web: bool,
+    volumes: (f32, f32, f32, f32),
+}
+
+impl DmApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        theme::apply(&cc.egui_ctx);
+        #[cfg(target_os = "linux")]
+        {
+            let _ = gtk::init();
+        }
+        let data_dir = user_data_dir();
+        let _ = fs::create_dir_all(&data_dir);
+        let host = HostHandle::new(data_dir.clone());
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("tokio");
+        let mut app = Self {
+            data_dir: data_dir.clone(),
+            campaign: None,
+            open_path: None,
+            note_text: String::new(),
+            note_dirty: false,
+            editing: false,
+            player: Arc::new(Mutex::new(PlayerState::default())),
+            textures: TextureCache::new(),
+            host,
+            runtime,
+            mode: TableMode::Table,
+            right: RightPanel::Combat,
+            map_tool: MapTool::Pan,
+            map_data: None,
+            fog_cells: Vec::new(),
+            selected_image: None,
+            lookup: find_srd_dir().map(|dir| load_srd(&dir)).unwrap_or_default(),
+            lookup_query: String::new(),
+            audio_lib: AudioLibrary::default(),
+            mixer: MixerEngine::new(),
+            music_playing: None,
+            ambience_playing: None,
+            dice_expr: "1d20".into(),
+            dice_log: Vec::new(),
+            show_tv: std::env::var("TABLESIDE_FORCE_PLAYER").ok().as_deref() == Some("1")
+                || monitor_count(&cc.egui_ctx) > 1,
+            status: "Open Sample to load Greystead.".into(),
+            header_icon: None,
+            web: WebPane::new(data_dir.join("dm-websheet")),
+            show_web: false,
+            volumes: (0.8, 0.7, 0.6, 0.8),
+        };
+        app.open_sample();
+        if std::env::var("TABLESIDE_DEMO_SHOW").ok().as_deref() == Some("1") {
+            app.open_file("Maps/Pale Well Caves.md");
+            app.show_to_players();
+            app.show_tv = true;
+        }
+        if std::env::var("TABLESIDE_DEMO_SHARE").ok().as_deref() == Some("1") {
+            app.mode = TableMode::Vtt;
+            let port = std::env::var("TABLESIDE_PORT")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(tableside_core::vtt::VTT_DEFAULT_PORT);
+            match app.runtime.block_on(app.host.share(port)) {
+                Ok(status) => {
+                    app.status = status.table_link.unwrap_or_else(|| "Sharing.".into());
+                }
+                Err(error) => app.status = format!("Could not share: {error}"),
+            }
+        }
+        if let Ok(image) = image::load_from_memory(include_bytes!("../../../resources/header-icon.png")) {
+            let rgba = image.to_rgba8();
+            let size = [rgba.width() as usize, rgba.height() as usize];
+            app.header_icon = Some(cc.egui_ctx.load_texture(
+                "campaign-tome",
+                egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()),
+                Default::default(),
+            ));
+        }
+        app
+    }
+
+    fn open_sample(&mut self) {
+        let Some(source) = find_sample_source() else {
+            self.status = "Greystead sample was not found beside the app.".into();
+            return;
+        };
+        let dest = sample_working_path(&self.data_dir);
+        let refresh = !dest.join("campaign.json").is_file()
+            || sample_revision(&source) > sample_revision(&dest);
+        if refresh {
+            let _ = fs::remove_dir_all(&dest);
+            if copy_dir(&source, &dest).is_err() {
+                self.status = "Could not copy the Greystead sample.".into();
+                return;
+            }
+        }
+        self.open_folder(dest);
+    }
+
+    fn open_folder(&mut self, folder: PathBuf) {
+        match load_campaign(&folder) {
+            Ok(campaign) => {
+                self.audio_lib = scan_audio(&campaign.folder);
+                self.player.lock().campaign_title = campaign.name.clone();
+                self.host.set_campaign(Some(campaign.folder.clone()));
+                let first = first_note(&campaign);
+                self.campaign = Some(campaign);
+                if let Some(path) = first {
+                    self.open_file(&path);
+                }
+                self.status = "Campaign open.".into();
+            }
+            Err(error) => self.status = format!("Could not open that folder: {error}"),
+        }
+    }
+
+    fn open_file(&mut self, relative: &str) {
+        let Some(campaign) = &self.campaign else { return };
+        self.open_path = Some(relative.to_string());
+        self.editing = false;
+        self.note_dirty = false;
+        self.selected_image = None;
+        if is_note_ext(
+            &Path::new(relative)
+                .extension()
+                .map(|e| format!(".{}", e.to_string_lossy()))
+                .unwrap_or_default(),
+        ) {
+            self.note_text = read_note(&campaign.folder, relative).unwrap_or_default();
+            self.map_data = extract_map_note(&self.note_text);
+            if let Some(map) = &self.map_data {
+                self.fog_cells = decode_fog(&map.fog, map.fog_size);
+            } else {
+                self.fog_cells.clear();
+            }
+        } else {
+            self.note_text.clear();
+            self.map_data = None;
+            if is_image_ext(
+                &Path::new(relative)
+                    .extension()
+                    .map(|e| format!(".{}", e.to_string_lossy()))
+                    .unwrap_or_default(),
+            ) {
+                self.selected_image = Some(relative.to_string());
+            }
+        }
+    }
+
+    fn save_note(&mut self) {
+        let (Some(campaign), Some(path)) = (&self.campaign, &self.open_path) else {
+            return;
+        };
+        if let Some(map) = self.map_data.as_mut() {
+            map.fog = encode_fog(&self.fog_cells);
+            self.note_text = replace_map_fence(&self.note_text, map);
+        }
+        if write_note(&campaign.folder, path, &self.note_text).is_ok() {
+            self.note_dirty = false;
+            self.editing = false;
+            self.reload_campaign();
+        }
+    }
+
+    fn reload_campaign(&mut self) {
+        if let Some(folder) = self.campaign.as_ref().map(|c| c.folder.clone()) {
+            if let Ok(campaign) = load_campaign(&folder) {
+                self.audio_lib = scan_audio(&campaign.folder);
+                self.host.set_campaign(Some(folder));
+                self.campaign = Some(campaign);
+            }
+        }
+    }
+
+    fn show_to_players(&mut self) {
+        let Some(campaign) = self.campaign.clone() else { return };
+        if let (Some(path), Some(_)) = (&self.open_path, &self.map_data) {
+            if let Some(mut state) = show_map_state(&campaign, path, &self.note_text, (1.0, 0.5, 0.5)) {
+                let mut player = self.player.lock();
+                state.initiative = player.initiative.clone();
+                state.show_initiative = player.show_initiative;
+                state.initiative_round = player.initiative_round;
+                *player = state;
+                self.host.set_player_state(player.clone());
+                self.show_tv = true;
+                self.status = "Map shown to players.".into();
+                return;
+            }
+            self.status = "Could not show that map to players.".into();
+        }
+        let image = self.selected_image.clone().or_else(|| {
+            first_wiki_image(&self.note_text).and_then(|name| {
+                self.open_path.as_ref().and_then(|note| {
+                    self.campaign
+                        .as_ref()
+                        .and_then(|campaign| resolve_map_image(campaign, note, &name))
+                })
+            })
+        });
+        if let Some(rel) = image {
+            let mut player = self.player.lock();
+            player.image_src = Some(tabledm_file_url(&rel));
+            player.image_title = Path::new(&rel)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Art")
+                .into();
+            player.map_view = None;
+            player.crawl = None;
+            self.host.set_player_state(player.clone());
+            self.show_tv = true;
+        }
+    }
+
+    fn play_crawl(&mut self) {
+        let Some(block) = extract_crawl(&self.note_text) else { return };
+        let mut player = self.player.lock();
+        player.crawl = Some(PlayerCrawl {
+            title: block.title,
+            body: block.body,
+            started_at: now_ms(),
+            preface: block.preface,
+        });
+        self.host.set_player_state(player.clone());
+        self.show_tv = true;
+    }
+
+    fn roll(&mut self, expr: &str, show: bool) {
+        let result = roll_expr(expr);
+        self.dice_log.insert(0, format!("{} → {} {}", result.expr, result.total, result.detail));
+        if show {
+            let mut player = self.player.lock();
+            player.dice = Some(DiceThrow {
+                expr: result.expr,
+                total: result.total,
+                detail: result.detail,
+                faces: result.faces,
+                started_at: now_ms(),
+            });
+            self.host.set_player_state(player.clone());
+            self.show_tv = true;
+        }
+    }
+
+    fn persist_combat(&mut self) {
+        if let Some(campaign) = &self.campaign {
+            let _ = save_combat(&campaign.folder, &campaign.combat);
+            let mut player = self.player.lock();
+            player.apply_combat(&campaign.combat, campaign.system);
+            self.host.set_player_state(player.clone());
+        }
+    }
+
+    fn publish_mixer(&mut self) {
+        let mut files = HashMap::new();
+        let mut mixer = MixerSnapshot {
+            music_volume: self.volumes.1,
+            ambience_volume: self.volumes.2,
+            sfx_volume: self.volumes.3,
+            master_volume: self.volumes.0,
+            master_muted: false,
+            ..Default::default()
+        };
+        if let (Some(campaign), Some(path)) = (&self.campaign, &self.music_playing) {
+            files.insert("music".into(), campaign.folder.join(path));
+            mixer.music = Some(tableside_host::mixer_track("music", path));
+        }
+        if let (Some(campaign), Some(path)) = (&self.campaign, &self.ambience_playing) {
+            files.insert("ambience".into(), campaign.folder.join(path));
+            mixer.ambience = Some(tableside_host::mixer_track("ambience", path));
+        }
+        self.host.set_mixer(mixer, files);
+    }
+}
+
+impl eframe::App for DmApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(target_os = "linux")]
+        while gtk::events_pending() {
+            gtk::main_iteration_do(false);
+        }
+        if ctx.input(|i| i.modifiers.alt && i.key_pressed(egui::Key::S)) {
+            self.show_to_players();
+        }
+        if ctx.input(|i| i.modifiers.alt && i.key_pressed(egui::Key::X)) {
+            let mut player = self.player.lock();
+            player.clear_picture();
+            self.host.set_player_state(player.clone());
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        if self.show_tv {
+            let player = self.player.clone();
+            let folder = self.campaign.as_ref().map(|c| c.folder.clone());
+            ctx.show_viewport_immediate(
+                egui::ViewportId::from_hash_of("tableside-tv"),
+                egui::ViewportBuilder::default()
+                    .with_title("Tableside — Players")
+                    .with_fullscreen(monitor_count(&ctx) > 1)
+                    .with_inner_size([1280.0, 720.0]),
+                |ui, _class| {
+                    if ui.input(|i| i.viewport().close_requested()) {
+                        // handled after
+                    }
+                    let state = player.lock().clone();
+                    let mut cache = TextureCache::new();
+                    draw_tv(ui, &state, folder.as_deref(), &mut cache);
+                },
+            );
+        }
+
+        egui::Panel::top("header").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if let Some(icon) = &self.header_icon {
+                    ui.image((icon.id(), Vec2::splat(28.0)));
+                }
+                ui.heading(format!("{APP_NAME}  {APP_VERSION}"));
+                ui.label(self.campaign.as_ref().map(|c| c.name.as_str()).unwrap_or("No campaign"));
+                ui.separator();
+                if ui.button("Sample").clicked() {
+                    self.open_sample();
+                }
+                if ui.button("Open campaign…").clicked() {
+                    if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                        self.open_folder(folder);
+                    }
+                }
+                if ui
+                    .selectable_label(self.mode == TableMode::Table, "Table mode")
+                    .clicked()
+                {
+                    self.mode = TableMode::Table;
+                    self.host.end_share();
+                    self.runtime.block_on(self.host.stop());
+                }
+                if ui
+                    .selectable_label(self.mode == TableMode::Vtt, "VTT mode")
+                    .clicked()
+                {
+                    self.mode = TableMode::Vtt;
+                }
+                if self.mode == TableMode::Vtt {
+                    if ui.button("Share table").clicked() {
+                        let port = std::env::var("TABLESIDE_PORT")
+                            .ok()
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(tableside_core::vtt::VTT_DEFAULT_PORT);
+                        match self.runtime.block_on(self.host.share(port)) {
+                            Ok(status) => {
+                                self.status = status
+                                    .table_link
+                                    .unwrap_or_else(|| "Sharing.".into());
+                            }
+                            Err(error) => self.status = format!("Could not share: {error}"),
+                        }
+                    }
+                    if ui.button("End share").clicked() {
+                        self.host.end_share();
+                    }
+                }
+                if ui.button("Show to players").clicked() {
+                    self.show_to_players();
+                }
+                if ui.button("Clear").clicked() {
+                    let mut player = self.player.lock();
+                    player.clear_picture();
+                    self.host.set_player_state(player.clone());
+                }
+                if ui.button("Combat").clicked() {
+                    self.right = RightPanel::Combat;
+                }
+                if ui.button("Music").clicked() {
+                    self.right = RightPanel::Music;
+                }
+                if ui.button("Lookup").clicked() {
+                    self.right = RightPanel::Lookup;
+                }
+                if ui.button("Web sheet").clicked() {
+                    self.show_web = !self.show_web;
+                }
+            });
+            if self.mode == TableMode::Vtt {
+                let status = self.host.status();
+                ui.label(status.host_detail);
+                if let Some(link) = status.table_link {
+                    ui.horizontal(|ui| {
+                        ui.label("Table link");
+                        ui.monospace(&link);
+                        if ui.button("Copy").clicked() {
+                            ui.ctx().copy_text(link);
+                        }
+                    });
+                }
+                ui.label(status.setup_note);
+            }
+            ui.label(&self.status);
+        });
+
+        egui::Panel::left("files")
+            .resizable(true)
+            .default_size(280.0)
+            .show(ui, |ui| {
+                ui.heading("Players see");
+                let preview = ui.available_rect_before_wrap();
+                let preview = Rect::from_min_size(preview.min, Vec2::new(ui.available_width(), 140.0));
+                ui.allocate_rect(preview, Sense::click());
+                {
+                    let state = self.player.lock().clone();
+                    let folder = self.campaign.as_ref().map(|c| c.folder.clone());
+                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(preview));
+                    draw_tv(&mut child, &state, folder.as_deref(), &mut self.textures);
+                }
+                if ui.button(if self.show_tv { "Hide player TV" } else { "Show player TV" }).clicked() {
+                    self.show_tv = !self.show_tv;
+                }
+                ui.separator();
+                ui.heading("Files");
+                egui::ScrollArea::vertical().id_salt("tree").show(ui, |ui| {
+                    if let Some(campaign) = self.campaign.clone() {
+                        for node in &campaign.tree {
+                            self.draw_node(ui, node, 0);
+                        }
+                    }
+                });
+                ui.separator();
+                ui.heading("Dice");
+                ui.horizontal_wrapped(|ui| {
+                    for expr in ["1d4", "1d6", "1d8", "1d10", "1d12", "1d20", "1d100"] {
+                        if ui.button(expr).clicked() {
+                            self.roll(expr, true);
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.text_edit_singleline(&mut self.dice_expr);
+                    if ui.button("Roll").clicked() {
+                        let expr = self.dice_expr.clone();
+                        self.roll(&expr, true);
+                    }
+                });
+                for line in self.dice_log.iter().take(5) {
+                    ui.label(line);
+                }
+            });
+
+        egui::Panel::right("rail")
+            .resizable(true)
+            .default_size(320.0)
+            .show(ui, |ui| match self.right {
+                RightPanel::Combat => self.draw_combat(ui),
+                RightPanel::Music => self.draw_music(ui),
+                RightPanel::Lookup => self.draw_lookup(ui),
+            });
+
+        egui::CentralPanel::default().show(ui, |ui| {
+            if self.show_web {
+                ui.horizontal(|ui| {
+                    ui.label("DM web sheet");
+                    if ui.button("Beyond").clicked() {
+                        self.web.go(tableside_core::beyond::BEYOND_HOME);
+                    }
+                    if let Some(error) = &self.web.error {
+                        ui.colored_label(Color32::LIGHT_RED, error);
+                    }
+                });
+                self.web.ensure(frame, false);
+                let rect = ui.available_rect_before_wrap();
+                ui.add(egui::EmbeddedView::new(egui::Id::new("dm-web")).above().size(rect.size()));
+                self.web.place(Some(rect), ctx.pixels_per_point());
+                return;
+            } else {
+                self.web.place(None, 1.0);
+            }
+            let Some(path) = self.open_path.clone() else {
+                ui.centered_and_justified(|ui| {
+                    ui.label("Open a note from the file tree.");
+                });
+                return;
+            };
+            ui.horizontal(|ui| {
+                ui.heading(&path);
+                if self.editing {
+                    if ui.button("Save").clicked() {
+                        self.save_note();
+                    }
+                    if ui.button("Cancel").clicked() {
+                        self.open_file(&path);
+                    }
+                } else if ui.button("Edit").clicked() {
+                    self.editing = true;
+                }
+                if extract_crawl(&self.note_text).is_some() && ui.button("Play crawl").clicked() {
+                    self.play_crawl();
+                }
+            });
+            if self.map_data.is_some() && !self.editing {
+                self.draw_map_editor(ui);
+                return;
+            }
+            if let Some(image) = self.selected_image.clone() {
+                if let Some(campaign) = &self.campaign {
+                    if let Some(tex) = self.textures.get(ui.ctx(), &campaign.folder.join(&image)) {
+                        ui.image((tex.id(), tex.size_vec2().min(ui.available_size())));
+                    }
+                }
+                return;
+            }
+            if self.editing {
+                let response = ui.add(
+                    egui::TextEdit::multiline(&mut self.note_text)
+                        .desired_width(f32::INFINITY)
+                        .desired_rows(30)
+                        .font(egui::TextStyle::Monospace),
+                );
+                if response.changed() {
+                    self.note_dirty = true;
+                }
+            } else {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    draw_markdown(ui, &self.note_text, self.campaign.as_ref(), &path, &mut self.textures, &mut self.selected_image);
+                });
+            }
+        });
+
+        if self.mode == TableMode::Vtt {
+            egui::Window::new("Seats")
+                .default_pos([980.0, 80.0])
+                .show(&ctx, |ui| {
+                    let status = self.host.status();
+                    for seat in status.seats {
+                        ui.horizontal(|ui| {
+                            ui.label(format!("{} · {} · {}", seat.username, seat.character_name, seat.token_label));
+                            if ui.small_button("Kick").clicked() {
+                                self.host.kick(&seat.id);
+                            }
+                            if ui.small_button("Reset").clicked() {
+                                self.host.reset_password(&seat.id);
+                            }
+                            if ui.small_button("Remove").clicked() {
+                                self.host.remove_seat(&seat.id);
+                            }
+                        });
+                        if let Some(map) = &self.map_data {
+                            ui.horizontal(|ui| {
+                                for token in &map.tokens {
+                                    if ui.small_button(format!("Assign {}", token.label)).clicked() {
+                                        self.host.assign_token(&seat.id, Some(token.id.clone()));
+                                    }
+                                }
+                            });
+                        }
+                    }
+                });
+        }
+    }
+}
+
+impl DmApp {
+    fn draw_node(&mut self, ui: &mut egui::Ui, node: &CampaignTreeNode, depth: usize) {
+        if node.kind == "dir" {
+            egui::CollapsingHeader::new(&node.name)
+                .id_salt(&node.relative_path)
+                .default_open(depth == 0 && node.name.eq_ignore_ascii_case("Start Here"))
+                .show(ui, |ui| {
+                    if let Some(children) = &node.children {
+                        for child in children {
+                            self.draw_node(ui, child, depth + 1);
+                        }
+                    }
+                });
+        } else if ui
+            .selectable_label(self.open_path.as_deref() == Some(node.relative_path.as_str()), &node.name)
+            .clicked()
+        {
+            self.open_file(&node.relative_path);
+        }
+    }
+
+    fn draw_map_editor(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.map_tool, MapTool::Pan, "Pan");
+            ui.selectable_value(&mut self.map_tool, MapTool::FogCover, "Fog");
+            ui.selectable_value(&mut self.map_tool, MapTool::FogClear, "Clear fog");
+            ui.selectable_value(&mut self.map_tool, MapTool::Token, "Token");
+            if ui.button("Save map").clicked() {
+                self.save_note();
+            }
+        });
+        let Some(campaign) = self.campaign.clone() else { return };
+        let Some(path) = self.open_path.clone() else { return };
+        let Some(map) = self.map_data.clone() else { return };
+        let Some(image) = resolve_map_image(&campaign, &path, &map.image) else {
+            ui.label("Map image is missing.");
+            return;
+        };
+        let Some(tex) = self.textures.get(ui.ctx(), &campaign.folder.join(&image)) else {
+            ui.label("Could not load the map image.");
+            return;
+        };
+        let available = ui.available_size();
+        let (rect, response) = ui.allocate_exact_size(available, Sense::click_and_drag());
+        let fitted = fit(rect, tex.size_vec2());
+        ui.painter().image(
+            tex.id(),
+            fitted,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+        if matches!(self.map_tool, MapTool::FogCover | MapTool::FogClear)
+            && (response.dragged() || response.clicked())
+        {
+            if let Some(pos) = response.interact_pointer_pos() {
+                if fitted.contains(pos) {
+                    let x = (pos.x - fitted.min.x) / fitted.width();
+                    let y = (pos.y - fitted.min.y) / fitted.height();
+                    if self.fog_cells.is_empty() {
+                        self.fog_cells = decode_fog("", DEFAULT_FOG_SIZE);
+                    }
+                    let value = if self.map_tool == MapTool::FogCover { 1 } else { 0 };
+                    paint_fog_disk(&mut self.fog_cells, x, y, 0.04, value);
+                    self.note_dirty = true;
+                }
+            }
+        }
+        let size = if self.fog_cells.is_empty() {
+            map.fog_size
+        } else {
+            tableside_core::fog::fog_size_of(&self.fog_cells)
+        };
+        let cells = if self.fog_cells.is_empty() {
+            decode_fog(&map.fog, size)
+        } else {
+            self.fog_cells.clone()
+        };
+        let cw = fitted.width() / size as f32;
+        let ch = fitted.height() / size as f32;
+        for y in 0..size {
+            for x in 0..size {
+                if cells.get((y * size + x) as usize).copied().unwrap_or(0) != 0 {
+                    let cell = Rect::from_min_size(
+                        Pos2::new(fitted.min.x + x as f32 * cw, fitted.min.y + y as f32 * ch),
+                        Vec2::new(cw + 0.4, ch + 0.4),
+                    );
+                    ui.painter()
+                        .rect_filled(cell, 0.0, Color32::from_black_alpha(160));
+                }
+            }
+        }
+        for pin in &map.pins {
+            let center = Pos2::new(
+                fitted.min.x + pin.x * fitted.width(),
+                fitted.min.y + pin.y * fitted.height(),
+            );
+            ui.painter().circle_filled(center, 8.0, GOLD);
+            ui.painter().text(
+                center + Vec2::new(10.0, 0.0),
+                egui::Align2::LEFT_CENTER,
+                &pin.label,
+                egui::FontId::proportional(14.0),
+                GOLD,
+            );
+        }
+        let mut tokens = map.tokens.clone();
+        for token in &mut tokens {
+            let center = Pos2::new(
+                fitted.min.x + token.x * fitted.width(),
+                fitted.min.y + token.y * fitted.height(),
+            );
+            ui.painter()
+                .circle_filled(center, 14.0, Color32::from_rgb(0x4C, 0x8B, 0xF5));
+            ui.painter().text(
+                center,
+                egui::Align2::CENTER_CENTER,
+                token.label.chars().next().unwrap_or('?'),
+                egui::FontId::proportional(14.0),
+                Color32::WHITE,
+            );
+            if self.map_tool == MapTool::Token && response.dragged() {
+                if let Some(pos) = response.interact_pointer_pos() {
+                    if (pos - center).length() < 18.0 && fitted.contains(pos) {
+                        token.x = ((pos.x - fitted.min.x) / fitted.width()).clamp(0.0, 1.0);
+                        token.y = ((pos.y - fitted.min.y) / fitted.height()).clamp(0.0, 1.0);
+                    }
+                }
+            }
+        }
+        if let Some(data) = self.map_data.as_mut() {
+            data.tokens = tokens;
+        }
+        ui.horizontal_wrapped(|ui| {
+            for character in campaign.party.iter().chain(campaign.npcs.iter()).chain(campaign.bestiary.iter()) {
+                if ui.button(format!("Add {}", character.name)).clicked() {
+                    if let Some(data) = self.map_data.as_mut() {
+                        data.tokens.push(tableside_core::map::MapToken {
+                            id: format!("tok-{}", data.tokens.len() + 1),
+                            kind: match character.kind {
+                                CombatantKind::Pc => tableside_core::map::TokenKind::Pc,
+                                CombatantKind::Npc => tableside_core::map::TokenKind::Npc,
+                                CombatantKind::Monster => tableside_core::map::TokenKind::Monster,
+                            },
+                            source: character.relative_path.clone(),
+                            x: 0.5,
+                            y: 0.5,
+                            space: tableside_core::map::CreatureSpace::Medium,
+                            label: character.name.clone(),
+                            image: String::new(),
+                            combatant_id: None,
+                        });
+                    }
+                }
+            }
+        });
+    }
+
+    fn draw_combat(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Combat");
+        let mut start = false;
+        let mut next = false;
+        let mut prev = false;
+        let mut end = false;
+        let mut add_party = false;
+        let mut show = false;
+        ui.horizontal(|ui| {
+            if ui.button("Add all players").clicked() {
+                add_party = true;
+            }
+            if ui.button("Start combat").clicked() {
+                start = true;
+            }
+        });
+        ui.horizontal(|ui| {
+            if ui.button("Previous turn").clicked() {
+                prev = true;
+            }
+            if ui.button("Next turn").clicked() {
+                next = true;
+            }
+            if ui.button("End combat").clicked() {
+                end = true;
+            }
+        });
+        if ui.button("Show to players").clicked() {
+            show = true;
+        }
+        if let Some(campaign) = self.campaign.as_mut() {
+            if add_party {
+                for pc in campaign.party.clone() {
+                    if campaign.combat.combatants.iter().any(|c| c.name == pc.name) {
+                        continue;
+                    }
+                    campaign.combat.combatants.push(Combatant {
+                        id: pc.id.clone(),
+                        name: pc.name.clone(),
+                        kind: CombatantKind::Pc,
+                        initiative: 10,
+                        hp: pc.hp,
+                        max_hp: pc.max_hp,
+                        ac: pc.ac,
+                        willpower: None,
+                        max_willpower: None,
+                        hunger: None,
+                        notes: None,
+                        source_id: Some(pc.relative_path),
+                        conditions: Vec::new(),
+                    });
+                }
+            }
+            if start {
+                campaign.combat.start();
+            }
+            if next {
+                campaign.combat.next_turn();
+            }
+            if prev {
+                campaign.combat.previous_turn();
+            }
+            if end {
+                campaign.combat = Default::default();
+            }
+            if show {
+                campaign.combat.show_order_to_players = !campaign.combat.show_order_to_players;
+            }
+            ui.label(format!("Round {}", campaign.combat.round));
+            let ids: Vec<String> = campaign.combat.combatants.iter().map(|c| c.id.clone()).collect();
+            for id in ids {
+                if let Some(row) = campaign.combat.combatants.iter_mut().find(|c| c.id == id) {
+                    ui.horizontal(|ui| {
+                        ui.label(&row.name);
+                        ui.add(egui::DragValue::new(&mut row.initiative).prefix("Init "));
+                        ui.add(egui::DragValue::new(&mut row.hp).prefix("HP "));
+                        ui.label(format!("/ {}", row.max_hp));
+                    });
+                }
+            }
+        }
+        self.persist_combat();
+    }
+
+    fn draw_music(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Music");
+        ui.add(egui::Slider::new(&mut self.volumes.0, 0.0..=1.0).text("Master"));
+        ui.add(egui::Slider::new(&mut self.volumes.1, 0.0..=1.0).text("Music"));
+        ui.add(egui::Slider::new(&mut self.volumes.2, 0.0..=1.0).text("Ambience"));
+        ui.add(egui::Slider::new(&mut self.volumes.3, 0.0..=1.0).text("Sfx"));
+        if ui.button("Stop all").clicked() {
+            self.mixer.stop_all();
+            self.music_playing = None;
+            self.ambience_playing = None;
+            self.publish_mixer();
+        }
+        let Some(campaign) = self.campaign.clone() else { return };
+        ui.label("Music moods");
+        for playlist in self.audio_lib.music.clone() {
+            ui.collapsing(&playlist.name, |ui| {
+                for track in playlist.tracks {
+                    if ui.button(&track.name).clicked() {
+                        self.mixer
+                            .play_music(&campaign.folder.join(&track.relative_path), self.volumes.0 * self.volumes.1);
+                        self.music_playing = Some(track.relative_path);
+                        self.publish_mixer();
+                    }
+                }
+            });
+        }
+        ui.label("Ambience");
+        for playlist in self.audio_lib.ambience.clone() {
+            for track in playlist.tracks {
+                if ui.button(&track.name).clicked() {
+                    self.mixer.play_ambience(
+                        &campaign.folder.join(&track.relative_path),
+                        self.volumes.0 * self.volumes.2,
+                    );
+                    self.ambience_playing = Some(track.relative_path);
+                    self.publish_mixer();
+                }
+            }
+        }
+        ui.label("Soundboard");
+        for playlist in self.audio_lib.sfx.clone() {
+            for track in playlist.tracks {
+                if ui.button(&track.name).clicked() {
+                    self.mixer
+                        .play_sfx(&campaign.folder.join(&track.relative_path), self.volumes.0 * self.volumes.3);
+                }
+            }
+        }
+        if self.audio_lib.music.is_empty() && self.audio_lib.ambience.is_empty() && self.audio_lib.sfx.is_empty() {
+            ui.label("Drop audio files into Audio/Music, Audio/Ambience, or Audio/Sfx.");
+        }
+    }
+
+    fn draw_lookup(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Lookup");
+        ui.text_edit_singleline(&mut self.lookup_query);
+        for hit in search(&self.lookup, &self.lookup_query, None) {
+            ui.group(|ui| {
+                ui.label(format!("{} · {}", hit.kind, hit.name));
+                ui.label(&hit.detail);
+            });
+        }
+        if self.lookup.is_empty() {
+            ui.label("The bundled SRD pack was not found.");
+        }
+    }
+}
+
+fn draw_markdown(
+    ui: &mut egui::Ui,
+    markdown: &str,
+    campaign: Option<&Campaign>,
+    note_path: &str,
+    textures: &mut TextureCache,
+    selected: &mut Option<String>,
+) {
+    for line in markdown.lines() {
+        if let Some(image) = wiki_image(line) {
+            if let Some(campaign) = campaign {
+                if let Some(rel) = resolve_map_image(campaign, note_path, &image) {
+                    if let Some(tex) = textures.get(ui.ctx(), &campaign.folder.join(&rel)) {
+                        let response = ui.add(egui::Image::new((tex.id(), tex.size_vec2().min(Vec2::new(ui.available_width(), 360.0)))).sense(Sense::click()));
+                        if response.clicked() {
+                            *selected = Some(rel);
+                        }
+                        continue;
+                    }
+                }
+            }
+        }
+        if let Some(rest) = line.strip_prefix("# ") {
+            ui.heading(rest.trim_matches('*'));
+        } else if let Some(rest) = line.strip_prefix("## ") {
+            ui.label(egui::RichText::new(rest).size(18.0).color(GOLD));
+        } else if line.trim().starts_with("> [!") {
+            ui.colored_label(GOLD, line);
+        } else if !line.trim().is_empty() {
+            ui.label(egui::RichText::new(line).color(INK));
+        } else {
+            ui.add_space(6.0);
+        }
+    }
+}
+
+fn wiki_image(line: &str) -> Option<String> {
+    let start = line.find("![[")? + 3;
+    let end = line[start..].find("]]")? + start;
+    Some(line[start..end].split('|').next()?.trim().to_string())
+}
+
+fn first_wiki_image(markdown: &str) -> Option<String> {
+    markdown.lines().find_map(wiki_image)
+}
+
+fn fit(bounds: Rect, size: Vec2) -> Rect {
+    if size.x <= 0.0 || size.y <= 0.0 {
+        return bounds;
+    }
+    let scale = (bounds.width() / size.x).min(bounds.height() / size.y);
+    Rect::from_center_size(bounds.center(), size * scale)
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn monitor_count(ctx: &egui::Context) -> usize {
+    ctx.input(|i| i.raw.events.iter().count()).max(1);
+    1
+}
