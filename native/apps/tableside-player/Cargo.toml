@@ -14,6 +14,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 base64.workspace = true
+cargo-packager-updater = "0.2.3"
 dirs.workspace = true
 eframe = { workspace = true, features = ["__screenshot", "glow"] }
 egui.workspace = true

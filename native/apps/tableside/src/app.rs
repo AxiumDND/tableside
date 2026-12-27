@@ -33,6 +33,7 @@ use tableside_host::{show_map_data, HostHandle};
 use crate::audio::MixerEngine;
 use crate::theme::{self, GOLD, INK};
 use crate::tv::draw_tv;
+use crate::video::VideoPlayer;
 use crate::webpane::WebPane;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -118,6 +119,7 @@ pub struct DmApp {
     live_sfx: Vec<(String, String)>,
     tv_textures: TextureCache,
     hourglass_until: Option<i64>,
+    video: VideoPlayer,
 }
 
 impl DmApp {
@@ -172,6 +174,7 @@ impl DmApp {
             live_sfx: Vec::new(),
             tv_textures: TextureCache::new(),
             hourglass_until: None,
+            video: VideoPlayer::new(),
         };
         app.open_sample();
         if std::env::var("TABLESIDE_DEMO_SHOW").ok().as_deref() == Some("1") {
@@ -561,7 +564,11 @@ impl DmApp {
                     } else {
                         scene.title.clone()
                     },
-                    src: scene_images(&scene).into_iter().next().unwrap_or_default(),
+                    src: scene_images(&scene)
+                        .into_iter()
+                        .next()
+                        .and_then(|name| resolve_campaign_media(&campaign, &name))
+                        .unwrap_or_default(),
                 });
             }
             "phone" => {
@@ -676,6 +683,13 @@ impl eframe::App for DmApp {
         while gtk::events_pending() {
             gtk::main_iteration_do(false);
         }
+        if self.player.lock().crawl.is_some() || self.player.lock().video.is_some() {
+            ctx.request_repaint();
+            ctx.request_repaint_of(egui::ViewportId::from_hash_of("tableside-tv"));
+        }
+        if self.player.lock().video.is_none() {
+            self.video.stop();
+        }
         if ctx.input(|i| i.modifiers.alt && i.key_pressed(egui::Key::S)) {
             self.show_to_players();
         }
@@ -713,7 +727,7 @@ impl eframe::App for DmApp {
                         // handled after
                     }
                     let state = player.lock().clone();
-                    draw_tv(ui, &state, folder.as_deref(), &mut self.tv_textures);
+                    draw_tv(ui, &state, folder.as_deref(), &mut self.tv_textures, &mut self.video);
                 },
             );
         }
@@ -782,6 +796,9 @@ impl eframe::App for DmApp {
                 if ui.button("Lookup").clicked() {
                     self.right = RightPanel::Lookup;
                 }
+                if ui.button("Check for updates").clicked() {
+                    self.status = crate::update::check_for_update();
+                }
                 if ui.button("Web sheet").clicked() {
                     self.show_web = !self.show_web;
                 }
@@ -815,7 +832,23 @@ impl eframe::App for DmApp {
                     let state = self.player.lock().clone();
                     let folder = self.campaign.as_ref().map(|c| c.folder.clone());
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(preview));
-                    draw_tv(&mut child, &state, folder.as_deref(), &mut self.textures);
+                    if state.video.is_some() {
+                        child.centered_and_justified(|ui| {
+                            ui.label(if state.image_title.is_empty() {
+                                "Video on the player TV"
+                            } else {
+                                state.video.as_ref().map(|video| video.title.as_str()).unwrap_or("Video")
+                            });
+                        });
+                    } else {
+                        draw_tv(
+                            &mut child,
+                            &state,
+                            folder.as_deref(),
+                            &mut self.textures,
+                            &mut self.video,
+                        );
+                    }
                 }
                 if ui.button(if self.show_tv { "Hide player TV" } else { "Show player TV" }).clicked() {
                     self.show_tv = !self.show_tv;
@@ -1437,6 +1470,19 @@ fn mixer_file_id(kind: &str, path: &str) -> String {
         .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
         .collect();
     format!("{kind}_{safe}")
+}
+
+fn resolve_campaign_media(campaign: &Campaign, name: &str) -> Option<String> {
+    let cleaned = name.replace('\\', "/");
+    if campaign.folder.join(&cleaned).is_file() {
+        return Some(cleaned);
+    }
+    let base = cleaned.rsplit('/').next().unwrap_or(&cleaned);
+    campaign
+        .files
+        .iter()
+        .find(|file| file.rsplit('/').next() == Some(base))
+        .cloned()
 }
 
 fn share_port() -> u16 {

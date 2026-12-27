@@ -1,7 +1,9 @@
 mod app;
 mod audio;
 mod beyond;
+mod crawl;
 mod net;
+mod update;
 
 use anyhow::Result;
 

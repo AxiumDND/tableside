@@ -9,6 +9,7 @@ use tableside_core::vtt::VttTableSnapshot;
 
 use crate::audio::PlayerAudio;
 use crate::beyond::BeyondPane;
+use crate::crawl::draw_crawl;
 use crate::net::TableClient;
 
 pub struct PlayerApp {
@@ -133,6 +134,9 @@ impl eframe::App for PlayerApp {
                 if ui.button(if self.show_beyond { "Hide Beyond" } else { "D&D Beyond" }).clicked() {
                     self.show_beyond = !self.show_beyond;
                 }
+                if ui.button("Check for updates").clicked() {
+                    self.error = Some(crate::update::check_for_update());
+                }
             });
             if let Some(error) = &self.error {
                 ui.colored_label(Color32::LIGHT_RED, error);
@@ -232,13 +236,13 @@ impl PlayerApp {
         };
         if snapshot.view == "crawl" {
             if let Some(crawl) = &snapshot.crawl {
-                ui.vertical_centered(|ui| {
-                    if let Some(preface) = &crawl.preface {
-                        ui.label(egui::RichText::new(preface).size(18.0));
-                    }
-                    ui.heading(&crawl.title);
-                    ui.label(&crawl.body);
-                });
+                draw_crawl(
+                    ui,
+                    &crawl.title,
+                    &crawl.body,
+                    crawl.preface.as_deref(),
+                    crawl.started_at,
+                );
             }
             return;
         }

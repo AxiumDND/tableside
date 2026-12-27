@@ -49,6 +49,8 @@ pub fn find_sample_source() -> Option<PathBuf> {
             candidates.push(dir.join("examples").join("greystead"));
             candidates.push(dir.join("resources").join("examples").join("greystead"));
             candidates.push(dir.join("..").join("examples").join("greystead"));
+            candidates.push(dir.join("..").join("lib").join("Tableside").join("examples").join("greystead"));
+            candidates.push(dir.join("..").join("lib").join("examples").join("greystead"));
         }
     }
     if let Ok(cwd) = env::current_dir() {
@@ -75,6 +77,8 @@ pub fn find_srd_dir() -> Option<PathBuf> {
         if let Some(dir) = exe.parent() {
             candidates.push(dir.join("srd"));
             candidates.push(dir.join("resources").join("srd"));
+            candidates.push(dir.join("..").join("lib").join("Tableside").join("srd"));
+            candidates.push(dir.join("..").join("lib").join("srd"));
         }
     }
     let manifest_guess = PathBuf::from(env!("CARGO_MANIFEST_DIR"));

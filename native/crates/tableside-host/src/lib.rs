@@ -894,6 +894,7 @@ fn snapshot_for(inner: &HostInner, account: &StoredAccount) -> VttTableSnapshot 
         crawl: inner.player.crawl.as_ref().map(|crawl| CrawlSnapshot {
             title: crawl.title.clone(),
             body: crawl.body.clone(),
+            started_at: crawl.started_at,
             preface: crawl.preface.clone(),
         }),
         mixer: inner.mixer.clone(),

@@ -1,7 +1,10 @@
 mod app;
 mod audio;
+mod crawl;
 mod theme;
 mod tv;
+mod update;
+mod video;
 mod webpane;
 
 use anyhow::Result;

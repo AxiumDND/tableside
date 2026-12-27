@@ -5,18 +5,31 @@ use tableside_core::player::PlayerState;
 
 use crate::app::TextureCache;
 use crate::theme::GOLD;
+use crate::video::VideoPlayer;
 
-pub fn draw_tv(ui: &mut egui::Ui, player: &PlayerState, campaign_folder: Option<&std::path::Path>, textures: &mut TextureCache) {
+pub fn draw_tv(
+    ui: &mut egui::Ui,
+    player: &PlayerState,
+    campaign_folder: Option<&std::path::Path>,
+    textures: &mut TextureCache,
+    video_player: &mut VideoPlayer,
+) {
     let rect = ui.max_rect();
     ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
     if let Some(legend) = &player.legend {
         draw_legend(ui, legend);
     } else if let Some(crawl) = &player.crawl {
-        draw_crawl(ui, crawl);
+        crate::crawl::draw_crawl(
+            ui,
+            &crawl.title,
+            &crawl.body,
+            crawl.preface.as_deref(),
+            crawl.started_at,
+        );
     } else if let Some(gallery) = &player.gallery {
         draw_gallery(ui, gallery, campaign_folder, textures);
     } else if let Some(video) = &player.video {
-        draw_card(ui, &video.title, "Video scene");
+        draw_video(ui, video, campaign_folder, video_player);
     } else if let Some(phone) = &player.phone {
         draw_phone(ui, phone, campaign_folder, textures);
     } else if let Some(jump) = &player.hyperspace {
@@ -158,32 +171,44 @@ fn draw_map(
     }
 }
 
-fn draw_crawl(ui: &mut egui::Ui, crawl: &tableside_core::player::PlayerCrawl) {
+fn draw_video(
+    ui: &mut egui::Ui,
+    video: &tableside_core::player::PlayerVideo,
+    campaign_folder: Option<&std::path::Path>,
+    video_player: &mut VideoPlayer,
+) {
     let rect = ui.max_rect();
+    let path = campaign_folder.map(|folder| {
+        let direct = folder.join(&video.src);
+        if direct.is_file() {
+            direct
+        } else {
+            folder.join(video.src.replace('\\', "/"))
+        }
+    });
+    if let Some(path) = path.filter(|path| path.is_file()) {
+        if let Some(tex) = video_player.frame(ui.ctx(), &path) {
+            let fitted = fit(rect, tex.size_vec2());
+            ui.painter().image(
+                tex.id(),
+                fitted,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        } else if let Some(error) = &video_player.error {
+            draw_card(ui, &video.title, error);
+        } else {
+            draw_card(ui, &video.title, "Starting video");
+        }
+    } else {
+        draw_card(ui, &video.title, "Video file is missing");
+    }
     ui.painter().text(
-        Pos2::new(rect.center().x, rect.min.y + 80.0),
+        Pos2::new(rect.center().x, rect.max.y - 28.0),
         egui::Align2::CENTER_CENTER,
-        crawl.preface.clone().unwrap_or_default(),
+        &video.title,
         egui::FontId::proportional(22.0),
-        Color32::from_rgb(0x8A, 0xC4, 0xFF),
-    );
-    ui.painter().text(
-        Pos2::new(rect.center().x, rect.center().y - 40.0),
-        egui::Align2::CENTER_CENTER,
-        &crawl.title,
-        egui::FontId::proportional(36.0),
         GOLD,
-    );
-    let mut child = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(rect.shrink2(Vec2::new(80.0, 160.0)))
-            .layout(egui::Layout::top_down(egui::Align::Center)),
-    );
-    child.add_space(rect.height() * 0.42);
-    child.label(
-        egui::RichText::new(&crawl.body)
-            .size(20.0)
-            .color(Color32::from_rgb(0xF4, 0xE4, 0xB3)),
     );
 }
 
