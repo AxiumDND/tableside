@@ -1,0 +1,37 @@
+[package]
+name = "tableside"
+description = "Tableside native DM console and local player TV"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "Tableside"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+dirs.workspace = true
+minisign-verify = "0.2"
+eframe = { workspace = true, features = ["__screenshot", "glow"] }
+egui.workspace = true
+image.workspace = true
+parking_lot.workspace = true
+rand.workspace = true
+reqwest.workspace = true
+rfd.workspace = true
+rodio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tableside-core.workspace = true
+tableside-host.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+wry.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"

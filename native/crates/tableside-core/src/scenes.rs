@@ -1,0 +1,118 @@
+//! Player-TV callouts used by the local screen: legend, gallery, video, phone, hyperspace.
+
+#[derive(Debug, Clone)]
+pub struct SceneBlock {
+    pub kind: String,
+    pub title: String,
+    pub lines: Vec<String>,
+}
+
+pub fn extract_scenes(markdown: &str) -> Vec<SceneBlock> {
+    let mut scenes = Vec::new();
+    let mut current: Option<SceneBlock> = None;
+    for raw in markdown.lines() {
+        let line = raw.trim().trim_start_matches('>').trim();
+        if let Some(rest) = line.strip_prefix("[!") {
+            if let Some(end) = rest.find(']') {
+                let kind = rest[..end].trim().trim_start_matches('/').to_ascii_lowercase();
+                let title = rest[end + 1..].trim().to_string();
+                if rest.starts_with('/') {
+                    if let Some(block) = current.take() {
+                        scenes.push(block);
+                    }
+                    continue;
+                }
+                if matches!(
+                    kind.as_str(),
+                    "legend" | "gallery" | "video" | "phone" | "hyperspace" | "crawl" | "opening"
+                ) {
+                    if let Some(block) = current.take() {
+                        scenes.push(block);
+                    }
+                    current = Some(SceneBlock {
+                        kind,
+                        title,
+                        lines: Vec::new(),
+                    });
+                    continue;
+                }
+            }
+        }
+        if let Some(block) = current.as_mut() {
+            if line.eq_ignore_ascii_case(&format!("[!/{}]", block.kind)) {
+                scenes.push(current.take().unwrap());
+                continue;
+            }
+            if !line.is_empty() {
+                block.lines.push(line.to_string());
+            }
+        }
+    }
+    if let Some(block) = current {
+        scenes.push(block);
+    }
+    scenes
+}
+
+pub fn scene_body(block: &SceneBlock) -> String {
+    block
+        .lines
+        .iter()
+        .filter(|line| {
+            let lower = line.to_ascii_lowercase();
+            !(lower.starts_with("look:")
+                || lower.starts_with("interval:")
+                || lower.starts_with("loop:")
+                || lower.starts_with("showtitle:")
+                || lower.starts_with("mute:")
+                || lower.starts_with("ring:")
+                || lower.starts_with("preface:")
+                || lower.starts_with("music:")
+                || lower.starts_with("end:")
+                || line.starts_with("![["))
+        })
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub fn scene_images(block: &SceneBlock) -> Vec<String> {
+    block
+        .lines
+        .iter()
+        .filter_map(|line| wiki_target(line))
+        .collect()
+}
+
+pub fn scene_field(block: &SceneBlock, key: &str) -> Option<String> {
+    let prefix = format!("{}:", key.to_ascii_lowercase());
+    block.lines.iter().find_map(|line| {
+        let lower = line.to_ascii_lowercase();
+        if lower.starts_with(&prefix) {
+            Some(line[prefix.len()..].trim().to_string())
+        } else {
+            None
+        }
+    })
+}
+
+fn wiki_target(line: &str) -> Option<String> {
+    let start = line.find("![[")? + 3;
+    let end = line[start..].find("]]")? + start;
+    Some(line[start..end].split('|').next()?.trim().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_greystead_style_legend_and_gallery() {
+        let md = "[!legend] The Pale Well\nlook: mist\nA girl vanishes.\n[!/legend]\n\n[!gallery] Faces\ninterval: manual\n![[Alden Crowe.webp]]\n![[Lira Crowe.webp]]\n[!/gallery]\n";
+        let scenes = extract_scenes(md);
+        assert_eq!(scenes.len(), 2);
+        assert_eq!(scenes[0].title, "The Pale Well");
+        assert!(scene_body(&scenes[0]).contains("vanishes"));
+        assert_eq!(scene_images(&scenes[1]).len(), 2);
+    }
+}

@@ -22,3 +22,11 @@ examples/Pathfinder test/
 resources/local-portraits/
 /WOTC/
 examples/scifi test/
+/native/target
+/native/**/*.rs.bk
+/native/**/dist
+/native/**/.cargo-packager
+/native/**/*.deb
+/native/**/*.AppImage
+/native/**/*.sig
+
