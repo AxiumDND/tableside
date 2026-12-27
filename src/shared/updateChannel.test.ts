@@ -32,4 +32,10 @@ describe('updateInstallPromptDetail', () => {
     expect(updateInstallPromptDetail('stable')).not.toMatch(/beta/)
     expect(updateInstallPromptDetail('beta')).toMatch(/test \(beta\) build/)
   })
+
+  it('says the native handoff keeps campaign folders and table seats', () => {
+    expect(updateInstallPromptDetail('stable', true)).toMatch(/new Tableside/)
+    expect(updateInstallPromptDetail('stable', true)).toMatch(/Campaign folders and table seats/)
+    expect(updateInstallPromptDetail('beta', true)).toMatch(/test \(beta\) build of the new Tableside/)
+  })
 })

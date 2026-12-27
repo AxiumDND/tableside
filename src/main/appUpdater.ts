@@ -2,6 +2,7 @@ import { app, dialog, ipcMain, type BrowserWindow } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import type { AppUpdateNotice } from '../shared/appUpdate'
 import { IPC } from '../shared/ipc'
+import type { NativeUpdateOffer } from '../shared/nativeRelease'
 import {
   allowPrereleaseUpdates,
   parseUpdateChannel,
@@ -10,12 +11,19 @@ import {
 } from '../shared/updateChannel'
 import { APP_VERSION } from '../shared/version'
 import { getSettings } from './appSettings'
+import {
+  downloadNativeUpdate,
+  findNativeUpdate,
+  launchNativeInstaller,
+  quitAfterNativeLaunch
+} from './nativeHandoff'
 
 let getWindow: () => BrowserWindow | null = () => null
 let readDismissed: () => string | undefined = () => undefined
 let writeDismissed: (version: string) => void = () => undefined
 let beforeQuitAndInstall: () => void = () => undefined
 let pendingVersion = ''
+let pendingNative: NativeUpdateOffer | null = null
 let helpCheck = false
 let promptingInstall = false
 
@@ -43,6 +51,7 @@ export function setupAppUpdater(options: {
   applyUpdateChannelFromSettings()
 
   autoUpdater.on('update-available', (info) => {
+    if (pendingNative) return
     pendingVersion = String(info.version ?? '')
     const fromHelp = helpCheck
     helpCheck = false
@@ -51,16 +60,18 @@ export function setupAppUpdater(options: {
       send({ kind: 'available', version: pendingVersion })
       return
     }
-    void promptLaunchInstall(pendingVersion)
+    void promptLaunchInstall(pendingVersion, false)
   })
 
   autoUpdater.on('update-not-available', () => {
+    if (pendingNative) return
     const fromHelp = helpCheck
     helpCheck = false
     if (fromHelp) send({ kind: 'current', version: app.getVersion() })
   })
 
   autoUpdater.on('error', () => {
+    if (pendingNative) return
     const fromHelp = helpCheck
     helpCheck = false
     if (fromHelp) send({ kind: 'offline' })
@@ -107,9 +118,32 @@ export function checkForAppUpdate(fromHelp = false): void {
     if (fromHelp) send({ kind: 'dev' })
     return
   }
-  void autoUpdater.checkForUpdates().catch(() => {
-    if (fromHelp) send({ kind: 'offline' })
-  })
+  const channel = parseUpdateChannel(getSettings().updateChannel)
+  void findNativeUpdate(channel)
+    .then((offer) => {
+      if (offer) {
+        pendingNative = offer
+        pendingVersion = offer.version
+        helpCheck = false
+        if (!fromHelp && readDismissed() === offer.version) return
+        if (fromHelp) {
+          send({ kind: 'available', version: offer.version })
+          return
+        }
+        void promptLaunchInstall(offer.version, true)
+        return
+      }
+      pendingNative = null
+      void autoUpdater.checkForUpdates().catch(() => {
+        if (fromHelp) send({ kind: 'offline' })
+      })
+    })
+    .catch(() => {
+      pendingNative = null
+      void autoUpdater.checkForUpdates().catch(() => {
+        if (fromHelp) send({ kind: 'offline' })
+      })
+    })
 }
 
 export function scheduleLaunchUpdateCheck(): void {
@@ -123,7 +157,7 @@ export function scheduleLaunchUpdateCheck(): void {
   setTimeout(run, 800)
 }
 
-async function promptLaunchInstall(version: string): Promise<void> {
+async function promptLaunchInstall(version: string, native: boolean): Promise<void> {
   if (!version || promptingInstall) return
   promptingInstall = true
   send({ kind: 'available', version })
@@ -135,7 +169,7 @@ async function promptLaunchInstall(version: string): Promise<void> {
       type: 'question',
       title: 'Tableside update',
       message: `Tableside ${version} is available.`,
-      detail: updateInstallPromptDetail(channel),
+      detail: updateInstallPromptDetail(channel, native),
       buttons: ['Install', 'Not now'],
       defaultId: 0,
       cancelId: 1,
@@ -161,6 +195,22 @@ function startAppUpdate(): void {
   }
   helpCheck = false
   send({ kind: 'downloading', version: pendingVersion || APP_VERSION, percent: 0 })
+  if (pendingNative) {
+    const offer = pendingNative
+    void downloadNativeUpdate(offer, (percent) => {
+      send({ kind: 'downloading', version: offer.version, percent })
+    })
+      .then(async (path) => {
+        send({ kind: 'installing', version: offer.version })
+        beforeQuitAndInstall()
+        await launchNativeInstaller(path, offer.kind)
+        quitAfterNativeLaunch()
+      })
+      .catch(() => {
+        send({ kind: 'failed', version: offer.version })
+      })
+    return
+  }
   void autoUpdater.downloadUpdate().catch(() => {
     send({ kind: 'failed', version: pendingVersion })
   })

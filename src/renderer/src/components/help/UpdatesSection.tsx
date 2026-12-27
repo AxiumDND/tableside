@@ -20,7 +20,8 @@ export function UpdatesSection({
     <>
       <p>
         Installed copies check GitHub at launch. By default they only offer the latest stable release. If a newer
-        Tableside exists, the app asks to install it. Nothing downloads until you press <Action>Install</Action>.
+        Tableside exists, the app asks to install it. This last Electron build can also see a native Tableside
+        release and open that installer. Nothing downloads until you press <Action>Install</Action>.
         Offline (at the table) the check is skipped and the app stays quiet.
       </p>
       <label className="mt-2 flex items-start gap-2 text-[13px] text-parchment/90">
