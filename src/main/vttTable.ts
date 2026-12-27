@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { createReadStream, existsSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createServer, type Server } from 'node:https'
@@ -292,8 +292,28 @@ export function createVttTable(options: VttTableOptions): VttTable {
     return true
   }
 
-  function assetUrl(kind: 'picture' | 'token', id?: string): string {
-    if (kind === 'picture') return '/api/asset/picture'
+  function gallerySlide(state: PlayerState): { src: string; title: string } | null {
+    const gallery = state.gallery
+    if (!gallery?.slides?.length) return null
+    const rawIndex = Number.isFinite(gallery.index) ? Math.floor(gallery.index) : 0
+    const index = Math.max(0, Math.min(gallery.slides.length - 1, rawIndex))
+    const slide = gallery.slides[index]
+    const src = slide?.src?.trim()
+    if (!src) return null
+    const title =
+      (gallery.showTitle && gallery.title?.trim()) || slide.label?.trim() || gallery.title?.trim() || 'Gallery'
+    return { src, title }
+  }
+
+  function pictureSrc(state: PlayerState): string | null {
+    return gallerySlide(state)?.src ?? state.imageSrc
+  }
+
+  function assetUrl(kind: 'picture' | 'token', id?: string, picture?: string | null): string {
+    if (kind === 'picture') {
+      const rev = createHash('sha1').update(picture ?? '').digest('hex').slice(0, 16)
+      return `/api/asset/picture?v=${rev}`
+    }
     return `/api/asset/token/${encodeURIComponent(id ?? '')}`
   }
 
@@ -304,15 +324,55 @@ export function createVttTable(options: VttTableOptions): VttTable {
     return tokens.some((token) => token.id === account.assignedTokenId) ? account.assignedTokenId : null
   }
 
+  function idleSnapshot(account: StoredAccount, assignedTokenId: string | null): VttTableSnapshot {
+    return {
+      view: 'idle',
+      title: '',
+      imageUrl: null,
+      artFixed: true,
+      camera: null,
+      fog: '',
+      fogSize: 96,
+      tokens: [],
+      pins: [],
+      tokenScale: 0.05,
+      gridX: 0,
+      gridY: 0,
+      mapAspect: 1,
+      assignedTokenId,
+      username: account.username,
+      characterName: account.characterName
+    }
+  }
+
+  function artSnapshot(
+    account: StoredAccount,
+    assignedTokenId: string | null,
+    title: string,
+    src: string
+  ): VttTableSnapshot {
+    return {
+      ...idleSnapshot(account, assignedTokenId),
+      view: 'art',
+      title,
+      imageUrl: assetUrl('picture', undefined, src),
+      artFixed: true
+    }
+  }
+
   function snapshotFor(account: StoredAccount): VttTableSnapshot {
     const state = playerState()
     const view = state.mapView
     const assignedTokenId = assignedOnLiveMap(account)
+    const gallery = gallerySlide(state)
+    if (gallery) {
+      return artSnapshot(account, assignedTokenId, gallery.title, gallery.src)
+    }
     if (state.imageSrc && view) {
       return {
         view: 'map',
         title: state.imageTitle || 'Map',
-        imageUrl: assetUrl('picture'),
+        imageUrl: assetUrl('picture', undefined, state.imageSrc),
         artFixed: false,
         camera: { zoom: view.zoom, centerX: view.centerX, centerY: view.centerY },
         fog: view.fog ?? '',
@@ -342,50 +402,16 @@ export function createVttTable(options: VttTableOptions): VttTable {
       }
     }
     if (state.imageSrc) {
-      return {
-        view: 'art',
-        title: state.imageTitle || 'Art',
-        imageUrl: assetUrl('picture'),
-        artFixed: true,
-        camera: null,
-        fog: '',
-        fogSize: 96,
-        tokens: [],
-        pins: [],
-        tokenScale: 0.05,
-        gridX: 0,
-        gridY: 0,
-        mapAspect: 1,
-        assignedTokenId,
-        username: account.username,
-        characterName: account.characterName
-      }
+      return artSnapshot(account, assignedTokenId, state.imageTitle || 'Art', state.imageSrc)
     }
-    return {
-      view: 'idle',
-      title: '',
-      imageUrl: null,
-      artFixed: true,
-      camera: null,
-      fog: '',
-      fogSize: 96,
-      tokens: [],
-      pins: [],
-      tokenScale: 0.05,
-      gridX: 0,
-      gridY: 0,
-      mapAspect: 1,
-      assignedTokenId,
-      username: account.username,
-      characterName: account.characterName
-    }
+    return idleSnapshot(account, assignedTokenId)
   }
 
   function allowedAsset(kind: 'picture' | 'token', tokenId?: string): string | null {
     const folder = options.getCampaignFolder?.() ?? null
     const state = playerState()
     if (kind === 'picture') {
-      return resolveTabledmFile(folder, state.imageSrc, options.resolveBundledAsset)
+      return resolveTabledmFile(folder, pictureSrc(state), options.resolveBundledAsset)
     }
     const token = state.mapView?.tokens?.find((item) => item.id === tokenId)
     return resolveTabledmFile(folder, token?.imageSrc, options.resolveBundledAsset)
