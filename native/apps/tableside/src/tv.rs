@@ -1,4 +1,4 @@
-use eframe::egui::{self, Color32, Pos2, Rect, Sense, Vec2};
+use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
 use tableside_core::fog::decode_fog;
 use tableside_core::paths::parse_tabledm_file;
 use tableside_core::player::PlayerState;
@@ -9,18 +9,25 @@ use crate::theme::GOLD;
 pub fn draw_tv(ui: &mut egui::Ui, player: &PlayerState, campaign_folder: Option<&std::path::Path>, textures: &mut TextureCache) {
     let rect = ui.max_rect();
     ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
-    if let Some(crawl) = &player.crawl {
+    if let Some(legend) = &player.legend {
+        draw_legend(ui, legend);
+    } else if let Some(crawl) = &player.crawl {
         draw_crawl(ui, crawl);
-        return;
-    }
-    if let Some(dice) = &player.dice {
-        draw_dice(ui, dice);
-    }
-    if let Some(src) = &player.image_src {
+    } else if let Some(gallery) = &player.gallery {
+        draw_gallery(ui, gallery, campaign_folder, textures);
+    } else if let Some(video) = &player.video {
+        draw_card(ui, &video.title, "Video scene");
+    } else if let Some(phone) = &player.phone {
+        draw_phone(ui, phone, campaign_folder, textures);
+    } else if let Some(jump) = &player.hyperspace {
+        draw_card(ui, &jump.title, "Hyperspace");
+    } else if let Some(doom) = &player.box_of_doom {
+        draw_box(ui, doom);
+    } else if let Some(src) = &player.image_src {
         if let (Some(folder), Some(rel)) = (campaign_folder, parse_tabledm_file(src)) {
             if let Some(tex) = textures.get(ui.ctx(), &folder.join(rel)) {
                 if let Some(map) = &player.map_view {
-                    draw_map(ui, &tex, map);
+                    draw_map(ui, &tex, map, folder, textures);
                 } else {
                     let fitted = fit(rect.shrink(24.0), tex.size_vec2());
                     ui.painter().image(
@@ -41,12 +48,31 @@ pub fn draw_tv(ui: &mut egui::Ui, player: &PlayerState, campaign_folder: Option<
             GOLD,
         );
     }
-    if player.show_initiative && !player.initiative.is_empty() {
+    if let Some(dice) = &player.dice {
+        draw_dice(ui, dice);
+    }
+    let scene_open = player.legend.is_some()
+        || player.crawl.is_some()
+        || player.gallery.is_some()
+        || player.video.is_some()
+        || player.phone.is_some()
+        || player.hyperspace.is_some()
+        || player.box_of_doom.is_some();
+    if player.show_initiative && !player.initiative.is_empty() && player.hourglass.is_none() && !scene_open {
         draw_initiative(ui, player);
+    }
+    if let Some(glass) = &player.hourglass {
+        draw_hourglass(ui, glass);
     }
 }
 
-fn draw_map(ui: &mut egui::Ui, tex: &egui::TextureHandle, map: &tableside_core::player::PlayerMapView) {
+fn draw_map(
+    ui: &mut egui::Ui,
+    tex: &egui::TextureHandle,
+    map: &tableside_core::player::PlayerMapView,
+    folder: &std::path::Path,
+    textures: &mut TextureCache,
+) {
     let rect = ui.max_rect();
     let fitted = fit(rect, tex.size_vec2());
     ui.painter().image(
@@ -72,21 +98,62 @@ fn draw_map(ui: &mut egui::Ui, tex: &egui::TextureHandle, map: &tableside_core::
             }
         }
     }
+    for pin in &map.pins {
+        let center = Pos2::new(
+            fitted.min.x + pin.x * fitted.width(),
+            fitted.min.y + pin.y * fitted.height(),
+        );
+        ui.painter().circle_filled(center, 7.0, GOLD);
+        ui.painter().text(
+            center + Vec2::new(10.0, 0.0),
+            egui::Align2::LEFT_CENTER,
+            &pin.label,
+            egui::FontId::proportional(14.0),
+            GOLD,
+        );
+    }
     for token in &map.tokens {
         let center = Pos2::new(
             fitted.min.x + token.x * fitted.width(),
             fitted.min.y + token.y * fitted.height(),
         );
-        let radius = (token.size * fitted.width() * 0.5).max(10.0);
+        let radius = (token.size * fitted.width() * 0.5).max(14.0);
+        let portrait = token
+            .image_src
+            .as_deref()
+            .and_then(parse_tabledm_file)
+            .and_then(|rel| textures.get(ui.ctx(), &folder.join(rel)));
+        if let Some(portrait) = portrait {
+            let token_rect = Rect::from_center_size(center, Vec2::splat(radius * 2.0));
+            ui.painter().image(
+                portrait.id(),
+                token_rect,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        } else {
+            let color = match token.kind.as_str() {
+                "pc" => Color32::from_rgb(0x4C, 0x8B, 0xF5),
+                "monster" => Color32::from_rgb(0xC4, 0x4B, 0x3A),
+                _ => Color32::from_rgb(0xC9, 0xA2, 0x27),
+            };
+            ui.painter().circle_filled(center, radius, color);
+        }
         ui.painter()
-            .circle_filled(center, radius, Color32::from_rgb(0xC9, 0xA2, 0x27));
-        ui.painter().circle_stroke(center, radius, egui::Stroke::new(2.0, Color32::BLACK));
+            .circle_stroke(center, radius, egui::Stroke::new(2.0, Color32::WHITE));
         ui.painter().text(
             center,
             egui::Align2::CENTER_CENTER,
             token.label.chars().next().unwrap_or('?').to_string(),
-            egui::FontId::proportional(radius),
-            Color32::BLACK,
+            egui::FontId::proportional((radius * 0.9).max(12.0)),
+            Color32::WHITE,
+        );
+        ui.painter().text(
+            Pos2::new(center.x, center.y + radius + 2.0),
+            egui::Align2::CENTER_TOP,
+            &token.label,
+            egui::FontId::proportional(13.0),
+            Color32::WHITE,
         );
     }
 }
@@ -116,6 +183,140 @@ fn draw_crawl(ui: &mut egui::Ui, crawl: &tableside_core::player::PlayerCrawl) {
     );
 }
 
+fn draw_legend(ui: &mut egui::Ui, legend: &tableside_core::player::PlayerLegend) {
+    let rect = ui.max_rect().shrink(36.0);
+    ui.painter()
+        .rect_filled(rect, 8.0, Color32::from_rgb(0x2A, 0x1C, 0x12));
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink(28.0))
+            .layout(egui::Layout::top_down(egui::Align::Center)),
+    );
+    child.label(egui::RichText::new(&legend.title).size(34.0).color(GOLD));
+    child.add_space(16.0);
+    child.label(
+        egui::RichText::new(&legend.body)
+            .size(20.0)
+            .color(Color32::from_rgb(0xF4, 0xE4, 0xB3)),
+    );
+}
+
+fn draw_gallery(
+    ui: &mut egui::Ui,
+    gallery: &tableside_core::player::PlayerGallery,
+    campaign_folder: Option<&std::path::Path>,
+    textures: &mut TextureCache,
+) {
+    let rect = ui.max_rect();
+    let Some(slide) = gallery.slides.get(gallery.index) else {
+        return;
+    };
+    if let (Some(folder), Some(rel)) = (campaign_folder, parse_tabledm_file(&slide.src)) {
+        if let Some(tex) = textures.get(ui.ctx(), &folder.join(rel)) {
+            let fitted = fit(rect.shrink(24.0), tex.size_vec2());
+            ui.painter().image(
+                tex.id(),
+                fitted,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+    }
+    ui.painter().text(
+        Pos2::new(rect.center().x, rect.max.y - 28.0),
+        egui::Align2::CENTER_CENTER,
+        if slide.label.is_empty() {
+            gallery.title.clone()
+        } else {
+            slide.label.clone()
+        },
+        egui::FontId::proportional(22.0),
+        GOLD,
+    );
+}
+
+fn draw_phone(
+    ui: &mut egui::Ui,
+    phone: &tableside_core::player::PlayerPhone,
+    campaign_folder: Option<&std::path::Path>,
+    textures: &mut TextureCache,
+) {
+    draw_card(ui, &phone.title, "Incoming call");
+    if let (Some(folder), Some(src), Some(rel)) = (
+        campaign_folder,
+        phone.photo_src.as_deref(),
+        phone.photo_src.as_deref().and_then(parse_tabledm_file),
+    ) {
+        let _ = src;
+        if let Some(tex) = textures.get(ui.ctx(), &folder.join(rel)) {
+            let fitted = fit(ui.max_rect().shrink(120.0), tex.size_vec2());
+            ui.painter().image(
+                tex.id(),
+                fitted,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+    }
+}
+
+fn draw_box(ui: &mut egui::Ui, doom: &tableside_core::player::PlayerBoxOfDoom) {
+    let rect = ui.max_rect();
+    ui.painter().text(
+        rect.center() - Vec2::new(0.0, 40.0),
+        egui::Align2::CENTER_CENTER,
+        if doom.label.is_empty() { "Box of Doom" } else { &doom.label },
+        egui::FontId::proportional(32.0),
+        GOLD,
+    );
+    let detail = match (doom.d20, doom.total, doom.success) {
+        (Some(d20), Some(total), Some(success)) => format!(
+            "d20 {d20} + {} = {total} vs DC {} · {}",
+            doom.modifier,
+            doom.dc,
+            if success { "success" } else { "failure" }
+        ),
+        _ => format!("DC {} · waiting", doom.dc),
+    };
+    ui.painter().text(
+        rect.center() + Vec2::new(0.0, 16.0),
+        egui::Align2::CENTER_CENTER,
+        detail,
+        egui::FontId::proportional(24.0),
+        Color32::WHITE,
+    );
+}
+
+fn draw_hourglass(ui: &mut egui::Ui, glass: &tableside_core::player::PlayerHourglass) {
+    let rect = ui.max_rect();
+    let secs = (glass.remaining_ms.max(0) / 1000) as u32;
+    ui.painter().text(
+        Pos2::new(rect.center().x, rect.max.y - 48.0),
+        egui::Align2::CENTER_CENTER,
+        format!("{:02}:{:02}", secs / 60, secs % 60),
+        egui::FontId::proportional(42.0),
+        GOLD,
+    );
+}
+
+fn draw_card(ui: &mut egui::Ui, title: &str, subtitle: &str) {
+    let rect = ui.max_rect();
+    ui.painter().text(
+        rect.center() - Vec2::new(0.0, 16.0),
+        egui::Align2::CENTER_CENTER,
+        title,
+        egui::FontId::proportional(36.0),
+        GOLD,
+    );
+    ui.painter().text(
+        rect.center() + Vec2::new(0.0, 28.0),
+        egui::Align2::CENTER_CENTER,
+        subtitle,
+        egui::FontId::proportional(18.0),
+        Color32::from_rgb(0xF4, 0xE4, 0xB3),
+    );
+}
+
 fn draw_dice(ui: &mut egui::Ui, dice: &tableside_core::player::DiceThrow) {
     let rect = ui.max_rect();
     let mut x = rect.center().x - (dice.faces.len() as f32 * 70.0) / 2.0;
@@ -124,8 +325,12 @@ fn draw_dice(ui: &mut egui::Ui, dice: &tableside_core::player::DiceThrow) {
         let die = Rect::from_center_size(Pos2::new(x + 32.0, y), Vec2::splat(64.0));
         ui.painter()
             .rect_filled(die, 8.0, Color32::from_rgb(0xF4, 0xEC, 0xD8));
-        ui.painter()
-            .rect_stroke(die, 8.0, egui::Stroke::new(2.0, Color32::from_rgb(0x6A, 0x4E, 0x1E)), egui::StrokeKind::Outside);
+        ui.painter().rect_stroke(
+            die,
+            8.0,
+            egui::Stroke::new(2.0, Color32::from_rgb(0x6A, 0x4E, 0x1E)),
+            egui::StrokeKind::Outside,
+        );
         ui.painter().text(
             die.center(),
             egui::Align2::CENTER_CENTER,
@@ -186,9 +391,4 @@ fn fit(bounds: Rect, size: Vec2) -> Rect {
     }
     let scale = (bounds.width() / size.x).min(bounds.height() / size.y);
     Rect::from_center_size(bounds.center(), size * scale)
-}
-
-#[allow(dead_code)]
-fn _sense() {
-    let _ = Sense::click();
 }

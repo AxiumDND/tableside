@@ -230,12 +230,32 @@ impl PlayerApp {
             ui.label("Waiting for the table…");
             return;
         };
-        if let Some(crawl) = &snapshot.crawl {
-            ui.heading(&crawl.title);
-            if let Some(preface) = &crawl.preface {
-                ui.label(preface);
+        if snapshot.view == "crawl" {
+            if let Some(crawl) = &snapshot.crawl {
+                ui.vertical_centered(|ui| {
+                    if let Some(preface) = &crawl.preface {
+                        ui.label(egui::RichText::new(preface).size(18.0));
+                    }
+                    ui.heading(&crawl.title);
+                    ui.label(&crawl.body);
+                });
             }
-            ui.label(&crawl.body);
+            return;
+        }
+        if snapshot.view == "gallery" {
+            if let Some(url) = snapshot.image_url.clone() {
+                if let Some(tex) = self.texture(ctx, &url) {
+                    let fitted = fit(ui.available_rect_before_wrap().shrink(12.0), tex.size_vec2());
+                    ui.painter().image(
+                        tex.id(),
+                        fitted,
+                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                }
+            }
+            ui.label(&snapshot.title);
+            return;
         }
         if snapshot.show_initiative {
             ui.horizontal_wrapped(|ui| {
@@ -305,18 +325,44 @@ impl PlayerApp {
                     fitted.min.y + token.y * fitted.height(),
                 );
                 let assigned = snapshot.assigned_token_id.as_deref() == Some(token.id.as_str());
+                let radius = (token.size * fitted.width() * 0.5).max(16.0);
                 let color = if assigned {
                     Color32::from_rgb(0xE0, 0xC3, 0x6A)
+                } else if token.kind == "monster" {
+                    Color32::from_rgb(0xC4, 0x4B, 0x3A)
                 } else {
                     Color32::from_rgb(0x4C, 0x8B, 0xF5)
                 };
-                ui.painter().circle_filled(center, 16.0, color);
+                if let Some(url) = &token.image_url {
+                    if let Some(portrait) = self.texture(ctx, url) {
+                        let token_rect = Rect::from_center_size(center, Vec2::splat(radius * 2.0));
+                        ui.painter().image(
+                            portrait.id(),
+                            token_rect,
+                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                            Color32::WHITE,
+                        );
+                    } else {
+                        ui.painter().circle_filled(center, radius, color);
+                    }
+                } else {
+                    ui.painter().circle_filled(center, radius, color);
+                }
+                ui.painter()
+                    .circle_stroke(center, radius, egui::Stroke::new(2.0, Color32::WHITE));
                 ui.painter().text(
                     center,
                     egui::Align2::CENTER_CENTER,
                     token.label.chars().next().unwrap_or('?'),
                     egui::FontId::proportional(14.0),
-                    Color32::BLACK,
+                    Color32::WHITE,
+                );
+                ui.painter().text(
+                    Pos2::new(center.x, center.y + radius + 2.0),
+                    egui::Align2::CENTER_TOP,
+                    &token.label,
+                    egui::FontId::proportional(13.0),
+                    Color32::WHITE,
                 );
                 if assigned && response.drag_stopped() {
                     if let Some(pos) = response.interact_pointer_pos() {

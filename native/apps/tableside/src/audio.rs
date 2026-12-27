@@ -41,6 +41,15 @@ impl MixerEngine {
         let _ = play_on(&self.handle, path, volume, false);
     }
 
+    pub fn set_volumes(&self, master: f32, music: f32, ambience: f32) {
+        if let Some(sink) = &self.music {
+            sink.set_volume((master * music).clamp(0.0, 1.0));
+        }
+        if let Some(sink) = &self.ambience {
+            sink.set_volume((master * ambience).clamp(0.0, 1.0));
+        }
+    }
+
     pub fn stop_all(&mut self) {
         if let Some(sink) = self.music.take() {
             sink.stop();

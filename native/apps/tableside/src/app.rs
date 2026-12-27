@@ -14,17 +14,21 @@ use tableside_core::campaign::{
 use tableside_core::combat::{Combatant, CombatantKind};
 use tableside_core::crawl::extract_crawl;
 use tableside_core::dice::roll_expr;
-use tableside_core::fog::{decode_fog, encode_fog, paint_fog_disk, DEFAULT_FOG_SIZE};
+use tableside_core::fog::{decode_fog, encode_fog, fog_size_of, paint_fog_disk, DEFAULT_FOG_SIZE};
 use tableside_core::layout::{is_image_ext, is_note_ext};
 use tableside_core::lookup::{load_srd, search, LookupHit};
 use tableside_core::map::{extract_map_note, replace_map_fence, MapNoteData};
 use tableside_core::paths::{
     find_sample_source, find_srd_dir, sample_working_path, tabledm_file_url, user_data_dir,
 };
-use tableside_core::player::{DiceThrow, PlayerCrawl, PlayerMapView, PlayerState};
+use tableside_core::player::{
+    DiceThrow, PlayerBoxOfDoom, PlayerCrawl, PlayerGallery, PlayerGallerySlide, PlayerHourglass,
+    PlayerHyperspace, PlayerLegend, PlayerPhone, PlayerState, PlayerVideo,
+};
+use tableside_core::scenes::{extract_scenes, scene_body, scene_field, scene_images};
 use tableside_core::version::{APP_NAME, APP_VERSION};
 use tableside_core::vtt::MixerSnapshot;
-use tableside_host::{show_map_state, HostHandle};
+use tableside_host::{show_map_data, HostHandle};
 
 use crate::audio::MixerEngine;
 use crate::theme::{self, GOLD, INK};
@@ -108,6 +112,12 @@ pub struct DmApp {
     web: WebPane,
     show_web: bool,
     volumes: (f32, f32, f32, f32),
+    shown_map: Option<String>,
+    lookup_open: Option<String>,
+    sfx_seq: u64,
+    live_sfx: Vec<(String, String)>,
+    tv_textures: TextureCache,
+    hourglass_until: Option<i64>,
 }
 
 impl DmApp {
@@ -156,12 +166,50 @@ impl DmApp {
             web: WebPane::new(data_dir.join("dm-websheet")),
             show_web: false,
             volumes: (0.8, 0.7, 0.6, 0.8),
+            shown_map: None,
+            lookup_open: None,
+            sfx_seq: 0,
+            live_sfx: Vec::new(),
+            tv_textures: TextureCache::new(),
+            hourglass_until: None,
         };
         app.open_sample();
         if std::env::var("TABLESIDE_DEMO_SHOW").ok().as_deref() == Some("1") {
             app.open_file("Maps/Pale Well Caves.md");
+            app.place_demo_tokens();
             app.show_to_players();
             app.show_tv = true;
+        }
+        if std::env::var("TABLESIDE_DEMO_COMBAT").ok().as_deref() == Some("1") {
+            if let Some(campaign) = app.campaign.as_mut() {
+                for pc in campaign.party.clone() {
+                    if campaign.combat.combatants.iter().any(|c| c.name == pc.name) {
+                        continue;
+                    }
+                    campaign.combat.combatants.push(tableside_core::combat::Combatant {
+                        id: pc.id.clone(),
+                        name: pc.name.clone(),
+                        kind: tableside_core::combat::CombatantKind::Pc,
+                        initiative: 10 + campaign.combat.combatants.len() as i32,
+                        hp: pc.hp,
+                        max_hp: pc.max_hp,
+                        ac: pc.ac,
+                        willpower: None,
+                        max_willpower: None,
+                        hunger: None,
+                        notes: None,
+                        source_id: Some(pc.relative_path),
+                        conditions: Vec::new(),
+                    });
+                }
+                campaign.combat.start();
+                campaign.combat.show_order_to_players = true;
+            }
+            app.persist_combat();
+        }
+        if std::env::var("TABLESIDE_DEMO_SCENE").ok().as_deref() == Some("legend") {
+            app.open_file("Sessions/Session 1 — Game Night Sheet.md");
+            app.play_scene("legend");
         }
         if std::env::var("TABLESIDE_DEMO_SHARE").ok().as_deref() == Some("1") {
             app.mode = TableMode::Vtt;
@@ -281,16 +329,75 @@ impl DmApp {
         }
     }
 
+    fn live_map(&self) -> Option<MapNoteData> {
+        let mut data = self.map_data.clone()?;
+        if !self.fog_cells.is_empty() {
+            data.fog = encode_fog(&self.fog_cells);
+            data.fog_size = fog_size_of(&self.fog_cells);
+        }
+        Some(data)
+    }
+
+    fn publish_shown_map(&mut self) {
+        let (Some(campaign), Some(path), Some(data)) =
+            (self.campaign.clone(), self.shown_map.clone(), self.live_map())
+        else {
+            return;
+        };
+        if self.open_path.as_deref() != Some(path.as_str()) {
+            return;
+        }
+        let Some(mut state) = show_map_data(&campaign, &path, &data, (1.0, 0.5, 0.5)) else {
+            return;
+        };
+        let mut player = self.player.lock();
+        state.initiative = player.initiative.clone();
+        state.show_initiative = player.show_initiative;
+        state.initiative_round = player.initiative_round;
+        state.hourglass = player.hourglass.clone();
+        state.campaign_title = campaign.name.clone();
+        *player = state;
+        drop(player);
+        self.host.set_live_map(path, data);
+        self.host.set_player_state(self.player.lock().clone());
+    }
+
+    fn place_demo_tokens(&mut self) {
+        let Some(campaign) = self.campaign.clone() else { return };
+        let Some(data) = self.map_data.as_mut() else { return };
+        if !data.tokens.is_empty() {
+            return;
+        }
+        let spots = [(0.46, 0.84), (0.52, 0.78), (0.44, 0.70), (0.54, 0.62), (0.48, 0.40)];
+        for (index, character) in campaign.party.iter().take(spots.len()).enumerate() {
+            data.tokens.push(tableside_core::map::MapToken {
+                id: format!("tok-{}", index + 1),
+                kind: tableside_core::map::TokenKind::Pc,
+                source: character.relative_path.clone(),
+                x: spots[index].0,
+                y: spots[index].1,
+                space: tableside_core::map::CreatureSpace::Medium,
+                label: character.name.clone(),
+                image: String::new(),
+                combatant_id: None,
+            });
+        }
+    }
+
     fn show_to_players(&mut self) {
         let Some(campaign) = self.campaign.clone() else { return };
-        if let (Some(path), Some(_)) = (&self.open_path, &self.map_data) {
-            if let Some(mut state) = show_map_state(&campaign, path, &self.note_text, (1.0, 0.5, 0.5)) {
+        if let (Some(path), Some(data)) = (self.open_path.clone(), self.live_map()) {
+            if let Some(mut state) = show_map_data(&campaign, &path, &data, (1.0, 0.5, 0.5)) {
                 let mut player = self.player.lock();
                 state.initiative = player.initiative.clone();
                 state.show_initiative = player.show_initiative;
                 state.initiative_round = player.initiative_round;
+                state.hourglass = player.hourglass.clone();
                 *player = state;
-                self.host.set_player_state(player.clone());
+                drop(player);
+                self.shown_map = Some(path.clone());
+                self.host.set_live_map(path, data);
+                self.host.set_player_state(self.player.lock().clone());
                 self.show_tv = true;
                 self.status = "Map shown to players.".into();
                 return;
@@ -316,6 +423,8 @@ impl DmApp {
                 .into();
             player.map_view = None;
             player.crawl = None;
+            player.clear_scenes();
+            self.shown_map = None;
             self.host.set_player_state(player.clone());
             self.show_tv = true;
         }
@@ -324,6 +433,7 @@ impl DmApp {
     fn play_crawl(&mut self) {
         let Some(block) = extract_crawl(&self.note_text) else { return };
         let mut player = self.player.lock();
+        player.clear_scenes();
         player.crawl = Some(PlayerCrawl {
             title: block.title,
             body: block.body,
@@ -332,6 +442,112 @@ impl DmApp {
         });
         self.host.set_player_state(player.clone());
         self.show_tv = true;
+    }
+
+    fn play_scene(&mut self, kind: &str) {
+        let Some(campaign) = self.campaign.clone() else { return };
+        let Some(path) = self.open_path.clone() else { return };
+        let Some(scene) = extract_scenes(&self.note_text)
+            .into_iter()
+            .find(|scene| scene.kind == kind)
+        else {
+            return;
+        };
+        let mut player = self.player.lock();
+        player.crawl = None;
+        player.clear_scenes();
+        match kind {
+            "legend" => {
+                player.legend = Some(PlayerLegend {
+                    title: scene.title.clone(),
+                    body: scene_body(&scene),
+                    look: scene_field(&scene, "look").unwrap_or_else(|| "mist".into()),
+                    started_at: now_ms(),
+                });
+            }
+            "gallery" => {
+                let slides = scene_images(&scene)
+                    .into_iter()
+                    .filter_map(|name| {
+                        resolve_map_image(&campaign, &path, &name).map(|rel| PlayerGallerySlide {
+                            label: Path::new(&rel)
+                                .file_stem()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or(&name)
+                                .to_string(),
+                            src: tabledm_file_url(&rel),
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                if let Some(first) = slides.first() {
+                    player.image_src = Some(first.src.clone());
+                    player.image_title = first.label.clone();
+                    player.map_view = None;
+                }
+                player.gallery = Some(PlayerGallery {
+                    title: scene.title.clone(),
+                    slides,
+                    index: 0,
+                });
+            }
+            "video" => {
+                player.video = Some(PlayerVideo {
+                    title: if scene.title.is_empty() {
+                        "Video".into()
+                    } else {
+                        scene.title.clone()
+                    },
+                    src: scene_images(&scene).into_iter().next().unwrap_or_default(),
+                });
+            }
+            "phone" => {
+                let photo = scene_images(&scene).into_iter().find(|name| {
+                    !name.to_ascii_lowercase().ends_with(".mp3")
+                        && !name.to_ascii_lowercase().ends_with(".ogg")
+                        && !name.to_ascii_lowercase().ends_with(".wav")
+                });
+                player.phone = Some(PlayerPhone {
+                    title: if scene.title.is_empty() {
+                        scene_body(&scene)
+                    } else {
+                        scene.title.clone()
+                    },
+                    photo_src: photo.and_then(|name| {
+                        resolve_map_image(&campaign, &path, &name).map(|rel| tabledm_file_url(&rel))
+                    }),
+                });
+            }
+            "hyperspace" => {
+                player.hyperspace = Some(PlayerHyperspace {
+                    title: if scene.title.is_empty() {
+                        "Hyperspace".into()
+                    } else {
+                        scene.title.clone()
+                    },
+                });
+            }
+            _ => {}
+        }
+        drop(player);
+        self.host.set_player_state(self.player.lock().clone());
+        self.show_tv = true;
+    }
+
+    fn advance_gallery(&mut self, delta: isize) {
+        let mut player = self.player.lock();
+        let Some(gallery) = player.gallery.as_mut() else { return };
+        if gallery.slides.is_empty() {
+            return;
+        }
+        let len = gallery.slides.len() as isize;
+        gallery.index = (gallery.index as isize + delta).rem_euclid(len) as usize;
+        let slide = gallery.slides.get(gallery.index).cloned();
+        if let Some(slide) = slide {
+            player.image_src = Some(slide.src);
+            player.image_title = slide.label;
+        }
+        drop(player);
+        self.host.set_player_state(self.player.lock().clone());
     }
 
     fn roll(&mut self, expr: &str, show: bool) {
@@ -378,6 +594,12 @@ impl DmApp {
             files.insert("ambience".into(), campaign.folder.join(path));
             mixer.ambience = Some(tableside_host::mixer_track("ambience", path));
         }
+        if let Some(campaign) = &self.campaign {
+            for (id, path) in &self.live_sfx {
+                files.insert(id.clone(), campaign.folder.join(path));
+                mixer.sfx.push(tableside_host::mixer_track(id, path));
+            }
+        }
         self.host.set_mixer(mixer, files);
     }
 }
@@ -395,6 +617,16 @@ impl eframe::App for DmApp {
             let mut player = self.player.lock();
             player.clear_picture();
             self.host.set_player_state(player.clone());
+        }
+        if let Some(until) = self.hourglass_until {
+            let remaining = (until - now_ms()).max(0);
+            let mut player = self.player.lock();
+            if let Some(glass) = player.hourglass.as_mut() {
+                glass.remaining_ms = remaining;
+                glass.running = remaining > 0;
+            }
+            drop(player);
+            self.host.set_player_state(self.player.lock().clone());
         }
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
     }
@@ -415,8 +647,7 @@ impl eframe::App for DmApp {
                         // handled after
                     }
                     let state = player.lock().clone();
-                    let mut cache = TextureCache::new();
-                    draw_tv(ui, &state, folder.as_deref(), &mut cache);
+                    draw_tv(ui, &state, folder.as_deref(), &mut self.tv_textures);
                 },
             );
         }
@@ -476,6 +707,8 @@ impl eframe::App for DmApp {
                 if ui.button("Clear").clicked() {
                     let mut player = self.player.lock();
                     player.clear_picture();
+                    self.shown_map = None;
+                    self.hourglass_until = None;
                     self.host.set_player_state(player.clone());
                 }
                 if ui.button("Combat").clicked() {
@@ -603,6 +836,51 @@ impl eframe::App for DmApp {
                 }
                 if extract_crawl(&self.note_text).is_some() && ui.button("Play crawl").clicked() {
                     self.play_crawl();
+                }
+                let scenes = extract_scenes(&self.note_text);
+                for kind in ["legend", "gallery", "video", "phone", "hyperspace"] {
+                    if scenes.iter().any(|scene| scene.kind == kind)
+                        && ui.button(format!("Show {kind}")).clicked()
+                    {
+                        self.play_scene(kind);
+                    }
+                }
+                if self.player.lock().gallery.is_some() {
+                    if ui.button("Prev slide").clicked() {
+                        self.advance_gallery(-1);
+                    }
+                    if ui.button("Next slide").clicked() {
+                        self.advance_gallery(1);
+                    }
+                }
+                if ui.button("Hourglass 1 min").clicked() {
+                    let mut player = self.player.lock();
+                    player.hourglass = Some(PlayerHourglass {
+                        duration_ms: 60_000,
+                        remaining_ms: 60_000,
+                        running: true,
+                    });
+                    drop(player);
+                    self.hourglass_until = Some(now_ms() + 60_000);
+                    self.host.set_player_state(self.player.lock().clone());
+                    self.show_tv = true;
+                }
+                if ui.button("Box of Doom").clicked() {
+                    let d20 = (rand::random::<u8>() % 20 + 1) as i32;
+                    let total = d20;
+                    let mut player = self.player.lock();
+                    player.clear_scenes();
+                    player.box_of_doom = Some(PlayerBoxOfDoom {
+                        dc: 15,
+                        modifier: 0,
+                        d20: Some(d20),
+                        total: Some(total),
+                        success: Some(total >= 15),
+                        label: "Box of Doom".into(),
+                    });
+                    drop(player);
+                    self.host.set_player_state(self.player.lock().clone());
+                    self.show_tv = true;
                 }
             });
             if self.map_data.is_some() && !self.editing {
@@ -778,13 +1056,26 @@ impl DmApp {
                 fitted.min.x + token.x * fitted.width(),
                 fitted.min.y + token.y * fitted.height(),
             );
+            let color = match token.kind {
+                tableside_core::map::TokenKind::Pc => Color32::from_rgb(0x4C, 0x8B, 0xF5),
+                tableside_core::map::TokenKind::Monster => Color32::from_rgb(0xC4, 0x4B, 0x3A),
+                tableside_core::map::TokenKind::Npc => Color32::from_rgb(0xC9, 0xA2, 0x27),
+            };
+            ui.painter().circle_filled(center, 16.0, color);
             ui.painter()
-                .circle_filled(center, 14.0, Color32::from_rgb(0x4C, 0x8B, 0xF5));
+                .circle_stroke(center, 16.0, egui::Stroke::new(2.0, Color32::WHITE));
             ui.painter().text(
                 center,
                 egui::Align2::CENTER_CENTER,
                 token.label.chars().next().unwrap_or('?'),
                 egui::FontId::proportional(14.0),
+                Color32::WHITE,
+            );
+            ui.painter().text(
+                center + Vec2::new(0.0, 18.0),
+                egui::Align2::CENTER_TOP,
+                &token.label,
+                egui::FontId::proportional(12.0),
                 Color32::WHITE,
             );
             if self.map_tool == MapTool::Token && response.dragged() {
@@ -796,8 +1087,16 @@ impl DmApp {
                 }
             }
         }
+        let moved = self
+            .map_data
+            .as_ref()
+            .map(|data| data.tokens != tokens)
+            .unwrap_or(false);
         if let Some(data) = self.map_data.as_mut() {
             data.tokens = tokens;
+        }
+        if moved || self.note_dirty {
+            self.publish_shown_map();
         }
         ui.horizontal_wrapped(|ui| {
             for character in campaign.party.iter().chain(campaign.npcs.iter()).chain(campaign.bestiary.iter()) {
@@ -879,6 +1178,7 @@ impl DmApp {
             }
             if start {
                 campaign.combat.start();
+                campaign.combat.show_order_to_players = true;
             }
             if next {
                 campaign.combat.next_turn();
@@ -910,14 +1210,21 @@ impl DmApp {
 
     fn draw_music(&mut self, ui: &mut egui::Ui) {
         ui.heading("Music");
+        let before = self.volumes;
         ui.add(egui::Slider::new(&mut self.volumes.0, 0.0..=1.0).text("Master"));
         ui.add(egui::Slider::new(&mut self.volumes.1, 0.0..=1.0).text("Music"));
         ui.add(egui::Slider::new(&mut self.volumes.2, 0.0..=1.0).text("Ambience"));
         ui.add(egui::Slider::new(&mut self.volumes.3, 0.0..=1.0).text("Sfx"));
+        if before != self.volumes {
+            self.mixer
+                .set_volumes(self.volumes.0, self.volumes.1, self.volumes.2);
+            self.publish_mixer();
+        }
         if ui.button("Stop all").clicked() {
             self.mixer.stop_all();
             self.music_playing = None;
             self.ambience_playing = None;
+            self.live_sfx.clear();
             self.publish_mixer();
         }
         let Some(campaign) = self.campaign.clone() else { return };
@@ -953,6 +1260,13 @@ impl DmApp {
                 if ui.button(&track.name).clicked() {
                     self.mixer
                         .play_sfx(&campaign.folder.join(&track.relative_path), self.volumes.0 * self.volumes.3);
+                    self.sfx_seq += 1;
+                    let id = format!("sfx-{}", self.sfx_seq);
+                    self.live_sfx.push((id, track.relative_path.clone()));
+                    if self.live_sfx.len() > 4 {
+                        self.live_sfx.remove(0);
+                    }
+                    self.publish_mixer();
                 }
             }
         }
@@ -964,11 +1278,33 @@ impl DmApp {
     fn draw_lookup(&mut self, ui: &mut egui::Ui) {
         ui.heading("Lookup");
         ui.text_edit_singleline(&mut self.lookup_query);
-        for hit in search(&self.lookup, &self.lookup_query, None) {
-            ui.group(|ui| {
-                ui.label(format!("{} · {}", hit.kind, hit.name));
-                ui.label(&hit.detail);
-            });
+        let hits: Vec<(String, String, String, String)> = search(&self.lookup, &self.lookup_query, None)
+            .into_iter()
+            .map(|hit| {
+                (
+                    hit.kind.clone(),
+                    hit.name.clone(),
+                    hit.detail.clone(),
+                    hit.text.clone(),
+                )
+            })
+            .collect();
+        for (kind, name, detail, text) in hits {
+            let open = self.lookup_open.as_deref() == Some(name.as_str());
+            if ui
+                .selectable_label(open, format!("{kind} · {name}"))
+                .clicked()
+            {
+                self.lookup_open = Some(name.clone());
+            }
+            if open {
+                ui.label(detail);
+                if !text.is_empty() {
+                    ui.label(text);
+                }
+            } else {
+                ui.label(detail);
+            }
         }
         if self.lookup.is_empty() {
             ui.label("The bundled SRD pack was not found.");

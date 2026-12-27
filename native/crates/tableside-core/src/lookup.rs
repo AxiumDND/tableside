@@ -8,6 +8,7 @@ pub struct LookupHit {
     pub kind: String,
     pub name: String,
     pub detail: String,
+    pub text: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -59,13 +60,15 @@ pub fn load_srd(dir: &Path) -> Vec<LookupHit> {
             if let Some(hp) = row.hp {
                 bits.push(format!("HP {hp}"));
             }
-            if let Some(desc) = row.desc {
-                bits.push(desc.chars().take(180).collect());
+            let text = row.desc.unwrap_or_default();
+            if !text.is_empty() {
+                bits.push(text.chars().take(180).collect());
             }
             hits.push(LookupHit {
                 kind,
                 name,
                 detail: bits.join(" · "),
+                text,
             });
         }
     }

@@ -78,6 +78,83 @@ pub struct PlayerState {
     pub crawl: Option<PlayerCrawl>,
     #[serde(default)]
     pub dice: Option<DiceThrow>,
+    #[serde(default)]
+    pub legend: Option<PlayerLegend>,
+    #[serde(default)]
+    pub gallery: Option<PlayerGallery>,
+    #[serde(default)]
+    pub video: Option<PlayerVideo>,
+    #[serde(default)]
+    pub phone: Option<PlayerPhone>,
+    #[serde(default)]
+    pub hyperspace: Option<PlayerHyperspace>,
+    #[serde(default)]
+    pub box_of_doom: Option<PlayerBoxOfDoom>,
+    #[serde(default)]
+    pub hourglass: Option<PlayerHourglass>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerLegend {
+    pub title: String,
+    pub body: String,
+    pub look: String,
+    pub started_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerGallerySlide {
+    pub src: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerGallery {
+    pub title: String,
+    pub slides: Vec<PlayerGallerySlide>,
+    pub index: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerVideo {
+    pub title: String,
+    pub src: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerPhone {
+    pub title: String,
+    pub photo_src: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerHyperspace {
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerBoxOfDoom {
+    pub dc: i32,
+    pub modifier: i32,
+    pub d20: Option<i32>,
+    pub total: Option<i32>,
+    pub success: Option<bool>,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerHourglass {
+    pub duration_ms: i64,
+    pub remaining_ms: i64,
+    pub running: bool,
 }
 
 impl Default for PlayerState {
@@ -92,6 +169,13 @@ impl Default for PlayerState {
             map_view: None,
             crawl: None,
             dice: None,
+            legend: None,
+            gallery: None,
+            video: None,
+            phone: None,
+            hyperspace: None,
+            box_of_doom: None,
+            hourglass: None,
         }
     }
 }
@@ -103,6 +187,16 @@ impl PlayerState {
         self.map_view = None;
         self.crawl = None;
         self.dice = None;
+        self.clear_scenes();
+    }
+
+    pub fn clear_scenes(&mut self) {
+        self.legend = None;
+        self.gallery = None;
+        self.video = None;
+        self.phone = None;
+        self.hyperspace = None;
+        self.box_of_doom = None;
     }
 
     pub fn apply_combat(&mut self, combat: &CombatState, system: SystemId) {

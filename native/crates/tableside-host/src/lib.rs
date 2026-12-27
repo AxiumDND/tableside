@@ -62,6 +62,7 @@ struct HostInner {
     sessions: HashMap<String, Session>,
     shutdown: Option<oneshot::Sender<()>>,
     live_map: Option<LiveMap>,
+    live_override: Option<LiveMap>,
     map_aspect: f32,
 }
 
@@ -109,6 +110,7 @@ impl HostHandle {
                 sessions: HashMap::new(),
                 shutdown: None,
                 live_map: None,
+                live_override: None,
                 map_aspect: 1.0,
             })),
         }
@@ -124,6 +126,19 @@ impl HostHandle {
     pub fn set_player_state(&self, state: PlayerState) {
         let mut inner = self.inner.lock();
         inner.player = state;
+        refresh_live_map(&mut inner);
+    }
+
+    pub fn set_live_map(&self, path: String, data: MapNoteData) {
+        let mut inner = self.inner.lock();
+        let image_path = inner.campaign.as_ref().and_then(|campaign| {
+            resolve_map_image(campaign, &path, &data.image)
+        });
+        inner.live_override = Some(LiveMap {
+            path,
+            data,
+            image_path,
+        });
         refresh_live_map(&mut inner);
     }
 
@@ -772,6 +787,28 @@ fn refresh_live_map(inner: &mut HostInner) {
     let Some(folder) = inner.campaign_folder.clone() else {
         return;
     };
+    if let Some(live) = inner.live_override.clone() {
+        let shown = inner
+            .player
+            .image_src
+            .as_deref()
+            .and_then(parse_tabledm_file);
+        if shown.as_deref() == live.image_path.as_deref() || inner.player.map_view.is_some() {
+            if let Some(full) = live
+                .image_path
+                .as_ref()
+                .and_then(|rel| resolve_campaign_file(&folder, rel))
+            {
+                if let Ok(bytes) = std::fs::read(&full) {
+                    if let Ok(size) = imagesize_lite(&bytes) {
+                        inner.map_aspect = image_aspect(size.0, size.1);
+                    }
+                }
+            }
+            inner.live_map = Some(live);
+            return;
+        }
+    }
     if inner.campaign.is_none() {
         inner.campaign = load_campaign(&folder).ok();
     }
@@ -871,9 +908,23 @@ fn snapshot_for(inner: &HostInner, account: &StoredAccount) -> VttTableSnapshot 
             preface: crawl.preface.clone(),
         }),
         mixer: inner.mixer.clone(),
+        gallery: inner.player.gallery.clone(),
         app_version: APP_VERSION.into(),
         protocol_version: PROTOCOL_VERSION,
     };
+    if let Some(gallery) = &inner.player.gallery {
+        snapshot.view = "gallery".into();
+        snapshot.title = gallery.title.clone();
+        if let Some(slide) = gallery.slides.get(gallery.index) {
+            snapshot.image_url = Some(picture_url(&slide.src));
+            snapshot.title = if slide.label.is_empty() {
+                gallery.title.clone()
+            } else {
+                slide.label.clone()
+            };
+        }
+        return snapshot;
+    }
     if inner.player.crawl.is_some() {
         snapshot.view = "crawl".into();
         snapshot.title = inner
@@ -1055,10 +1106,11 @@ fn apply_token_move(
         }
     }
     inner.live_map = Some(LiveMap {
-        path: live.path,
-        data: next,
-        image_path: live.image_path,
+        path: live.path.clone(),
+        data: next.clone(),
+        image_path: live.image_path.clone(),
     });
+    inner.live_override = inner.live_map.clone();
     if let Some(campaign) = inner.campaign_folder.clone() {
         inner.campaign = load_campaign(&campaign).ok();
     }
@@ -1103,6 +1155,15 @@ pub fn show_map_state(
     camera: (f32, f32, f32),
 ) -> Option<PlayerState> {
     let data = tableside_core::map::extract_map_note(markdown)?;
+    show_map_data(campaign, note_path, &data, camera)
+}
+
+pub fn show_map_data(
+    campaign: &Campaign,
+    note_path: &str,
+    data: &MapNoteData,
+    camera: (f32, f32, f32),
+) -> Option<PlayerState> {
     let image = resolve_map_image(campaign, note_path, &data.image)?;
     let tokens = data
         .tokens
@@ -1146,7 +1207,7 @@ pub fn show_map_state(
             zoom: camera.0,
             center_x: camera.1,
             center_y: camera.2,
-            fog: data.fog,
+            fog: data.fog.clone(),
             fog_size: data.fog_size,
             tokens,
             pins,
@@ -1169,6 +1230,29 @@ mod tests {
             .expect("map should resolve");
         assert!(state.image_src.unwrap().contains("Pale"));
         assert!(state.map_view.is_some());
+    }
+
+    #[test]
+    fn live_tokens_are_shown_without_rewriting_the_note() {
+        let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../examples/greystead");
+        let campaign = load_campaign(&folder).unwrap();
+        let markdown = read_note(&folder, "Maps/Pale Well Caves.md").unwrap();
+        let mut data = tableside_core::map::extract_map_note(&markdown).unwrap();
+        data.tokens.push(tableside_core::map::MapToken {
+            id: "tok-bren".into(),
+            kind: tableside_core::map::TokenKind::Pc,
+            source: "Party/PC — Bren Oak.md".into(),
+            x: 0.48,
+            y: 0.82,
+            space: tableside_core::map::CreatureSpace::Medium,
+            label: "Bren Oak".into(),
+            image: String::new(),
+            combatant_id: None,
+        });
+        let state = show_map_data(&campaign, "Maps/Pale Well Caves.md", &data, (1.0, 0.5, 0.5)).unwrap();
+        let tokens = state.map_view.unwrap().tokens;
+        assert_eq!(tokens.len(), 1);
+        assert_eq!(tokens[0].label, "Bren Oak");
     }
 }
 

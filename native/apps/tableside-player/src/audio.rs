@@ -15,6 +15,7 @@ pub struct PlayerAudio {
     ambience: Option<Sink>,
     current_music: Option<String>,
     current_ambience: Option<String>,
+    played_sfx: HashMap<String, bool>,
     cache: HashMap<String, PathBuf>,
 }
 
@@ -28,6 +29,7 @@ impl PlayerAudio {
                 ambience: None,
                 current_music: None,
                 current_ambience: None,
+                played_sfx: HashMap::new(),
                 cache: HashMap::new(),
             },
             Err(_) => Self {
@@ -37,6 +39,7 @@ impl PlayerAudio {
                 ambience: None,
                 current_music: None,
                 current_ambience: None,
+                played_sfx: HashMap::new(),
                 cache: HashMap::new(),
             },
         }
@@ -68,6 +71,9 @@ impl PlayerAudio {
             });
         }
         for sfx in &mixer.sfx {
+            if self.played_sfx.contains_key(&sfx.id) {
+                continue;
+            }
             let _ = self.play(
                 client,
                 &sfx.url,
@@ -75,6 +81,7 @@ impl PlayerAudio {
                 mixer.master_volume * mixer.sfx_volume,
                 false,
             );
+            self.played_sfx.insert(sfx.id.clone(), true);
         }
     }
 

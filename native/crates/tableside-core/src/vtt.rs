@@ -159,10 +159,21 @@ pub struct VttTableSnapshot {
     pub crawl: Option<CrawlSnapshot>,
     #[serde(default)]
     pub mixer: MixerSnapshot,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gallery: Option<crate::player::PlayerGallery>,
     #[serde(default)]
     pub app_version: String,
     #[serde(default)]
     pub protocol_version: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GallerySnapshot {
+    pub title: String,
+    pub image_url: Option<String>,
+    pub index: usize,
+    pub count: usize,
 }
 
 #[derive(Debug, Clone)]

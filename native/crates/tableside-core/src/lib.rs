@@ -13,6 +13,7 @@ pub mod lookup;
 pub mod map;
 pub mod paths;
 pub mod player;
+pub mod scenes;
 pub mod version;
 pub mod vtt;
 
