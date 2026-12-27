@@ -12,7 +12,7 @@ export function ScreensSection() {
             DM-only — the player TV stays black. <strong>Table mode</strong> is the default in-person night: this
             console and the local player TV. <strong>VTT mode</strong> can <strong>Share table</strong>: this PC serves a
             local player site and one table link. Players choose a username and password, set a character name, and sign
-            in later with that username. Signed-in players see the shared map, fog, and tokens, may pan and zoom a map, follow art as a fixed picture, and move only the PC token the DM assigned. Internet setup is not verified.
+            in later with that username. Signed-in players see the shared map, fog, and tokens, may pan and zoom a map, follow art as a fixed picture, and move only the PC token the DM assigned. That page has a collapsible D&D Beyond sidebar; Beyond sign-in opens in its own window because Beyond blocks embedding that page. Tableside does not store a D&D Beyond password. Internet setup is not verified.
           </>,
           <>
             Left: <strong>Players see</strong> preview, file tree, dice tray — open by default. The left panel icon

@@ -121,6 +121,8 @@ describe('VTT local host login', () => {
     expect(page.status).toBe(200)
     expect(page.body).toContain('Create account')
     expect(page.body).toContain('The DM has not shared a map')
+    expect(page.body).toContain('id="ddb-sidebar"')
+    expect(page.body).toContain('id="ddb-toggle"')
 
     const created = await requestJson(address.port, 'POST', '/api/register', {
       code,
