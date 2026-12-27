@@ -306,7 +306,10 @@ export function vttPlayerPageHtml(): string {
         }
         if (snapshot.view === 'art') {
           hint.textContent = 'The DM is showing art. This view stays fixed.'
-          stage.innerHTML = '<img class="art" alt="" src="' + snapshot.imageUrl + '" />'
+          const current = stage.querySelector('img.art')
+          if (!current || current.getAttribute('src') !== snapshot.imageUrl) {
+            stage.innerHTML = '<img class="art" alt="" src="' + snapshot.imageUrl + '" />'
+          }
           return
         }
         hint.textContent = snapshot.assignedTokenId

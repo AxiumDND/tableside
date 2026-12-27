@@ -341,6 +341,7 @@ fog: AQ==
     const seen = await requestJson(address.port, 'GET', '/api/table', undefined, mira.cookie)
     expect(seen.status).toBe(200)
     expect(seen.body.view).toBe('map')
+    expect(String(seen.body.imageUrl)).toMatch(/^\/api\/asset\/picture\?v=/)
     expect(seen.body.fog).toBe('AQ==')
     expect(seen.body.assignedTokenId).toBeNull()
     expect(Array.isArray(seen.body.tokens) && (seen.body.tokens as { id: string }[]).map((token) => token.id)).toEqual([
@@ -404,5 +405,129 @@ fog: AQ==
     const art = await requestJson(address.port, 'GET', '/api/table', undefined, mira.cookie)
     expect(art.body.view).toBe('art')
     expect(art.body.artFixed).toBe(true)
+    expect(String(art.body.imageUrl)).toMatch(/^\/api\/asset\/picture\?v=/)
+  })
+
+  it('shows gallery slides after a map and returns to the map when the gallery stops', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'tableside-vtt-art-'))
+    const campaign = join(dir, 'campaign')
+    await mkdir(join(campaign, 'Maps', 'Art'), { recursive: true })
+    await mkdir(join(campaign, 'NPCs', 'Art'), { recursive: true })
+    const mapPng = PNG_1X1
+    const aldenPng = Buffer.concat([PNG_1X1, Buffer.from('alden')])
+    const liraPng = Buffer.concat([PNG_1X1, Buffer.from('lira')])
+    await writeFile(join(campaign, 'Maps', 'Art', 'cave.png'), mapPng)
+    await writeFile(join(campaign, 'NPCs', 'Art', 'alden.png'), aldenPng)
+    await writeFile(join(campaign, 'NPCs', 'Art', 'lira.png'), liraPng)
+    await writeFile(
+      join(campaign, 'Maps', 'Cave.md'),
+      `# Cave
+
+\`\`\`map
+image: cave.png
+pins: []
+tokens: []
+tokenScale: 0.05
+fogSize: 8
+fog: AQ==
+\`\`\`
+`,
+      'utf8'
+    )
+
+    const mapState: PlayerState = {
+      ...emptyPlayerState(),
+      imageSrc: 'tabledm://file/?path=Maps%2FArt%2Fcave.png',
+      imageTitle: 'Cave',
+      mapView: {
+        zoom: 1,
+        centerX: 0.5,
+        centerY: 0.5,
+        fog: 'AQ==',
+        fogSize: 8,
+        tokens: []
+      }
+    }
+    let player: PlayerState = mapState
+
+    table = createVttTable({
+      dataDir: dir,
+      port: 0,
+      bindHost: '127.0.0.1',
+      advertiseHost: '127.0.0.1',
+      getCampaignFolder: () => campaign,
+      getPlayerState: () => player,
+      setPlayerState: (next) => {
+        player = next
+      }
+    })
+    const shared = await table.share()
+    const address = table.address()
+    if (!address || !shared.tableLink) throw new Error('host did not start')
+    const code = shared.tableLink.split('/t/')[1] ?? ''
+    const mira = await requestJson(address.port, 'POST', '/api/register', {
+      code,
+      username: 'mira',
+      password: 'longenough',
+      confirmPassword: 'longenough',
+      characterName: 'Sister Vale'
+    })
+    expect(mira.status).toBe(200)
+
+    const mapSeen = await requestJson(address.port, 'GET', '/api/table', undefined, mira.cookie)
+    expect(mapSeen.body.view).toBe('map')
+    const mapPicture = await requestText(address.port, String(mapSeen.body.imageUrl), mira.cookie)
+    expect(mapPicture.bytes.equals(mapPng)).toBe(true)
+
+    player = {
+      ...mapState,
+      gallery: {
+        title: 'Faces',
+        slides: [
+          { src: 'tabledm://file/?path=NPCs%2FArt%2Falden.png', label: 'Alden' },
+          { src: 'tabledm://file/?path=NPCs%2FArt%2Flira.png', label: 'Lira' }
+        ],
+        index: 0,
+        startedAt: 1
+      }
+    }
+    const gallery = await requestJson(address.port, 'GET', '/api/table', undefined, mira.cookie)
+    expect(gallery.body.view).toBe('art')
+    expect(gallery.body.artFixed).toBe(true)
+    expect(gallery.body.title).toBe('Alden')
+    expect(gallery.body.imageUrl).not.toBe(mapSeen.body.imageUrl)
+    const galleryPicture = await requestText(address.port, String(gallery.body.imageUrl), mira.cookie)
+    expect(galleryPicture.bytes.equals(aldenPng)).toBe(true)
+
+    player = {
+      ...player,
+      gallery: { ...player.gallery!, index: 1 }
+    }
+    const nextSlide = await requestJson(address.port, 'GET', '/api/table', undefined, mira.cookie)
+    expect(nextSlide.body.view).toBe('art')
+    expect(nextSlide.body.title).toBe('Lira')
+    expect(nextSlide.body.imageUrl).not.toBe(gallery.body.imageUrl)
+    const nextPicture = await requestText(address.port, String(nextSlide.body.imageUrl), mira.cookie)
+    expect(nextPicture.bytes.equals(liraPng)).toBe(true)
+
+    player = {
+      ...mapState,
+      mapView: null,
+      imageSrc: 'tabledm://file/?path=NPCs%2FArt%2Falden.png',
+      imageTitle: 'Alden Crowe'
+    }
+    const art = await requestJson(address.port, 'GET', '/api/table', undefined, mira.cookie)
+    expect(art.body.view).toBe('art')
+    expect(art.body.artFixed).toBe(true)
+    const artPicture = await requestText(address.port, String(art.body.imageUrl), mira.cookie)
+    expect(artPicture.bytes.equals(aldenPng)).toBe(true)
+
+    player = mapState
+    const mapAgain = await requestJson(address.port, 'GET', '/api/table', undefined, mira.cookie)
+    expect(mapAgain.body.view).toBe('map')
+    expect(mapAgain.body.artFixed).toBe(false)
+    expect(mapAgain.body.imageUrl).toBe(mapSeen.body.imageUrl)
+    const mapAgainPicture = await requestText(address.port, String(mapAgain.body.imageUrl), mira.cookie)
+    expect(mapAgainPicture.bytes.equals(mapPng)).toBe(true)
   })
 })
