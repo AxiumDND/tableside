@@ -140,9 +140,14 @@ export function vttPlayerPageHtml(): string {
         display: none; position: absolute; inset: 0; padding: 1rem;
         background: #0f131a; color: #e6ebf2;
       }
-      .ddb-blocked.show { display: flex; flex-direction: column; gap: 0.6rem; }
-      .ddb-blocked p { margin: 0; color: #c5cedb; font-size: 0.85rem; line-height: 1.4; }
-      .ddb-blocked button { align-self: flex-start; }
+      .ddb-blocked.show, .ddb-window.show { display: flex; flex-direction: column; gap: 0.6rem; }
+      .ddb-blocked p, .ddb-window p { margin: 0; color: #c5cedb; font-size: 0.85rem; line-height: 1.4; }
+      .ddb-blocked button, .ddb-window button { align-self: flex-start; }
+      .ddb-window {
+        display: none; position: absolute; inset: 0; padding: 1rem;
+        background: #0f131a; color: #e6ebf2;
+      }
+      .ddb-window code { color: #e6d38a; word-break: break-all; font-size: 0.78rem; }
     </style>
   </head>
   <body>
@@ -187,8 +192,13 @@ export function vttPlayerPageHtml(): string {
             <div class="ddb-frame-wrap">
               <iframe class="ddb-frame" id="ddb-frame" title="D&amp;D Beyond" referrerpolicy="no-referrer-when-downgrade"></iframe>
               <div class="ddb-blocked" id="ddb-blocked">
-                <p>D&amp;D Beyond blocks its sign-in page from sitting inside another site. Open Beyond in its own window, sign in there, then come back to this pane for characters and the rest of the site.</p>
+                <p>D&amp;D Beyond blocks its sign-in page from sitting inside another site. Sign in in the Beyond window. After that, keep using the signed-in pages from this sidebar — Characters, Home, and Go open in that same window. The framed pane cannot keep a Beyond login.</p>
                 <button type="button" id="ddb-blocked-open">Open D&amp;D Beyond sign-in</button>
+              </div>
+              <div class="ddb-window" id="ddb-window">
+                <p>The signed-in D&amp;D Beyond page runs in its own browser window. Use the controls above to open characters or another Beyond address there. Tableside never sees that password.</p>
+                <p>Now showing: <code id="ddb-window-url"></code></p>
+                <button type="button" id="ddb-focus">Show D&amp;D Beyond window</button>
               </div>
             </div>
           </div>
@@ -213,6 +223,7 @@ export function vttPlayerPageHtml(): string {
       let ddbHistory = [ddbHome]
       let ddbHistoryAt = 0
       let ddbReady = false
+      let ddbWindowMode = false
 
       async function api(path, options) {
         const res = await fetch(path, Object.assign({ credentials: 'same-origin', headers: { 'Content-Type': 'application/json' } }, options || {}))
@@ -349,6 +360,24 @@ export function vttPlayerPageHtml(): string {
         document.getElementById('ddb-blocked').classList.toggle('show', blocked)
       }
 
+      function showDdbWindowPane(show) {
+        document.getElementById('ddb-window').classList.toggle('show', show)
+        const frame = document.getElementById('ddb-frame')
+        frame.style.visibility = show ? 'hidden' : 'visible'
+      }
+
+      function enterDdbWindowMode(url) {
+        ddbWindowMode = true
+        try { sessionStorage.setItem('tableside-ddb-window', '1') } catch (err) {}
+        showDdbBlocked(false)
+        showDdbWindowPane(true)
+        const target = sanitizeDndBeyondUrl(url) || ddbHome
+        document.getElementById('ddb-window-url').textContent = target
+        document.getElementById('ddb-frame').removeAttribute('src')
+        openDndBeyondWindow(target)
+        document.getElementById('ddb-note').textContent = 'Signed-in D&D Beyond pages stay in that browser window. Use Characters, Home, and Go on this sidebar to steer it. Tableside never stores that password.'
+      }
+
       function loadDdb(url, push) {
         const clean = sanitizeDndBeyondUrl(url)
         const address = document.getElementById('ddb-address')
@@ -370,20 +399,29 @@ export function vttPlayerPageHtml(): string {
           }
         }
         if (ddbFramingBlocked(clean)) {
+          ddbWindowMode = true
+          try { sessionStorage.setItem('tableside-ddb-window', '1') } catch (err) {}
+          showDdbWindowPane(false)
           showDdbBlocked(true)
           frame.removeAttribute('src')
           openDndBeyondWindow(clean)
-          document.getElementById('ddb-note').textContent = 'D&D Beyond will not show sign-in inside this pane. Sign in in the Beyond window. Tableside never stores that password.'
+          document.getElementById('ddb-note').textContent = 'D&D Beyond will not show sign-in inside this pane. Sign in in the Beyond window, then use this sidebar to open the signed-in pages there. Tableside never stores that password.'
+          return
+        }
+        if (ddbWindowMode) {
+          enterDdbWindowMode(clean)
           return
         }
         showDdbBlocked(false)
+        showDdbWindowPane(false)
         if (frame.getAttribute('src') !== clean) frame.src = clean
-        document.getElementById('ddb-note').textContent = 'This pane is a D&D Beyond browser, not a Tableside character sheet. If Sign in blanks the pane, use the Sign in button — Beyond blocks that page from embedding. Tableside never stores that password.'
+        document.getElementById('ddb-note').textContent = 'This pane can show public Beyond pages. Sign in opens Beyond in its own window, because the framed pane cannot keep that login. After sign-in, Characters and Go steer that signed-in window. Tableside never stores that password.'
       }
 
       function setupDdbSidebar() {
         if (ddbReady) {
-          if (!document.getElementById('ddb-frame').getAttribute('src') && !ddbFramingBlocked(ddbUrl)) {
+          if (ddbWindowMode) enterDdbWindowMode(ddbUrl)
+          else if (!document.getElementById('ddb-frame').getAttribute('src') && !ddbFramingBlocked(ddbUrl)) {
             loadDdb(ddbUrl, false)
           }
           return
@@ -391,6 +429,7 @@ export function vttPlayerPageHtml(): string {
         ddbReady = true
         let collapsed = false
         try { collapsed = sessionStorage.getItem('tableside-ddb-collapsed') === '1' } catch (err) {}
+        try { ddbWindowMode = sessionStorage.getItem('tableside-ddb-window') === '1' } catch (err) {}
         setDdbCollapsed(collapsed)
         document.getElementById('ddb-toggle').onclick = () => {
           setDdbCollapsed(!document.body.classList.contains('ddb-collapsed'))
@@ -402,14 +441,19 @@ export function vttPlayerPageHtml(): string {
         }
         document.getElementById('ddb-home').onclick = () => loadDdb(ddbHome)
         document.getElementById('ddb-signin').onclick = () => loadDdb(ddbSignIn)
-        document.getElementById('ddb-characters').onclick = () => loadDdb(ddbCharacters)
-        document.getElementById('ddb-open').onclick = () => openDndBeyondWindow(ddbUrl)
-        document.getElementById('ddb-blocked-open').onclick = () => openDndBeyondWindow(ddbSignIn)
+        document.getElementById('ddb-characters').onclick = () => {
+          ddbWindowMode = true
+          loadDdb(ddbCharacters)
+        }
+        document.getElementById('ddb-open').onclick = () => enterDdbWindowMode(ddbUrl)
+        document.getElementById('ddb-focus').onclick = () => enterDdbWindowMode(ddbUrl)
+        document.getElementById('ddb-blocked-open').onclick = () => enterDdbWindowMode(ddbSignIn)
         document.getElementById('ddb-go-form').onsubmit = (event) => {
           event.preventDefault()
           loadDdb(document.getElementById('ddb-address').value)
         }
-        loadDdb(ddbHome, false)
+        if (ddbWindowMode) enterDdbWindowMode(ddbUrl)
+        else loadDdb(ddbHome, false)
       }
 
       function enterTable(session) {
