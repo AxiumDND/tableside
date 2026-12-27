@@ -133,7 +133,7 @@ Installed copies on the default **stable** channel only see the GitHub release m
 
 `electron-builder` ships `examples/greystead` as the only campaign extra resource, plus `srd-portraits`, `srd-items`, `srd-schools`, `stock-art`, `npc-portraits`, and `dice-sfx`. Product name is **Tableside** (`com.tabledm.app`).
 
-- **Windows:** `npm run dist` writes `dist/Tableside-Setup-<version>.exe` (per-user NSIS: Start Menu + desktop shortcuts, custom icon). Window and installer icons live in `resources/icon.ico` (regenerate with `node scripts/make-app-icon.mjs`). First launch copies `%APPDATA%\table-dm` settings/books/samples into `%APPDATA%\Tableside` if needed. The installer is **not code-signed**.
+- **Windows:** `npm run dist` writes `dist/Tableside-Setup-<version>.exe` (per-user NSIS: Start Menu + desktop shortcuts, custom icon). Window and installer icons live in `resources/icon.ico` (regenerate with `node scripts/make-app-icon.mjs` from `scripts/campaign-tome-master.png`). First launch copies `%APPDATA%\table-dm` settings/books/samples into `%APPDATA%\Tableside` if needed. The installer is **not code-signed**.
 - **Linux:** `npm run dist:linux` writes `dist/Tableside-<version>.AppImage` and `dist/Tableside-<version>.deb` (icon from `resources/icon.png`). Same dual-window table flow as Windows. Packages are **unsigned**. Running an AppImage may need FUSE / `libfuse2` on some distros (`chmod +x` then execute, or install the `.deb`). User data: `~/.config/Tableside`. macOS packaging is not wired yet.
 ## Where behavior lives
 
