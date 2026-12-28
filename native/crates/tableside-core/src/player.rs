@@ -107,6 +107,8 @@ pub struct PlayerState {
     pub handout: Option<crate::handout::PlayerHandout>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_pad_pct: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calendar_mark: Option<crate::calendar::PlayerCalendarMark>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -215,6 +217,7 @@ impl Default for PlayerState {
             hourglass: None,
             handout: None,
             image_pad_pct: None,
+            calendar_mark: None,
         }
     }
 }

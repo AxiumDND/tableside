@@ -55,6 +55,7 @@ enum RightPanel {
     Music,
     Lookup,
     Settings,
+    Tool(dm_tools::DmTool),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -152,6 +153,9 @@ pub struct DmApp {
     display_ui: display::DisplayUi,
     map_editor: map_editor::MapEditor,
     combat_ui: combat_panel::CombatUi,
+    file_sync: file_sync::FileSync,
+    dm_tools: dm_tools::ToolsState,
+    quick: quick_links::QuickState,
 }
 
 impl DmApp {
@@ -233,8 +237,12 @@ impl DmApp {
             display_ui: display::DisplayUi::default(),
             map_editor: map_editor::MapEditor::default(),
             combat_ui: combat_panel::CombatUi::default(),
+            file_sync: file_sync::FileSync::default(),
+            dm_tools: dm_tools::ToolsState::default(),
+            quick: quick_links::QuickState::default(),
         };
         app.restore_or_open_sample();
+        app.tick_file_sync(&cc.egui_ctx);
         app.init_console(&cc.egui_ctx);
         if std::env::var("TABLESIDE_DEMO_SHOW").ok().as_deref() == Some("1") {
             app.open_file("Maps/Pale Well Caves.md");
@@ -357,7 +365,9 @@ impl DmApp {
     }
 
     fn open_folder(&mut self, folder: PathBuf) {
-        self.save_map_changes();
+        if !self.save_before_leaving() {
+            return;
+        }
         match load_campaign(&folder) {
             Ok(campaign) => {
                 let switching = self
@@ -418,7 +428,12 @@ impl DmApp {
     }
 
     fn open_file(&mut self, relative: &str) {
-        self.save_map_changes();
+        if self.campaign.is_none() {
+            return;
+        }
+        if !self.save_before_leaving() {
+            return;
+        }
         self.map_editor.reset();
         let Some(campaign) = &self.campaign else {
             return;
@@ -466,9 +481,15 @@ impl DmApp {
                 self.selected_image = Some(relative.to_string());
             }
         }
+        self.record_note_disk();
     }
 
     fn save_note(&mut self) {
+        if (self.editing || self.note_dirty || self.map_editor.dirty)
+            && self.detect_note_conflict()
+        {
+            return;
+        }
         let (Some(campaign), Some(path)) = (&self.campaign, &self.open_path) else {
             return;
         };
@@ -479,8 +500,10 @@ impl DmApp {
         match write_note(&campaign.folder, path, &self.note_text) {
             Ok(()) => {
                 self.note_dirty = false;
+                self.map_editor.dirty = false;
                 self.editing = false;
                 self.editor = note_editor::EditorState::default();
+                self.record_note_disk();
                 self.reload_campaign();
             }
             Err(error) => {
@@ -616,6 +639,7 @@ impl DmApp {
                 state.sync_token_conditions(&campaign.combat, campaign.system);
                 state.hourglass = player.hourglass.clone();
                 state.image_pad_pct = player.image_pad_pct;
+                state.calendar_mark = player.calendar_mark;
                 *player = state;
                 drop(player);
                 self.shown_map = Some(path.clone());
@@ -847,6 +871,12 @@ impl DmApp {
 }
 
 impl eframe::App for DmApp {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if !self.file_sync.allow_close {
+            self.save_before_leaving();
+        }
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         #[cfg(target_os = "linux")]
         while gtk::events_pending() {
@@ -877,12 +907,12 @@ impl eframe::App for DmApp {
         self.handle_console_shortcuts(ctx);
         self.handle_dropped_files(ctx);
         self.tick_audio(ctx);
-        if ctx.input(|i| i.viewport().close_requested()) {
-            self.save_map_changes();
-        }
+        self.handle_close_request(ctx);
         self.sync_remote_map_moves();
+        self.tick_file_sync(ctx);
         self.poll_updates();
         self.tick_display();
+        self.sync_quick_calendar(ctx);
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
     }
 
@@ -1020,6 +1050,7 @@ impl eframe::App for DmApp {
                         }
                     }
                 }
+                self.draw_dm_tool_header(ui);
                 if ui.selectable_label(self.show_web, "Web sheet").clicked() {
                     self.show_web = !self.show_web;
                 }
@@ -1127,8 +1158,10 @@ impl eframe::App for DmApp {
                 ui.label(egui::RichText::new(&self.status).small().color(theme::muted()));
             }
         });
+        self.draw_quick_links(ui);
         self.draw_update_prompt(&ctx);
         self.draw_console_dialogs(&ctx);
+        self.draw_close_failure(&ctx);
         self.draw_new_map(&ctx);
         self.draw_dice_log(&ctx);
 
@@ -1276,6 +1309,19 @@ if self.show_right {
                 RightPanel::Music => self.draw_music(ui),
                 RightPanel::Lookup => self.draw_lookup(ui),
                 RightPanel::Settings => self.draw_settings(ui),
+                RightPanel::Tool(tool) => {
+                    // Keep the resizable rail at the width chosen by the user.
+                    let rect = ui.max_rect();
+                    let mut child = ui.new_child(
+                        egui::UiBuilder::new()
+                            .id_salt("dm-tool-content")
+                            .max_rect(rect)
+                            .layout(egui::Layout::top_down(egui::Align::Min)),
+                    );
+                    child.set_clip_rect(ui.clip_rect().intersect(rect));
+                    self.draw_dm_tool(&mut child, tool);
+                    ui.advance_cursor_after_rect(rect);
+                }
             });
 }
 
@@ -1318,8 +1364,7 @@ if self.show_right {
                         self.save_note();
                     }
                     if ui.button("Cancel").clicked() {
-                        self.editor = note_editor::EditorState::default();
-                        self.open_file(&path);
+                        self.discard_and_reopen(&path);
                     }
                 } else if ui.button("Edit").clicked() {
                     self.editor = note_editor::EditorState::default();
@@ -1393,6 +1438,10 @@ if self.show_right {
                 });
             });
             ui.separator();
+            self.draw_note_conflict(ui);
+            if self.open_path.is_none() {
+                return;
+            }
             if self.map_data.is_some() && !self.editing {
                 self.draw_map_editor(ui);
                 return;
@@ -1449,14 +1498,7 @@ if self.show_right {
                     egui::ScrollArea::vertical()
                         .id_salt(("reading", &path))
                         .show(ui, |ui| {
-                    follow = draw_markdown(
-                        ui,
-                        &self.note_text,
-                        self.campaign.as_ref(),
-                        &path,
-                        &mut self.textures,
-                        &mut self.selected_image,
-                    );
+                    follow = self.draw_interactive_note(ui, &path);
                 });
                 if let Some(target) = follow {
                     self.open_file(&target);
@@ -1507,8 +1549,13 @@ impl DmApp {
 #[path = "console.rs"]
 mod console;
 
+#[path = "dm_tools.rs"]
+mod dm_tools;
+
 #[path = "combat_panel.rs"]
 mod combat_panel;
+#[path = "file_sync.rs"]
+mod file_sync;
 #[path = "map_editor.rs"]
 mod map_editor;
 #[path = "markdown.rs"]
@@ -1618,3 +1665,6 @@ mod music;
 
 #[path = "display.rs"]
 pub(crate) mod display;
+
+#[path = "quick_links.rs"]
+mod quick_links;

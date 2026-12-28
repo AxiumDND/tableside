@@ -1,0 +1,708 @@
+{
+  "presets": {
+    "gregorian": {
+      "definition": {
+        "type": "gregorian",
+        "era": "",
+        "weekdays": [
+          "Sunday",
+          "Monday",
+          "Tuesday",
+          "Wednesday",
+          "Thursday",
+          "Friday",
+          "Saturday"
+        ],
+        "units": [
+          {
+            "name": "January",
+            "days": 31
+          },
+          {
+            "name": "February",
+            "days": 31
+          },
+          {
+            "name": "March",
+            "days": 31
+          },
+          {
+            "name": "April",
+            "days": 31
+          },
+          {
+            "name": "May",
+            "days": 31
+          },
+          {
+            "name": "June",
+            "days": 31
+          },
+          {
+            "name": "July",
+            "days": 31
+          },
+          {
+            "name": "August",
+            "days": 31
+          },
+          {
+            "name": "September",
+            "days": 31
+          },
+          {
+            "name": "October",
+            "days": 31
+          },
+          {
+            "name": "November",
+            "days": 31
+          },
+          {
+            "name": "December",
+            "days": 31
+          }
+        ],
+        "hoursPerDay": 24,
+        "dawnHour": 6,
+        "duskHour": 18
+      },
+      "now": {
+        "year": 1,
+        "unitIndex": 0,
+        "day": 1,
+        "hour": 9
+      }
+    },
+    "harptos": {
+      "definition": {
+        "type": "harptos",
+        "era": "DR",
+        "weekdays": [],
+        "units": [
+          {
+            "name": "Hammer",
+            "days": 30
+          },
+          {
+            "name": "Midwinter",
+            "days": 1,
+            "festival": true
+          },
+          {
+            "name": "Alturiak",
+            "days": 30
+          },
+          {
+            "name": "Ches",
+            "days": 30
+          },
+          {
+            "name": "Tarsakh",
+            "days": 30
+          },
+          {
+            "name": "Greengrass",
+            "days": 1,
+            "festival": true
+          },
+          {
+            "name": "Mirtul",
+            "days": 30
+          },
+          {
+            "name": "Kythorn",
+            "days": 30
+          },
+          {
+            "name": "Flamerule",
+            "days": 30
+          },
+          {
+            "name": "Midsummer",
+            "days": 1,
+            "festival": true
+          },
+          {
+            "name": "Eleasis",
+            "days": 30
+          },
+          {
+            "name": "Eleint",
+            "days": 30
+          },
+          {
+            "name": "Highharvestide",
+            "days": 1,
+            "festival": true
+          },
+          {
+            "name": "Marpenoth",
+            "days": 30
+          },
+          {
+            "name": "Uktar",
+            "days": 30
+          },
+          {
+            "name": "Feast of the Moon",
+            "days": 1,
+            "festival": true
+          },
+          {
+            "name": "Nightal",
+            "days": 30
+          }
+        ],
+        "hoursPerDay": 24,
+        "dawnHour": 6,
+        "duskHour": 18,
+        "leap": {
+          "everyYears": 4,
+          "extraUnitName": "Shieldmeet",
+          "afterUnit": "Midsummer"
+        }
+      },
+      "now": {
+        "year": 1492,
+        "unitIndex": 0,
+        "day": 1,
+        "hour": 9
+      }
+    },
+    "greyhawk": {
+      "definition": {
+        "type": "greyhawk",
+        "era": "CY",
+        "weekdays": [
+          "Starday",
+          "Sunday",
+          "Moonday",
+          "Godsday",
+          "Waterday",
+          "Earthday",
+          "Freeday"
+        ],
+        "units": [
+          {
+            "name": "Needfest",
+            "days": 7,
+            "festival": true
+          },
+          {
+            "name": "Fireseek",
+            "days": 28
+          },
+          {
+            "name": "Readying",
+            "days": 28
+          },
+          {
+            "name": "Coldeven",
+            "days": 28
+          },
+          {
+            "name": "Growfest",
+            "days": 7,
+            "festival": true
+          },
+          {
+            "name": "Planting",
+            "days": 28
+          },
+          {
+            "name": "Flocktime",
+            "days": 28
+          },
+          {
+            "name": "Wealsun",
+            "days": 28
+          },
+          {
+            "name": "Richfest",
+            "days": 7,
+            "festival": true
+          },
+          {
+            "name": "Reaping",
+            "days": 28
+          },
+          {
+            "name": "Goodmonth",
+            "days": 28
+          },
+          {
+            "name": "Harvester",
+            "days": 28
+          },
+          {
+            "name": "Brewfest",
+            "days": 7,
+            "festival": true
+          },
+          {
+            "name": "Patchwall",
+            "days": 28
+          },
+          {
+            "name": "Ready'reat",
+            "days": 28
+          },
+          {
+            "name": "Sunsebb",
+            "days": 28
+          }
+        ],
+        "hoursPerDay": 24,
+        "dawnHour": 6,
+        "duskHour": 18
+      },
+      "now": {
+        "year": 576,
+        "unitIndex": 1,
+        "day": 1,
+        "hour": 9
+      }
+    },
+    "custom": {
+      "definition": {
+        "type": "custom",
+        "era": "AF",
+        "weekdays": [
+          "Moon",
+          "Tide",
+          "Ember",
+          "Stone",
+          "Vein",
+          "Rest",
+          "Hearth",
+          "Veil"
+        ],
+        "units": [
+          {
+            "name": "Seedmoon",
+            "days": 30
+          },
+          {
+            "name": "Thawmere",
+            "days": 30
+          },
+          {
+            "name": "Greenwake",
+            "days": 30
+          },
+          {
+            "name": "Highsun",
+            "days": 30
+          },
+          {
+            "name": "Goldensheaf",
+            "days": 30
+          },
+          {
+            "name": "Ashfall",
+            "days": 30
+          },
+          {
+            "name": "Emberwane",
+            "days": 30
+          },
+          {
+            "name": "Frostgate",
+            "days": 30
+          },
+          {
+            "name": "Hearthdeep",
+            "days": 30
+          },
+          {
+            "name": "Veilnight",
+            "days": 30
+          },
+          {
+            "name": "Ironwake",
+            "days": 30
+          },
+          {
+            "name": "Lastwatch",
+            "days": 30
+          },
+          {
+            "name": "Year-turn",
+            "days": 5,
+            "festival": true
+          }
+        ],
+        "hoursPerDay": 24,
+        "dawnHour": 6,
+        "duskHour": 18
+      },
+      "now": {
+        "year": 412,
+        "unitIndex": 0,
+        "day": 1,
+        "hour": 9
+      }
+    }
+  },
+  "options": [
+    {
+      "id": "gregorian",
+      "label": "Gregorian",
+      "hint": "Earth year — 7-day week, 12 months, 24 hours"
+    },
+    {
+      "id": "harptos",
+      "label": "Forgotten Realms",
+      "hint": "12×30 days, five festivals, tendays, Shieldmeet every 4 years"
+    },
+    {
+      "id": "greyhawk",
+      "label": "Greyhawk",
+      "hint": "12×28 days, four festival weeks, 7 named weekdays"
+    },
+    {
+      "id": "custom",
+      "label": "Custom",
+      "hint": "Your weekdays, month lengths, and hours in a day"
+    }
+  ],
+  "conditions": {
+    "dnd5e": [
+      {
+        "id": "blinded",
+        "name": "Blinded",
+        "desc": "While you have the Blinded condition, you experience the following effects.\n * Can’t See. You can’t see and automatically fail any ability check that requires sight.\n * Attacks Affected. Attack rolls against you have Advantage, and your attack rolls have Disadvantage."
+      },
+      {
+        "id": "charmed",
+        "name": "Charmed",
+        "desc": "While you have the Charmed condition, you experience the following effects. \nCan’t Harm the Charmer. You can’t attack the charmer or target the charmer with damaging abilities or magical effects. \nSocial Advantage. The charmer has Advantage on any ability check to interact with you socially."
+      },
+      {
+        "id": "deafened",
+        "name": "Deafened",
+        "desc": "While you have the Deafened condition, you experience the following effect.\nCan’t Hear. You can’t hear and automatically fail any ability check that requires hearing."
+      },
+      {
+        "id": "exhaustion",
+        "name": "Exhaustion",
+        "desc": "While you have the Exhaustion condition, you experience the following effects. \nExhaustion Levels. This condition is cumulative. Each time you receive it, you gain 1 Exhaustion level. You die if your Exhaustion level is 6.\nD20 Tests Affected. When you make a D20 Test, the roll is reduced by 2 times your Exhaustion level.\nSpeed Reduced. Your Speed is reduced by a number of feet equal to 5 times your Exhaustion level.\nRemoving Exhaustion Levels. Finishing a Long Rest removes 1 of your Exhaustion levels. When your Exhaustion level reaches 0, the condition ends."
+      },
+      {
+        "id": "frightened",
+        "name": "Frightened",
+        "desc": "While you have the Frightened condition, you experience the following effects. \nAbility Checks and Attacks Affected. You have Disadvantage on ability checks and attack rolls while the source of fear is within line of sight. \n * Can’t Approach. You can’t willingly move closer to the source of fear."
+      },
+      {
+        "id": "grappled",
+        "name": "Grappled",
+        "desc": "While you have the Grappled condition, you experience the following effects. \nSpeed 0. Your Speed is 0 and can’t increase. \nAttacks Affected. You have Disadvantage on attack rolls against any target other than the grappler. \nMovable. The grappler can drag or carry you when it moves, but every foot of movement costs it 1 extra foot unless you are Tiny or two or more sizes smaller than it."
+      },
+      {
+        "id": "incapacitated",
+        "name": "Incapacitated",
+        "desc": "While you have the Incapacitated condition, you experience the following effects. \nInactive. You can’t take any action, Bonus Action, or Reaction. \nNo Concentration. Your Concentration is broken. \nSpeechless. You can’t speak. \nSurprised. If you’re Incapacitated when you roll Initiative, you have Disadvantage on the roll."
+      },
+      {
+        "id": "invisible",
+        "name": "Invisible",
+        "desc": "While you have the Invisible condition, you experience the following effects. \nSurprise. If you’re Invisible when you roll Initiative, you have Advantage on the roll. \nConcealed. You aren’t affected by any effect that requires its target to be seen unless the effect’s creator can somehow see you. Any equipment you are wearing or carrying is also concealed.\nAttacks Affected. Attack rolls against you have Disadvantage, and your attack rolls have Advantage. If a creature can somehow see you, you don’t gain this benefit against that creature."
+      },
+      {
+        "id": "paralyzed",
+        "name": "Paralyzed",
+        "desc": "While you have the Paralyzed condition, you experience the following effects. \nIncapacitated. You have the Incapacitated condition. \nSpeed 0. Your Speed is 0 and can’t increase. \nSaving Throws Affected. You automatically fail Strength and Dexterity saving throws. \nAttacks Affected. Attack rolls against you have Advantage.\nAutomatic Critical Hits. Any attack roll that hits you is a Critical Hit if the attacker is within 5 feet of you."
+      },
+      {
+        "id": "petrified",
+        "name": "Petrified",
+        "desc": "While you have the Petrified condition, you experience the following effects. \nTurned to Inanimate Substance. You are transformed, along with any nonmagical objects you are wearing and carrying, into a solid inanimate substance (usually stone). Your weight increases by a factor of ten, and you cease aging. \nIncapacitated. You have the Incapacitated condition. \nSpeed 0. Your Speed is 0 and can’t increase.\nAttacks Affected. Attack rolls against you have Advantage. \nSaving Throws Affected. You automatically fail Strength and Dexterity saving throws. \nResist Damage. You have Resistance to all damage. \nPoison Immunity. You have Immunity to the Poisoned condition."
+      },
+      {
+        "id": "poisoned",
+        "name": "Poisoned",
+        "desc": "While you have the Poisoned condition, you experience the following effect. \nAbility Checks and Attacks Affected. You have Disadvantage on attack rolls and ability checks."
+      },
+      {
+        "id": "prone",
+        "name": "Prone",
+        "desc": "While you have the Prone condition, you experience the following effects. \nRestricted Movement. Your only movement options are to crawl or to spend an amount of move- ment equal to half your Speed (round down) to right yourself and thereby end the condition. If your Speed is 0, you can’t right yourself. \nAttacks Affected. You have Disadvantage on attack rolls. An attack roll against you has Advantage if the attacker is within 5 feet of you. Otherwise, that attack roll has Disadvantage."
+      },
+      {
+        "id": "restrained",
+        "name": "Restrained",
+        "desc": "While you have the Restrained condition, you experience the following effects.\nSpeed 0. Your Speed is 0 and can’t increase.\nAttacks Affected. Attack rolls against you have Advantage, and your attack rolls have Disadvantage. \nSaving Throws Affected. You have Disadvantage on Dexterity saving throws."
+      },
+      {
+        "id": "stunned",
+        "name": "Stunned",
+        "desc": "While you have the Stunned condition, you experience the following effects. \nIncapacitated. You have the Incapacitated condition. \nSaving Throws Affected. You automatically fail Strength and Dexterity saving throws. \nAttacks Affected. Attack rolls against you have Advantage."
+      },
+      {
+        "id": "unconscious",
+        "name": "Unconscious",
+        "desc": "While you have the Unconscious condition, you experience the following effects. \nInert. You have the Incapacitated and Prone conditions, and you drop whatever you’re holding. When this condition ends, you remain Prone. \nSpeed 0. Your Speed is 0 and can’t increase.\nAttacks Affected. Attack rolls against you have Advantage. \nSaving Throws Affected. You automatically fail Strength and Dexterity saving throws. \nAutomatic Critical Hits. Any attack roll that hits you is a Critical Hit if the attacker is within 5 feet of you. Unaware. You’re unaware of your surroundings."
+      }
+    ],
+    "pf2e": [
+      {
+        "id": "pf2e-blinded",
+        "name": "Blinded",
+        "desc": "You cannot use sight. Treat unseen foes as hidden unless another sense pinpoints them. Visual cues at the table fail for this character."
+      },
+      {
+        "id": "pf2e-clumsy",
+        "name": "Clumsy",
+        "desc": "A penalty to Dexterity-based checks and DCs, including AC and Reflex, equal to the condition value. Write the number on the tracker."
+      },
+      {
+        "id": "pf2e-concealed",
+        "name": "Concealed",
+        "desc": "Attackers must pass a flat check (usually 5) to affect you. Smoke, foliage, and poor light are typical sources."
+      },
+      {
+        "id": "pf2e-confused",
+        "name": "Confused",
+        "desc": "The character cannot choose targets cleanly. On their turn they attack or hinder a random nearby creature, including allies, until the condition ends."
+      },
+      {
+        "id": "pf2e-dazzled",
+        "name": "Dazzled",
+        "desc": "Sight is washed out. Treat unseen targets as concealed against this character."
+      },
+      {
+        "id": "pf2e-deafened",
+        "name": "Deafened",
+        "desc": "Hearing fails. Spoken cues and auditory effects miss them unless another sense covers it. Initiative and Perception that rely on hearing take the hit."
+      },
+      {
+        "id": "pf2e-drained",
+        "name": "Drained",
+        "desc": "A lasting Constitution hit. Reduce Fortitude and HP based on the value; it usually lingers past the fight until treated."
+      },
+      {
+        "id": "pf2e-dying",
+        "name": "Dying",
+        "desc": "At 0 HP a PC is dying, not automatically dead. Track the dying value; recovery or death depends on recovery checks at the start of their turn."
+      },
+      {
+        "id": "pf2e-enfeebled",
+        "name": "Enfeebled",
+        "desc": "A penalty to Strength-based checks, attack rolls, and damage equal to the value."
+      },
+      {
+        "id": "pf2e-fascinated",
+        "name": "Fascinated",
+        "desc": "Attention is locked on one source. They take a penalty to Perception and skill checks, and they will not willingly attack that source until the fascination breaks."
+      },
+      {
+        "id": "pf2e-fatigued",
+        "name": "Fatigued",
+        "desc": "Tired. AC and saving throws take a penalty. Rest or the scene’s recovery cue removes it."
+      },
+      {
+        "id": "pf2e-frightened",
+        "name": "Frightened",
+        "desc": "A numbered penalty on checks and DCs. The value usually drops by 1 at the end of each of their turns."
+      },
+      {
+        "id": "pf2e-grabbed",
+        "name": "Grabbed",
+        "desc": "Held by a creature or snare. They are off-guard and immobilized until they Escape or the grab ends."
+      },
+      {
+        "id": "pf2e-hidden",
+        "name": "Hidden",
+        "desc": "Others know you are there but cannot pinpoint the square. Seeking or a clear reveal ends it."
+      },
+      {
+        "id": "pf2e-immobilized",
+        "name": "Immobilized",
+        "desc": "They cannot use move actions to leave their space. Forced movement and teleport effects still work if the scene allows them."
+      },
+      {
+        "id": "pf2e-invisible",
+        "name": "Invisible",
+        "desc": "Unseen. Attackers usually treat you as hidden. Noise, scent, or a failed Sneak can still give you away."
+      },
+      {
+        "id": "pf2e-off-guard",
+        "name": "Off-Guard",
+        "desc": "A −2 circumstance penalty to AC. Typical sources: flanking, grabbed, climbing, or being unaware of the attacker."
+      },
+      {
+        "id": "pf2e-paralyzed",
+        "name": "Paralyzed",
+        "desc": "They cannot act. They are off-guard. The scene’s duration or a save ends it."
+      },
+      {
+        "id": "pf2e-petrified",
+        "name": "Petrified",
+        "desc": "Turned to stone and out of the fight until the effect is broken. Treat as an object for damage unless you decide otherwise."
+      },
+      {
+        "id": "pf2e-prone",
+        "name": "Prone",
+        "desc": "On the ground. Off-guard to melee, a bonus to AC against ranged, and standing takes a move action."
+      },
+      {
+        "id": "pf2e-sickened",
+        "name": "Sickened",
+        "desc": "A numbered penalty on checks and DCs. Retching or the source ending usually lowers the value."
+      },
+      {
+        "id": "pf2e-slowed",
+        "name": "Slowed",
+        "desc": "Reduce the number of actions they can use on their turn by the slowed value."
+      },
+      {
+        "id": "pf2e-stunned",
+        "name": "Stunned",
+        "desc": "They lose actions equal to the stunned value, or they cannot act for the listed duration. Track the number on the row."
+      },
+      {
+        "id": "pf2e-stupefied",
+        "name": "Stupefied",
+        "desc": "A penalty to Intelligence-, Wisdom-, and Charisma-based checks and DCs equal to the value, including spell DCs if you use them."
+      },
+      {
+        "id": "pf2e-unconscious",
+        "name": "Unconscious",
+        "desc": "Out cold. They drop what they hold, fall prone, and cannot act. Waking them is a scene action or a recovery cue."
+      },
+      {
+        "id": "pf2e-wounded",
+        "name": "Wounded",
+        "desc": "A lingering mark after dying or a hard hit. If they drop to 0 HP again, add wounded to the dying value. Treat or rest to clear it."
+      }
+    ],
+    "v5": [
+      {
+        "id": "v5-hunger-frenzy",
+        "name": "Frenzy at the table",
+        "desc": "If you call frenzy, the character pursues the obvious violent or hungry goal until a beat ends it (stake, sunlight, a coterie hold, or you judging the fit is over). Official frenzy tests live in your book; this is only a tracker cue."
+      },
+      {
+        "id": "v5-hunger-track",
+        "name": "Hunger",
+        "desc": "Hunger is a 0–5 clock on the combat row and the sheet. Higher Hunger means the character is closer to losing the scene’s composure when they hunt, feed, or take violent action. You set the table cue; this app does not roll Hunger dice for you."
+      },
+      {
+        "id": "v5-rousing-hunger",
+        "name": "Rousing Hunger",
+        "desc": "When a scene would push Hunger up, tick the tracker and say what the character feels in one sentence. If Hunger is already 5, the next push is a loss of control you narrate — frenzy, collapse, or a hard choice — rather than a sixth pip."
+      }
+    ]
+  },
+  "skills": [
+    {
+      "id": "acrobatics",
+      "name": "Acrobatics",
+      "ability": "Dex",
+      "usedFor": "Keep your footing, tumble clear, or stick a landing under pressure."
+    },
+    {
+      "id": "animal-handling",
+      "name": "Animal Handling",
+      "ability": "Wis",
+      "usedFor": "Calm, read, or guide a beast without spooking it."
+    },
+    {
+      "id": "arcana",
+      "name": "Arcana",
+      "ability": "Int",
+      "usedFor": "Recall magic lore, symbols, rituals, or planar oddities."
+    },
+    {
+      "id": "athletics",
+      "name": "Athletics",
+      "ability": "Str",
+      "usedFor": "Climb, jump, swim, shove, or win a grapple contest."
+    },
+    {
+      "id": "deception",
+      "name": "Deception",
+      "ability": "Cha",
+      "usedFor": "Lie convincingly, bluff, or sell a false story."
+    },
+    {
+      "id": "history",
+      "name": "History",
+      "ability": "Int",
+      "usedFor": "Recall past events, rulers, wars, or famous sites."
+    },
+    {
+      "id": "insight",
+      "name": "Insight",
+      "ability": "Wis",
+      "usedFor": "Read motives, spot a tell, or sense when something is off."
+    },
+    {
+      "id": "intimidation",
+      "name": "Intimidation",
+      "ability": "Cha",
+      "usedFor": "Cow someone with threats, presence, or hard stares."
+    },
+    {
+      "id": "investigation",
+      "name": "Investigation",
+      "ability": "Int",
+      "usedFor": "Piece together clues, search methodically, or deduce what happened."
+    },
+    {
+      "id": "medicine",
+      "name": "Medicine",
+      "ability": "Wis",
+      "usedFor": "Stabilize the dying, diagnose injury, or treat a wound in the field."
+    },
+    {
+      "id": "nature",
+      "name": "Nature",
+      "ability": "Int",
+      "usedFor": "Know plants, weather, terrain, or natural creatures."
+    },
+    {
+      "id": "perception",
+      "name": "Perception",
+      "ability": "Wis",
+      "usedFor": "Notice a sound, spot a hidden threat, or catch a detail at a glance."
+    },
+    {
+      "id": "performance",
+      "name": "Performance",
+      "ability": "Cha",
+      "usedFor": "Entertain a crowd, act a part, or hold attention with art."
+    },
+    {
+      "id": "persuasion",
+      "name": "Persuasion",
+      "ability": "Cha",
+      "usedFor": "Negotiate, appeal to reason, or win someone over in good faith."
+    },
+    {
+      "id": "religion",
+      "name": "Religion",
+      "ability": "Int",
+      "usedFor": "Recall gods, rites, holy symbols, or cult practices."
+    },
+    {
+      "id": "sleight-of-hand",
+      "name": "Sleight of Hand",
+      "ability": "Dex",
+      "usedFor": "Pick a pocket, plant an item, or hide something in plain sight."
+    },
+    {
+      "id": "stealth",
+      "name": "Stealth",
+      "ability": "Dex",
+      "usedFor": "Sneak, hide, or slip past notice without being seen or heard."
+    },
+    {
+      "id": "survival",
+      "name": "Survival",
+      "ability": "Wis",
+      "usedFor": "Track, forage, navigate wilds, or judge outdoor hazards."
+    }
+  ]
+}

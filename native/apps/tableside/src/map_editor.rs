@@ -131,6 +131,16 @@ impl MapEditor {
         self.show_notes = show_notes;
     }
 
+    pub(super) fn clear_portraits(&mut self) {
+        self.portraits.clear();
+    }
+
+    pub(super) fn clear_history(&mut self) {
+        self.undo.clear();
+        self.redo.clear();
+        self.gesture_before = None;
+    }
+
     pub(super) fn camera(&self) -> (f32, f32, f32) {
         (self.zoom, self.center.0, self.center.1)
     }
@@ -326,6 +336,10 @@ impl DmApp {
         if !self.map_editor.dirty {
             return;
         }
+        if self.detect_note_conflict() {
+            self.note_dirty = true;
+            return;
+        }
         let (Some(campaign), Some(path)) = (&self.campaign, &self.open_path) else {
             return;
         };
@@ -347,6 +361,7 @@ impl DmApp {
                 self.map_data = Some(data);
                 self.map_editor.dirty = false;
                 self.note_dirty = false;
+                self.record_note_disk();
             }
             Err(error) => {
                 self.note_dirty = true;

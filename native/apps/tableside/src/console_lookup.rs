@@ -26,7 +26,7 @@ impl Default for LookupState {
 }
 
 impl DmApp {
-    pub(super) fn load_lookup(&mut self, system: SystemId) {
+    pub(in crate::app) fn load_lookup(&mut self, system: SystemId) {
         if self.console.lookup.system == Some(system) {
             self.console.lookup.saved = None;
             return;
@@ -41,6 +41,12 @@ impl DmApp {
             self.reload_books();
         } else {
             self.console.lookup.books.clear();
+        }
+    }
+
+    pub(in crate::app) fn ensure_card_lookup(&mut self, system: SystemId) {
+        if self.console.lookup.system != Some(system) {
+            self.load_lookup(system);
         }
     }
 

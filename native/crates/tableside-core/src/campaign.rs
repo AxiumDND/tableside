@@ -361,40 +361,7 @@ pub fn resolve_wikilink_image(campaign: &Campaign, note_path: &str, image: &str)
 }
 
 pub fn resolve_note_link(campaign: &Campaign, target: &str) -> Option<String> {
-    let cleaned = target.split('|').next().unwrap_or(target).trim();
-    if cleaned.is_empty() {
-        return None;
-    }
-    let with_ext = if Path::new(cleaned)
-        .extension()
-        .map(|ext| is_note_ext(&format!(".{}", ext.to_string_lossy())))
-        .unwrap_or(false)
-    {
-        cleaned.to_string()
-    } else {
-        format!("{cleaned}.md")
-    };
-    campaign.files.iter().find_map(|file| {
-        let ext = Path::new(file)
-            .extension()
-            .map(|value| format!(".{}", value.to_string_lossy()))
-            .unwrap_or_default();
-        if !is_note_ext(&ext) {
-            return None;
-        }
-        let name = file.rsplit('/').next().unwrap_or(file);
-        let stem = Path::new(name).file_stem().and_then(|value| value.to_str());
-        if file.eq_ignore_ascii_case(cleaned)
-            || file.eq_ignore_ascii_case(&with_ext)
-            || name.eq_ignore_ascii_case(cleaned)
-            || name.eq_ignore_ascii_case(&with_ext)
-            || stem.is_some_and(|stem| stem.eq_ignore_ascii_case(cleaned))
-        {
-            Some(file.clone())
-        } else {
-            None
-        }
-    })
+    crate::wiki::resolve_note(campaign, target, "")
 }
 
 pub fn create_campaign(

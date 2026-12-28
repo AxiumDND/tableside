@@ -1,6 +1,8 @@
 mod app;
 mod audio;
 mod beyond;
+#[path = "../../tableside/src/calendar_light.rs"]
+mod calendar_light;
 #[path = "../../tableside/src/crawl.rs"]
 mod crawl;
 #[allow(dead_code)]

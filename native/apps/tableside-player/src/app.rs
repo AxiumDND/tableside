@@ -366,7 +366,11 @@ impl eframe::App for PlayerApp {
                 self.draw_signin(ui);
                 return;
             }
+            let rect = ui.max_rect();
             self.draw_table(ui, &ctx);
+            if let Some(mark) = self.snapshot.as_ref().and_then(|s| s.calendar_mark) {
+                crate::calendar_light::draw(&ctx, rect, mark);
+            }
         });
     }
 }

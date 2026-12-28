@@ -123,7 +123,7 @@ pub fn sanitize_name(name: &str) -> String {
     }
 }
 
-fn strip_md(name: &str) -> &str {
+pub(crate) fn strip_md(name: &str) -> &str {
     if name.len() >= 3
         && name.is_char_boundary(name.len() - 3)
         && name[name.len() - 3..].eq_ignore_ascii_case(".md")
@@ -161,7 +161,7 @@ pub fn unique_name(dir: &Path, name: &str) -> String {
     }
 }
 
-fn write_new(path: &Path, contents: &[u8]) -> Result<()> {
+pub(crate) fn write_new(path: &Path, contents: &[u8]) -> Result<()> {
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -309,7 +309,7 @@ pub fn note_file_name(folder: &str, name: &str, template: &str) -> String {
     format!("{stem}.md")
 }
 
-fn find_template(root: &Path, system: SystemId, template: &str) -> String {
+pub(crate) fn find_template(root: &Path, system: SystemId, template: &str) -> String {
     let data = bundled();
     let wanted: Vec<&str> = data["templateFiles"][template]
         .as_array()

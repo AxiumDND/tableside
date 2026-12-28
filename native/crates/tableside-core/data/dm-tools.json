@@ -1,0 +1,1743 @@
+{
+  "improvise": {
+    "potions": [
+      {
+        "id": "healing",
+        "name": "Potion of Healing",
+        "rarity": "Common",
+        "dice": "2d4 + 2",
+        "average": 7
+      },
+      {
+        "id": "greater",
+        "name": "Potion of Healing (greater)",
+        "rarity": "Uncommon",
+        "dice": "4d4 + 4",
+        "average": 14
+      },
+      {
+        "id": "superior",
+        "name": "Potion of Healing (superior)",
+        "rarity": "Rare",
+        "dice": "8d4 + 8",
+        "average": 28
+      },
+      {
+        "id": "supreme",
+        "name": "Potion of Healing (supreme)",
+        "rarity": "Very Rare",
+        "dice": "10d4 + 20",
+        "average": 45
+      }
+    ],
+    "damage": [
+      {
+        "dice": "1d10",
+        "average": 6,
+        "cue": "Minor: coals, falling furniture, a needle"
+      },
+      {
+        "dice": "2d10",
+        "average": 11,
+        "cue": "Serious: lightning strike, fire pit"
+      },
+      {
+        "dice": "4d10",
+        "average": 22,
+        "cue": "Severe: collapsing rubble, vat of acid"
+      },
+      {
+        "dice": "10d10",
+        "average": 55,
+        "cue": "Extreme: compacting walls, lava stream"
+      },
+      {
+        "dice": "18d10",
+        "average": 99,
+        "cue": "Catastrophic: submerged in lava"
+      },
+      {
+        "dice": "24d10",
+        "average": 132,
+        "cue": "Legendary: planar fire, godlike crush"
+      }
+    ],
+    "severity": [
+      {
+        "levels": "1–4",
+        "setback": "1d10",
+        "dangerous": "2d10",
+        "deadly": "4d10"
+      },
+      {
+        "levels": "5–10",
+        "setback": "2d10",
+        "dangerous": "4d10",
+        "deadly": "10d10"
+      },
+      {
+        "levels": "11–16",
+        "setback": "4d10",
+        "dangerous": "10d10",
+        "deadly": "18d10"
+      },
+      {
+        "levels": "17–20",
+        "setback": "10d10",
+        "dangerous": "18d10",
+        "deadly": "24d10"
+      }
+    ],
+    "fallingMax": 20
+  },
+  "npc": {
+    "catalogs": {
+      "dnd5e": {
+        "pickerLabel": "Race",
+        "lists": [
+          {
+            "id": "human",
+            "label": "Human",
+            "givenAny": [
+              "Ash",
+              "Bren",
+              "Cal",
+              "Ellis",
+              "Jules",
+              "Kit",
+              "Morgan",
+              "Nico",
+              "Quinn",
+              "Rowan",
+              "Sage",
+              "Toby"
+            ],
+            "givenFeminine": [
+              "Ada",
+              "Cora",
+              "Elena",
+              "Ivy",
+              "Lila",
+              "Mara",
+              "Nora",
+              "Priya",
+              "Rosa",
+              "Tamsin"
+            ],
+            "givenMasculine": [
+              "Anton",
+              "Bram",
+              "Dorian",
+              "Emric",
+              "Gareth",
+              "Harun",
+              "Ivo",
+              "Jonas",
+              "Luc",
+              "Pavel"
+            ],
+            "family": [
+              "Alden",
+              "Bramwell",
+              "Carver",
+              "Dunlow",
+              "Hale",
+              "Merrick",
+              "Oakley",
+              "Rook",
+              "Thorne",
+              "Voss",
+              "Wren",
+              "Yarrow"
+            ]
+          },
+          {
+            "id": "elf",
+            "label": "Elf",
+            "givenAny": [
+              "Aelin",
+              "Faelar",
+              "Ithil",
+              "Laerion",
+              "Silvyn",
+              "Theren"
+            ],
+            "givenFeminine": [
+              "Althaea",
+              "Elyndra",
+              "Lirael",
+              "Nimue",
+              "Saelith",
+              "Vaela"
+            ],
+            "givenMasculine": [
+              "Aelarion",
+              "Caelorn",
+              "Eldrin",
+              "Orist",
+              "Thalior",
+              "Vaeril"
+            ],
+            "family": [
+              "Evenbrook",
+              "Moonbough",
+              "Silverfrond",
+              "Starfen",
+              "Valebright",
+              "Whisperleaf"
+            ]
+          },
+          {
+            "id": "dwarf",
+            "label": "Dwarf",
+            "givenAny": [
+              "Bram",
+              "Dara",
+              "Kell",
+              "Mora",
+              "Olin",
+              "Sigrid"
+            ],
+            "givenFeminine": [
+              "Bera",
+              "Greta",
+              "Helga",
+              "Inga",
+              "Katla",
+              "Thyra"
+            ],
+            "givenMasculine": [
+              "Barin",
+              "Durgan",
+              "Harrik",
+              "Sten",
+              "Torvak",
+              "Veld"
+            ],
+            "family": [
+              "Anvilmark",
+              "Deepdelve",
+              "Ironbrow",
+              "Stonekeg",
+              "Truevein",
+              "Underhearth"
+            ]
+          },
+          {
+            "id": "halfling",
+            "label": "Halfling",
+            "givenAny": [
+              "Pip",
+              "Reed",
+              "Sunny",
+              "Tilly",
+              "Wren",
+              "Yarrow"
+            ],
+            "givenFeminine": [
+              "Bramble",
+              "Clover",
+              "Daisy",
+              "Hazel",
+              "Poppy",
+              "Rosie"
+            ],
+            "givenMasculine": [
+              "Bennet",
+              "Hob",
+              "Milo",
+              "Ollie",
+              "Perrin",
+              "Tobin"
+            ],
+            "family": [
+              "Burrowell",
+              "Goodmead",
+              "Greenkettle",
+              "Hearthfoot",
+              "Puddlewick",
+              "Tealeaf"
+            ]
+          },
+          {
+            "id": "gnome",
+            "label": "Gnome",
+            "givenAny": [
+              "Bix",
+              "Fizz",
+              "Nim",
+              "Pipkin",
+              "Tock",
+              "Wizzle"
+            ],
+            "givenFeminine": [
+              "Glimmer",
+              "Liri",
+              "Nixa",
+              "Quill",
+              "Tansy",
+              "Zib"
+            ],
+            "givenMasculine": [
+              "Cog",
+              "Fibble",
+              "Gim",
+              "Norrick",
+              "Rix",
+              "Tindle"
+            ],
+            "family": [
+              "Copperwhistle",
+              "Gearspring",
+              "Nimblewick",
+              "Sparkspindle",
+              "Tinkerthread",
+              "Wobblecog"
+            ]
+          },
+          {
+            "id": "goblin",
+            "label": "Goblin",
+            "givenAny": [
+              "Grik",
+              "Nub",
+              "Rix",
+              "Skab",
+              "Vex",
+              "Zit"
+            ],
+            "givenFeminine": [
+              "Gree",
+              "Kiki",
+              "Naza",
+              "Skril",
+              "Vasha",
+              "Zee"
+            ],
+            "givenMasculine": [
+              "Bolg",
+              "Drak",
+              "Gnar",
+              "Krenk",
+              "Snag",
+              "Urg"
+            ],
+            "family": [
+              "Ashbite",
+              "Mudpocket",
+              "Ratwhisker",
+              "Scrapknuckle",
+              "Sootear",
+              "Twigfang"
+            ]
+          },
+          {
+            "id": "orc",
+            "label": "Orc",
+            "givenAny": [
+              "Ashur",
+              "Brenna",
+              "Keth",
+              "Maraak",
+              "Rook",
+              "Vasha"
+            ],
+            "givenFeminine": [
+              "Grisha",
+              "Kael",
+              "Nera",
+              "Shura",
+              "Tala",
+              "Ursa"
+            ],
+            "givenMasculine": [
+              "Durg",
+              "Ghor",
+              "Hrusk",
+              "Karg",
+              "Thokk",
+              "Vorun"
+            ],
+            "family": [
+              "Blacktusk",
+              "Ironjaw",
+              "Redcliff",
+              "Stormgut",
+              "Thunderbone",
+              "Wolfscar"
+            ]
+          },
+          {
+            "id": "tiefling",
+            "label": "Tiefling",
+            "givenAny": [
+              "Ashen",
+              "Ember",
+              "Haze",
+              "Nyx",
+              "Soot",
+              "Vesper"
+            ],
+            "givenFeminine": [
+              "Calida",
+              "Mirelle",
+              "Seraphine",
+              "Vespera",
+              "Zarael",
+              "Zephyra"
+            ],
+            "givenMasculine": [
+              "Azarel",
+              "Cinder",
+              "Malrik",
+              "Raam",
+              "Thorne",
+              "Vexor"
+            ],
+            "family": [
+              "Ashveil",
+              "Cindermark",
+              "Duskhorn",
+              "Emberglass",
+              "Nightcoil",
+              "Shadebrook"
+            ]
+          },
+          {
+            "id": "dragonborn",
+            "label": "Dragonborn",
+            "givenAny": [
+              "Kava",
+              "Nala",
+              "Sahr",
+              "Vesh",
+              "Yrika",
+              "Zhur"
+            ],
+            "givenFeminine": [
+              "Eshara",
+              "Kelvi",
+              "Orrasha",
+              "Sahrin",
+              "Vezka",
+              "Yashara"
+            ],
+            "givenMasculine": [
+              "Dhurj",
+              "Kethor",
+              "Orvash",
+              "Rhazak",
+              "Skarn",
+              "Vhask"
+            ],
+            "family": [
+              "Clearmelt",
+              "Emberclutch",
+              "Goldscale",
+              "Ironcrest",
+              "Stormwing",
+              "Verdanthall"
+            ]
+          },
+          {
+            "id": "other",
+            "label": "Other",
+            "givenAny": [
+              "Ash",
+              "Briar",
+              "Crow",
+              "Fern",
+              "Grey",
+              "Hollow",
+              "Ivy",
+              "Moss",
+              "Pike",
+              "Rook",
+              "Thorn",
+              "Wren"
+            ],
+            "family": [
+              "At-the-Gate",
+              "From-Away",
+              "Of-the-Road",
+              "Underhill",
+              "Without-a-House"
+            ]
+          }
+        ]
+      },
+      "pf2e": {
+        "pickerLabel": "Ancestry",
+        "lists": [
+          {
+            "id": "human",
+            "label": "Human",
+            "givenAny": [
+              "Ash",
+              "Bren",
+              "Cal",
+              "Ellis",
+              "Jules",
+              "Kit",
+              "Morgan",
+              "Nico",
+              "Quinn",
+              "Rowan",
+              "Sage",
+              "Toby"
+            ],
+            "givenFeminine": [
+              "Ada",
+              "Cora",
+              "Elena",
+              "Ivy",
+              "Lila",
+              "Mara",
+              "Nora",
+              "Priya",
+              "Rosa",
+              "Tamsin"
+            ],
+            "givenMasculine": [
+              "Anton",
+              "Bram",
+              "Dorian",
+              "Emric",
+              "Gareth",
+              "Harun",
+              "Ivo",
+              "Jonas",
+              "Luc",
+              "Pavel"
+            ],
+            "family": [
+              "Alden",
+              "Bramwell",
+              "Carver",
+              "Dunlow",
+              "Hale",
+              "Merrick",
+              "Oakley",
+              "Rook",
+              "Thorne",
+              "Voss",
+              "Wren",
+              "Yarrow"
+            ]
+          },
+          {
+            "id": "dwarf",
+            "label": "Dwarf",
+            "givenAny": [
+              "Bram",
+              "Dara",
+              "Kell",
+              "Mora",
+              "Olin",
+              "Sigrid"
+            ],
+            "givenFeminine": [
+              "Bera",
+              "Greta",
+              "Helga",
+              "Inga",
+              "Katla",
+              "Thyra"
+            ],
+            "givenMasculine": [
+              "Barin",
+              "Durgan",
+              "Harrik",
+              "Sten",
+              "Torvak",
+              "Veld"
+            ],
+            "family": [
+              "Anvilmark",
+              "Deepdelve",
+              "Ironbrow",
+              "Stonekeg",
+              "Truevein",
+              "Underhearth"
+            ]
+          },
+          {
+            "id": "elf",
+            "label": "Elf",
+            "givenAny": [
+              "Aelin",
+              "Faelar",
+              "Ithil",
+              "Laerion",
+              "Silvyn",
+              "Theren"
+            ],
+            "givenFeminine": [
+              "Althaea",
+              "Elyndra",
+              "Lirael",
+              "Nimue",
+              "Saelith",
+              "Vaela"
+            ],
+            "givenMasculine": [
+              "Aelarion",
+              "Caelorn",
+              "Eldrin",
+              "Orist",
+              "Thalior",
+              "Vaeril"
+            ],
+            "family": [
+              "Evenbrook",
+              "Moonbough",
+              "Silverfrond",
+              "Starfen",
+              "Valebright",
+              "Whisperleaf"
+            ]
+          },
+          {
+            "id": "gnome",
+            "label": "Gnome",
+            "givenAny": [
+              "Bix",
+              "Fizz",
+              "Nim",
+              "Pipkin",
+              "Tock",
+              "Wizzle"
+            ],
+            "givenFeminine": [
+              "Glimmer",
+              "Liri",
+              "Nixa",
+              "Quill",
+              "Tansy",
+              "Zib"
+            ],
+            "givenMasculine": [
+              "Cog",
+              "Fibble",
+              "Gim",
+              "Norrick",
+              "Rix",
+              "Tindle"
+            ],
+            "family": [
+              "Copperwhistle",
+              "Gearspring",
+              "Nimblewick",
+              "Sparkspindle",
+              "Tinkerthread",
+              "Wobblecog"
+            ]
+          },
+          {
+            "id": "goblin",
+            "label": "Goblin",
+            "givenAny": [
+              "Grik",
+              "Nub",
+              "Rix",
+              "Skab",
+              "Vex",
+              "Zit"
+            ],
+            "givenFeminine": [
+              "Gree",
+              "Kiki",
+              "Naza",
+              "Skril",
+              "Vasha",
+              "Zee"
+            ],
+            "givenMasculine": [
+              "Bolg",
+              "Drak",
+              "Gnar",
+              "Krenk",
+              "Snag",
+              "Urg"
+            ],
+            "family": [
+              "Ashbite",
+              "Mudpocket",
+              "Ratwhisker",
+              "Scrapknuckle",
+              "Sootear",
+              "Twigfang"
+            ]
+          },
+          {
+            "id": "halfling",
+            "label": "Halfling",
+            "givenAny": [
+              "Pip",
+              "Reed",
+              "Sunny",
+              "Tilly",
+              "Wren",
+              "Yarrow"
+            ],
+            "givenFeminine": [
+              "Bramble",
+              "Clover",
+              "Daisy",
+              "Hazel",
+              "Poppy",
+              "Rosie"
+            ],
+            "givenMasculine": [
+              "Bennet",
+              "Hob",
+              "Milo",
+              "Ollie",
+              "Perrin",
+              "Tobin"
+            ],
+            "family": [
+              "Burrowell",
+              "Goodmead",
+              "Greenkettle",
+              "Hearthfoot",
+              "Puddlewick",
+              "Tealeaf"
+            ]
+          },
+          {
+            "id": "orc",
+            "label": "Orc",
+            "givenAny": [
+              "Ashur",
+              "Brenna",
+              "Keth",
+              "Maraak",
+              "Rook",
+              "Vasha"
+            ],
+            "givenFeminine": [
+              "Grisha",
+              "Kael",
+              "Nera",
+              "Shura",
+              "Tala",
+              "Ursa"
+            ],
+            "givenMasculine": [
+              "Durg",
+              "Ghor",
+              "Hrusk",
+              "Karg",
+              "Thokk",
+              "Vorun"
+            ],
+            "family": [
+              "Blacktusk",
+              "Ironjaw",
+              "Redcliff",
+              "Stormgut",
+              "Thunderbone",
+              "Wolfscar"
+            ]
+          },
+          {
+            "id": "leshy",
+            "label": "Leshy",
+            "givenAny": [
+              "Acorn",
+              "Bark",
+              "Bramble",
+              "Cindercone",
+              "Dew",
+              "Fern",
+              "Gall",
+              "Lichen",
+              "Moss",
+              "Nettle",
+              "Puffball",
+              "Root"
+            ],
+            "family": [
+              "of the Copse",
+              "of the Hollow",
+              "of the Marsh",
+              "of the Ridge",
+              "of the Thicket"
+            ]
+          },
+          {
+            "id": "other",
+            "label": "Other",
+            "givenAny": [
+              "Ash",
+              "Briar",
+              "Crow",
+              "Fern",
+              "Grey",
+              "Hollow",
+              "Ivy",
+              "Moss",
+              "Pike",
+              "Rook",
+              "Thorn",
+              "Wren"
+            ],
+            "family": [
+              "At-the-Gate",
+              "From-Away",
+              "Of-the-Road",
+              "Underhill",
+              "Without-a-House"
+            ]
+          }
+        ]
+      },
+      "v5": {
+        "pickerLabel": "Name tradition",
+        "lists": [
+          {
+            "id": "english",
+            "label": "English",
+            "givenAny": [],
+            "givenFeminine": [
+              "Alice",
+              "Claire",
+              "Helen",
+              "Margaret",
+              "Ruth",
+              "Sarah"
+            ],
+            "givenMasculine": [
+              "David",
+              "James",
+              "Michael",
+              "Robert",
+              "Thomas",
+              "William"
+            ],
+            "family": [
+              "Bennett",
+              "Clarke",
+              "Harris",
+              "Miller",
+              "Turner",
+              "Walker"
+            ]
+          },
+          {
+            "id": "french",
+            "label": "French",
+            "givenAny": [],
+            "givenFeminine": [
+              "Camille",
+              "Claire",
+              "Elise",
+              "Juliette",
+              "Marie",
+              "Sophie"
+            ],
+            "givenMasculine": [
+              "Antoine",
+              "Etienne",
+              "Henri",
+              "Louis",
+              "Pierre",
+              "Theo"
+            ],
+            "family": [
+              "Bernard",
+              "Dupont",
+              "Fournier",
+              "Laurent",
+              "Moreau",
+              "Rousseau"
+            ]
+          },
+          {
+            "id": "spanish",
+            "label": "Spanish",
+            "givenAny": [],
+            "givenFeminine": [
+              "Ana",
+              "Carmen",
+              "Elena",
+              "Isabel",
+              "Lucia",
+              "Sofia"
+            ],
+            "givenMasculine": [
+              "Carlos",
+              "Diego",
+              "Javier",
+              "Luis",
+              "Miguel",
+              "Pablo"
+            ],
+            "family": [
+              "Garcia",
+              "Lopez",
+              "Martinez",
+              "Perez",
+              "Ruiz",
+              "Santos"
+            ]
+          },
+          {
+            "id": "italian",
+            "label": "Italian",
+            "givenAny": [],
+            "givenFeminine": [
+              "Chiara",
+              "Giulia",
+              "Lucia",
+              "Marta",
+              "Paola",
+              "Sofia"
+            ],
+            "givenMasculine": [
+              "Andrea",
+              "Francesco",
+              "Luca",
+              "Marco",
+              "Matteo",
+              "Paolo"
+            ],
+            "family": [
+              "Bianchi",
+              "Conti",
+              "Esposito",
+              "Ferrari",
+              "Ricci",
+              "Romano"
+            ]
+          },
+          {
+            "id": "german",
+            "label": "German",
+            "givenAny": [],
+            "givenFeminine": [
+              "Anna",
+              "Clara",
+              "Greta",
+              "Lena",
+              "Maria",
+              "Sophie"
+            ],
+            "givenMasculine": [
+              "Felix",
+              "Jonas",
+              "Karl",
+              "Lukas",
+              "Max",
+              "Otto"
+            ],
+            "family": [
+              "Becker",
+              "Hoffmann",
+              "Keller",
+              "Richter",
+              "Schultz",
+              "Weber"
+            ]
+          },
+          {
+            "id": "slavic",
+            "label": "Slavic",
+            "givenAny": [],
+            "givenFeminine": [
+              "Anya",
+              "Irena",
+              "Katya",
+              "Mila",
+              "Nadia",
+              "Zora"
+            ],
+            "givenMasculine": [
+              "Dmitri",
+              "Ivan",
+              "Marek",
+              "Pavel",
+              "Viktor",
+              "Yuri"
+            ],
+            "family": [
+              "Horvat",
+              "Kovac",
+              "Novak",
+              "Petrov",
+              "Sokolov",
+              "Volkov"
+            ]
+          },
+          {
+            "id": "arabic",
+            "label": "Arabic",
+            "givenAny": [],
+            "givenFeminine": [
+              "Amina",
+              "Fatima",
+              "Layla",
+              "Noor",
+              "Sara",
+              "Yasmin"
+            ],
+            "givenMasculine": [
+              "Amir",
+              "Hassan",
+              "Karim",
+              "Omar",
+              "Samir",
+              "Yusuf"
+            ],
+            "family": [
+              "Haddad",
+              "Hassan",
+              "Karim",
+              "Nasser",
+              "Rahim",
+              "Saleh"
+            ]
+          },
+          {
+            "id": "japanese",
+            "label": "Japanese",
+            "givenAny": [],
+            "givenFeminine": [
+              "Aiko",
+              "Hana",
+              "Mei",
+              "Sakura",
+              "Yuki",
+              "Yumi"
+            ],
+            "givenMasculine": [
+              "Daichi",
+              "Haruki",
+              "Kenji",
+              "Ren",
+              "Sora",
+              "Takeshi"
+            ],
+            "family": [
+              "Ito",
+              "Nakamura",
+              "Sato",
+              "Suzuki",
+              "Takahashi",
+              "Yamamoto"
+            ]
+          },
+          {
+            "id": "korean",
+            "label": "Korean",
+            "givenAny": [],
+            "givenFeminine": [
+              "Hana",
+              "Jiyoon",
+              "Minseo",
+              "Sora",
+              "Yuna",
+              "Yuri"
+            ],
+            "givenMasculine": [
+              "Hyun",
+              "Joon",
+              "Minho",
+              "Seojun",
+              "Sung",
+              "Taeyang"
+            ],
+            "family": [
+              "Choi",
+              "Jung",
+              "Kim",
+              "Lee",
+              "Park",
+              "Song"
+            ]
+          },
+          {
+            "id": "west-african",
+            "label": "West African",
+            "givenAny": [],
+            "givenFeminine": [
+              "Ama",
+              "Efua",
+              "Fatou",
+              "Kemi",
+              "Nia",
+              "Zola"
+            ],
+            "givenMasculine": [
+              "Kwame",
+              "Malik",
+              "Omar",
+              "Sekou",
+              "Tunde",
+              "Yaw"
+            ],
+            "family": [
+              "Asante",
+              "Diallo",
+              "Mensah",
+              "Okoye",
+              "Touré",
+              "Traore"
+            ]
+          },
+          {
+            "id": "other",
+            "label": "Other",
+            "givenAny": [
+              "Ash",
+              "Grey",
+              "Noel",
+              "Quinn",
+              "Robin",
+              "Sky"
+            ],
+            "givenFeminine": [
+              "Eden",
+              "Iris",
+              "June",
+              "Pearl",
+              "Wren"
+            ],
+            "givenMasculine": [
+              "Cole",
+              "Fox",
+              "Jude",
+              "Nash",
+              "Reed"
+            ],
+            "family": [
+              "Cross",
+              "Hart",
+              "Lane",
+              "Vale",
+              "West"
+            ]
+          }
+        ]
+      }
+    },
+    "flavorOptions": [
+      {
+        "id": "classic",
+        "label": "Classic fantasy"
+      },
+      {
+        "id": "norse",
+        "label": "Norse"
+      },
+      {
+        "id": "greek",
+        "label": "Greek mythology"
+      },
+      {
+        "id": "celtic",
+        "label": "Celtic / Gaelic"
+      },
+      {
+        "id": "roman",
+        "label": "Roman / Latinate"
+      },
+      {
+        "id": "arabic",
+        "label": "Arabic / desert-fantasy"
+      },
+      {
+        "id": "slavic",
+        "label": "Slavic"
+      },
+      {
+        "id": "east-asian",
+        "label": "East Asian–inspired"
+      }
+    ],
+    "flavors": {
+      "norse": {
+        "id": "norse",
+        "label": "Norse",
+        "givenAny": [
+          "Ashild",
+          "Kai",
+          "Rune",
+          "Soren",
+          "Tor"
+        ],
+        "givenFeminine": [
+          "Astrid",
+          "Brynhild",
+          "Freydis",
+          "Gunnhild",
+          "Ingrid",
+          "Ragna",
+          "Sigrid",
+          "Thyra",
+          "Unn",
+          "Yrsa"
+        ],
+        "givenMasculine": [
+          "Bjorn",
+          "Eirik",
+          "Gunnar",
+          "Hakon",
+          "Ivar",
+          "Leif",
+          "Ragnar",
+          "Sten",
+          "Torstein",
+          "Ulf"
+        ],
+        "family": [
+          "Bloodaxe",
+          "Ironhelm",
+          "Ravenmark",
+          "Stormfjord",
+          "Wolfson",
+          "Yggroot"
+        ]
+      },
+      "greek": {
+        "id": "greek",
+        "label": "Greek mythology",
+        "givenAny": [
+          "Ari",
+          "Cleo",
+          "Dorian",
+          "Hero",
+          "Theo"
+        ],
+        "givenFeminine": [
+          "Callista",
+          "Daphne",
+          "Helena",
+          "Iris",
+          "Lyra",
+          "Myrrine",
+          "Nike",
+          "Phoebe",
+          "Selene",
+          "Thalia"
+        ],
+        "givenMasculine": [
+          "Alexios",
+          "Damon",
+          "Hector",
+          "Leonidas",
+          "Nikos",
+          "Orion",
+          "Perseus",
+          "Stavros",
+          "Theron",
+          "Xander"
+        ],
+        "family": [
+          "of Athens",
+          "of Delphi",
+          "of Rhodes",
+          "of Sparta",
+          "of Thebes",
+          "Stormborn"
+        ]
+      },
+      "celtic": {
+        "id": "celtic",
+        "label": "Celtic / Gaelic",
+        "givenAny": [
+          "Casey",
+          "Kerry",
+          "Morgan",
+          "Quinn",
+          "Riley"
+        ],
+        "givenFeminine": [
+          "Aisling",
+          "Brigid",
+          "Deirdre",
+          "Eithne",
+          "Fiona",
+          "Maeve",
+          "Niamh",
+          "Orla",
+          "Saoirse",
+          "Siobhan"
+        ],
+        "givenMasculine": [
+          "Aidan",
+          "Brennan",
+          "Cian",
+          "Declan",
+          "Eoin",
+          "Fergus",
+          "Liam",
+          "Niall",
+          "Owen",
+          "Ronan"
+        ],
+        "family": [
+          "MacBride",
+          "MacTavish",
+          "Oakenfield",
+          "Riverford",
+          "Stonebrook",
+          "Willowdale"
+        ]
+      },
+      "roman": {
+        "id": "roman",
+        "label": "Roman / Latinate",
+        "givenAny": [
+          "Felix",
+          "Nova",
+          "Remus",
+          "Silva",
+          "Vera"
+        ],
+        "givenFeminine": [
+          "Aurelia",
+          "Claudia",
+          "Flavia",
+          "Julia",
+          "Livia",
+          "Octavia",
+          "Portia",
+          "Sabina",
+          "Valeria",
+          "Vita"
+        ],
+        "givenMasculine": [
+          "Antonius",
+          "Cassius",
+          "Lucius",
+          "Marcus",
+          "Quintus",
+          "Rufus",
+          "Severus",
+          "Titus",
+          "Varro",
+          "Vitus"
+        ],
+        "family": [
+          "Aquila",
+          "Corvinus",
+          "Flavian",
+          "Maximus",
+          "Severan",
+          "Valerian"
+        ]
+      },
+      "arabic": {
+        "id": "arabic",
+        "label": "Arabic / desert-fantasy",
+        "givenAny": [
+          "Noor",
+          "Sami",
+          "Zain"
+        ],
+        "givenFeminine": [
+          "Amira",
+          "Farah",
+          "Laila",
+          "Nadia",
+          "Rania",
+          "Salma",
+          "Soraya",
+          "Yasira",
+          "Zahra",
+          "Zara"
+        ],
+        "givenMasculine": [
+          "Azim",
+          "Farid",
+          "Jamil",
+          "Karim",
+          "Nasir",
+          "Rashid",
+          "Samir",
+          "Tariq",
+          "Yasir",
+          "Zayd"
+        ],
+        "family": [
+          "Al-Mirage",
+          "Desertwind",
+          "of the Dunes",
+          "Sandveil",
+          "Starwell",
+          "Sunspear"
+        ]
+      },
+      "slavic": {
+        "id": "slavic",
+        "label": "Slavic",
+        "givenAny": [
+          "Misha",
+          "Sasha",
+          "Vanya"
+        ],
+        "givenFeminine": [
+          "Anya",
+          "Bogdana",
+          "Irena",
+          "Katya",
+          "Mila",
+          "Nadia",
+          "Oksana",
+          "Svetlana",
+          "Vera",
+          "Zora"
+        ],
+        "givenMasculine": [
+          "Boris",
+          "Dmitri",
+          "Ivan",
+          "Marek",
+          "Nikolai",
+          "Pavel",
+          "Stanislaw",
+          "Viktor",
+          "Yuri",
+          "Zoran"
+        ],
+        "family": [
+          "Chernov",
+          "Kovac",
+          "Novak",
+          "Petrov",
+          "Sokolov",
+          "Volkov"
+        ]
+      },
+      "east-asian": {
+        "id": "east-asian",
+        "label": "East Asian–inspired",
+        "givenAny": [
+          "Ash",
+          "Jun",
+          "Sky"
+        ],
+        "givenFeminine": [
+          "Hana",
+          "Lin",
+          "Mei",
+          "Sora",
+          "Yuki",
+          "Yuna",
+          "Akira",
+          "Nori",
+          "Rin",
+          "Tala"
+        ],
+        "givenMasculine": [
+          "Haru",
+          "Jin",
+          "Kai",
+          "Ren",
+          "Sota",
+          "Takeshi",
+          "Hiro",
+          "Ken",
+          "Min",
+          "Ryo"
+        ],
+        "family": [
+          "of the Jade Court",
+          "of the River Gate",
+          "of the Twin Peaks",
+          "Silkroad",
+          "Stormpine",
+          "Willowbridge"
+        ]
+      }
+    },
+    "portraitRaces": [
+      "human",
+      "elf",
+      "dwarf",
+      "halfling",
+      "gnome",
+      "goblin",
+      "orc",
+      "tiefling",
+      "dragonborn",
+      "leshy",
+      "other"
+    ],
+    "stats": [
+      {
+        "id": "srd-2024_commoner",
+        "label": "Commoner",
+        "hint": "CR 0",
+        "fence": "```statblock\nlayout: Basic 5e Layout\nname: {{npc-name}}\nsize: Small\ntype: humanoid\nalignment: neutral\nac: 10\nhp: 4\nhit_dice: 1d8\nspeed: \"walk 30 feet\"\nstats: [10, 10, 10, 10, 10, 10]\ninitiative: 0\nsaves:\n  - str: 0\n  - dex: 0\n  - con: 0\n  - int: 0\n  - wis: 0\n  - cha: 0\nsenses: \"passive Perception 10\"\nlanguages: \"Common\"\ncr: 0\ntraits:\n  - name: Training\n    desc: \"The commoner has proficiency in one skill of the DM's choice and has Advantage whenever it makes an ability check using that skill.\"\nactions:\n  - name: Club\n    desc: \"Melee Attack Roll: +2, reach 5 ft. 2 (1d4) Bludgeoning damage.\"\n```",
+        "cr": "0"
+      },
+      {
+        "id": "srd-2024_guard",
+        "label": "Guard",
+        "hint": "CR 1/8",
+        "fence": "```statblock\nlayout: Basic 5e Layout\nname: {{npc-name}}\nsize: Small\ntype: humanoid\nalignment: neutral\nac: 16\nhp: 11\nhit_dice: 2d8+2\nspeed: \"walk 30 feet\"\nstats: [13, 12, 12, 10, 11, 10]\ninitiative: 1\nsaves:\n  - str: 1\n  - dex: 1\n  - con: 1\n  - int: 0\n  - wis: 0\n  - cha: 0\nskillsaves:\n  - perception: 2\nsenses: \"passive Perception 12\"\nlanguages: \"Common\"\ncr: 0.125\nactions:\n  - name: Spear\n    desc: \"Melee or Ranged Attack Roll: +3, reach 5 ft. or range 20/60 ft. 4 (1d6 + 1) Piercing damage.\"\n```",
+        "cr": "0.125"
+      },
+      {
+        "id": "srd-2024_bandit",
+        "label": "Bandit",
+        "hint": "CR 1/8",
+        "fence": "```statblock\nlayout: Basic 5e Layout\nname: {{npc-name}}\nsize: Small\ntype: humanoid\nalignment: neutral\nac: 12\nhp: 11\nhit_dice: 2d8+2\nspeed: \"walk 30 feet\"\nstats: [11, 12, 12, 10, 10, 10]\ninitiative: 1\nsaves:\n  - str: 0\n  - dex: 1\n  - con: 1\n  - int: 0\n  - wis: 0\n  - cha: 0\nsenses: \"passive Perception 10\"\nlanguages: \"Common, Thieves' cant\"\ncr: 0.125\nactions:\n  - name: \"Light Crossbow\"\n    desc: \"Ranged Attack Roll: +3, range 80/320 ft. 5 (1d8 + 1) Piercing damage.\"\n  - name: Scimitar\n    desc: \"Melee Attack Roll: +3, reach 5 ft. 4 (1d6 + 1) Slashing damage.\"\n```",
+        "cr": "0.125"
+      },
+      {
+        "id": "srd-2024_scout",
+        "label": "Scout",
+        "hint": "CR 1/2",
+        "fence": "```statblock\nlayout: Basic 5e Layout\nname: {{npc-name}}\nsize: Small\ntype: humanoid\nalignment: neutral\nac: 13\nhp: 16\nhit_dice: 3d8+3\nspeed: \"walk 30 feet\"\nstats: [11, 14, 12, 11, 13, 11]\ninitiative: 2\nsaves:\n  - str: 0\n  - dex: 2\n  - con: 1\n  - int: 0\n  - wis: 1\n  - cha: 0\nskillsaves:\n  - nature: 4\n  - perception: 5\n  - stealth: 6\n  - survival: 5\nsenses: \"passive Perception 15\"\nlanguages: \"Common plus one other language\"\ncr: 0.5\nactions:\n  - name: Longbow\n    desc: \"Ranged Attack Roll: +4, range 150/600 ft. 6 (1d8 + 2) Piercing damage.\"\n  - name: Multiattack\n    desc: \"The scout makes two attacks, using Shortsword and Longbow in any combination.\"\n  - name: Shortsword\n    desc: \"Melee Attack Roll: +4, reach 5 ft. 5 (1d6 + 2) Piercing damage.\"\n```",
+        "cr": "0.5"
+      },
+      {
+        "id": "srd-2024_thug",
+        "label": "Tough",
+        "hint": "CR 1",
+        "fence": null,
+        "cr": null
+      },
+      {
+        "id": "srd-2024_gladiator",
+        "label": "Gladiator",
+        "hint": "CR 5",
+        "fence": "```statblock\nlayout: Basic 5e Layout\nname: {{npc-name}}\nsize: Small\ntype: humanoid\nalignment: neutral\nac: 16\nhp: 112\nhit_dice: 15d8+45\nspeed: \"walk 30 feet\"\nstats: [18, 15, 16, 10, 12, 15]\ninitiative: 5\nsaves:\n  - str: 7\n  - dex: 5\n  - con: 6\n  - int: 0\n  - wis: 4\n  - cha: 2\nskillsaves:\n  - athletics: 10\n  - performance: 5\nsenses: \"passive Perception 11\"\nlanguages: \"Common\"\ncr: 5\nactions:\n  - name: Multiattack\n    desc: \"The gladiator makes three Spear attacks. It can replace one attack with a use of Shield Bash.\"\n  - name: \"Shield Bash\"\n    desc: \"Strength Saving Throw: DC 15, one creature within 5 feet that the gladiator can see. Failure: 9 (2d4 + 4) Bludgeoning damage. If the target is a Medium or smaller creature, it has the Prone condition.\"\n  - name: Spear\n    desc: \"Melee or Ranged Attack Roll: +7, reach 5 ft. or range 20/60 ft. 11 (2d6 + 4) Piercing damage.\"\nreactions:\n  - name: Parry\n    desc: \"_Trigger:_ The gladiator is hit by a melee attack roll while holding a weapon. _Response:_ The gladiator adds 3 to its AC against that attack, possibly causing it to miss.\"\n```",
+        "cr": "5"
+      },
+      {
+        "id": "srd-2024_knight",
+        "label": "Knight",
+        "hint": "CR 3",
+        "fence": "```statblock\nlayout: Basic 5e Layout\nname: {{npc-name}}\nsize: Small\ntype: humanoid\nalignment: neutral\nac: 18\nhp: 52\nhit_dice: 8d8+16\nspeed: \"walk 30 feet\"\nstats: [16, 11, 14, 11, 11, 15]\ninitiative: 0\nsaves:\n  - str: 3\n  - dex: 0\n  - con: 4\n  - int: 0\n  - wis: 2\n  - cha: 2\nsenses: \"passive Perception 10\"\nlanguages: \"Common plus one other language\"\ncr: 3\nactions:\n  - name: Greatsword\n    desc: \"Melee Attack Roll: +5, reach 5 ft. 10 (2d6 + 3) Slashing damage plus 4 (1d8) Radiant damage.\"\n  - name: \"Heavy Crossbow\"\n    desc: \"Ranged Attack Roll: +2, range 100/400 ft. 11 (2d10) Piercing damage plus 4 (1d8) Radiant damage.\"\n  - name: Multiattack\n    desc: \"The knight makes two attacks, using Greatsword or Heavy Crossbow in any combination.\"\nreactions:\n  - name: Parry\n    desc: \"_Trigger:_ The knight is hit by a melee attack roll while holding a weapon. _Response:_ The knight adds 2 to its AC against that attack, possibly causing it to miss.\"\n```",
+        "cr": "3"
+      },
+      {
+        "id": "srd-2024_noble",
+        "label": "Noble",
+        "hint": "CR 1/8",
+        "fence": "```statblock\nlayout: Basic 5e Layout\nname: {{npc-name}}\nsize: Small\ntype: humanoid\nalignment: neutral\nac: 15\nhp: 9\nhit_dice: 2d8\nspeed: \"walk 30 feet\"\nstats: [11, 12, 11, 12, 14, 16]\ninitiative: 1\nsaves:\n  - str: 0\n  - dex: 1\n  - con: 0\n  - int: 1\n  - wis: 2\n  - cha: 3\nskillsaves:\n  - deception: 5\n  - insight: 4\n  - persuasion: 5\nsenses: \"passive Perception 12\"\nlanguages: \"Common plus two other languages\"\ncr: 0.125\nactions:\n  - name: Rapier\n    desc: \"Melee Attack Roll: +3, reach 5 ft. 5 (1d8 + 1) Piercing damage.\"\nreactions:\n  - name: Parry\n    desc: \"_Trigger_: The noble is hit by a melee attack roll while holding a weapon. _Response:_ The noble adds 2 to its AC against that attack, possibly causing it to miss.\"\n```",
+        "cr": "0.125"
+      },
+      {
+        "id": "srd-2024_spy",
+        "label": "Spy",
+        "hint": "CR 1",
+        "fence": "```statblock\nlayout: Basic 5e Layout\nname: {{npc-name}}\nsize: Small\ntype: humanoid\nalignment: neutral\nac: 12\nhp: 27\nhit_dice: 6d8\nspeed: \"walk 30 feet, climb 30 feet\"\nstats: [10, 15, 10, 12, 14, 16]\ninitiative: 4\nsaves:\n  - str: 0\n  - dex: 2\n  - con: 0\n  - int: 1\n  - wis: 2\n  - cha: 3\nskillsaves:\n  - deception: 5\n  - insight: 4\n  - investigation: 5\n  - perception: 6\n  - hand: 4\n  - stealth: 6\nsenses: \"passive Perception 16\"\nlanguages: \"Common plus one other language\"\ncr: 1\nactions:\n  - name: \"Hand Crossbow\"\n    desc: \"Ranged Attack Roll: +4, range 30/120 ft. 5 (1d6 + 2) Piercing damage plus 7 (2d6) Poison damage.\"\n  - name: Shortsword\n    desc: \"Melee Attack Roll: +4, reach 5 ft. 5 (1d6 + 2) Piercing damage plus 7 (2d6) Poison damage.\"\nbonus_actions:\n  - name: \"Cunning Action\"\n    desc: \"The spy takes the Dash, Disengage, or Hide action.\"\n```",
+        "cr": "1"
+      },
+      {
+        "id": "srd-2024_cultist",
+        "label": "Cultist",
+        "hint": "CR 1/8",
+        "fence": "```statblock\nlayout: Basic 5e Layout\nname: {{npc-name}}\nsize: Small\ntype: humanoid\nalignment: neutral\nac: 12\nhp: 9\nhit_dice: 2d8\nspeed: \"walk 30 feet\"\nstats: [11, 12, 10, 10, 11, 10]\ninitiative: 1\nsaves:\n  - str: 0\n  - dex: 1\n  - con: 0\n  - int: 0\n  - wis: 2\n  - cha: 0\nskillsaves:\n  - deception: 2\n  - religion: 2\nsenses: \"passive Perception 10\"\nlanguages: \"Common\"\ncr: 0.125\nactions:\n  - name: \"Ritual Sickle\"\n    desc: \"Melee Attack Roll: +3, reach 5 ft. 3 (1d4 + 1) Slashing damage plus 1 Necrotic damage.\"\n```",
+        "cr": "0.125"
+      },
+      {
+        "id": "srd-2024_berserker",
+        "label": "Berserker",
+        "hint": "CR 2",
+        "fence": "```statblock\nlayout: Basic 5e Layout\nname: {{npc-name}}\nsize: Small\ntype: humanoid\nalignment: neutral\nac: 13\nhp: 67\nhit_dice: 9d8+27\nspeed: \"walk 30 feet\"\nstats: [16, 12, 17, 9, 11, 9]\ninitiative: 1\nsaves:\n  - str: 3\n  - dex: 1\n  - con: 3\n  - int: -1\n  - wis: 0\n  - cha: -1\nsenses: \"passive Perception 10\"\nlanguages: \"Common\"\ncr: 2\ntraits:\n  - name: \"Bloodied Frenzy\"\n    desc: \"While Bloodied, the berserker has Advantage on attack rolls and saving throws.\"\nactions:\n  - name: Greataxe\n    desc: \"Melee Attack Roll: +5, reach 5 ft. 9 (1d12 + 3) Slashing damage.\"\n```",
+        "cr": "2"
+      }
+    ]
+  },
+  "links": [
+    {
+      "id": "official",
+      "title": "Rules & characters",
+      "links": [
+        {
+          "id": "dnd-beyond",
+          "title": "D&D Beyond",
+          "url": "https://www.dndbeyond.com/",
+          "blurb": "Official rules reference, digital character sheets, and homebrew browsing."
+        },
+        {
+          "id": "dnd-free-rules",
+          "title": "D&D Free Rules",
+          "url": "https://www.dndbeyond.com/sources/dnd/free-rules",
+          "blurb": "Free basic rules and character options on D&D Beyond — good for quick lookups at the table."
+        },
+        {
+          "id": "open5e",
+          "title": "Open5e",
+          "url": "https://open5e.com/",
+          "blurb": "Searchable SRD monsters, spells, and items in the browser when you want a second rules window."
+        },
+        {
+          "id": "5e-tools",
+          "title": "5e Tools",
+          "url": "https://5e.tools/",
+          "blurb": "Fast SRD browser for spells, monsters, and items — handy second screen during prep."
+        }
+      ]
+    },
+    {
+      "id": "maps",
+      "title": "Maps & battlemaps",
+      "links": [
+        {
+          "id": "inkarnate",
+          "title": "Inkarnate",
+          "url": "https://inkarnate.com/",
+          "blurb": "Browser-based map maker for battlemaps and world maps."
+        },
+        {
+          "id": "dungeon-scrawl",
+          "title": "Dungeon Scrawl",
+          "url": "https://dungeonscrawl.com/",
+          "blurb": "Quick freehand dungeon and battlemap drawing in the browser."
+        },
+        {
+          "id": "watabou",
+          "title": "Watabou generators",
+          "url": "https://watabou.github.io/",
+          "blurb": "One-click village, dungeon, and city map generators for last-minute maps."
+        },
+        {
+          "id": "azgaar",
+          "title": "Azgaar Fantasy Map Generator",
+          "url": "https://azgaar.github.io/Fantasy-Map-Generator/",
+          "blurb": "Procedural continent and region maps with cultures, routes, and biomes."
+        }
+      ]
+    },
+    {
+      "id": "art",
+      "title": "Tokens, portraits & free art",
+      "links": [
+        {
+          "id": "forgotten-adventures",
+          "title": "Forgotten Adventures",
+          "url": "https://www.forgotten-adventures.net/",
+          "blurb": "Free and Patreon battlemap / token assets used widely for virtual and TV maps."
+        },
+        {
+          "id": "two-minute-tabletop",
+          "title": "2-Minute Tabletop",
+          "url": "https://2minutetabletop.com/",
+          "blurb": "Free tokens, props, and map assets with clear licensing for table use."
+        },
+        {
+          "id": "hero-forge",
+          "title": "Hero Forge",
+          "url": "https://www.heroforge.com/",
+          "blurb": "Build custom mini portraits or printables for PCs and memorable NPCs."
+        }
+      ]
+    },
+    {
+      "id": "advice",
+      "title": "GM prep & advice",
+      "links": [
+        {
+          "id": "sly-flourish",
+          "title": "Sly Flourish",
+          "url": "https://slyflourish.com/",
+          "blurb": "The Lazy GM blog — fast prep, focused encounters, and smooth sessions."
+        },
+        {
+          "id": "monsters-know",
+          "title": "The Monsters Know What They're Doing",
+          "url": "https://themonstersknow.com/",
+          "blurb": "Tactics writeups so monsters fight like they mean it — great combat prep."
+        },
+        {
+          "id": "rpgbot",
+          "title": "RPGBOT",
+          "url": "https://rpgbot.net/",
+          "blurb": "Class and build analysis when players ask “is this option any good?”"
+        }
+      ]
+    },
+    {
+      "id": "generators",
+      "title": "Generators & improvisation",
+      "links": [
+        {
+          "id": "donjon",
+          "title": "Donjon",
+          "url": "https://donjon.bin.sh/5e/",
+          "blurb": "Quick NPC, treasure, dungeon, and encounter generation for improvisation."
+        },
+        {
+          "id": "fantasy-names",
+          "title": "Fantasy Name Generators",
+          "url": "https://fantasynamegenerators.com/",
+          "blurb": "Names for NPCs, towns, factions, and dozens of fantasy settings."
+        },
+        {
+          "id": "auto-roll-tables",
+          "title": "Auto Roll Tables",
+          "url": "https://autorolltables.github.io/",
+          "blurb": "Random tables for encounter details, objects, and story beats to keep sessions dynamic."
+        },
+        {
+          "id": "kobold-plus",
+          "title": "Kobold Fight Club",
+          "url": "https://koboldplus.club/",
+          "blurb": "Build and balance 5e encounters by CR and party size."
+        },
+        {
+          "id": "chartopia",
+          "title": "Chartopia",
+          "url": "https://chartopia.d12dev.com/",
+          "blurb": "Huge library of random tables — loot, rumors, complications, and more."
+        }
+      ]
+    },
+    {
+      "id": "music",
+      "title": "Music & ambience",
+      "links": [
+        {
+          "id": "tabletop-audio",
+          "title": "Tabletop Audio",
+          "url": "https://tabletopaudio.com/",
+          "blurb": "Loopable ambience and battle beds made for RPGs — play in a browser tab or download."
+        },
+        {
+          "id": "syrinscape",
+          "title": "Syrinscape",
+          "url": "https://syrinscape.com/",
+          "blurb": "Layered soundscapes for combat and exploration (subscription app; free samples available)."
+        },
+        {
+          "id": "incompetech",
+          "title": "Incompetech",
+          "url": "https://incompetech.com/music/royalty-free/",
+          "blurb": "Kevin MacLeod royalty-free tracks — fine for mood playlists you own the rights to use."
+        }
+      ]
+    },
+    {
+      "id": "tables",
+      "title": "Puzzles, traps & tables",
+      "links": [
+        {
+          "id": "donjon-traps",
+          "title": "Donjon — traps",
+          "url": "https://donjon.bin.sh/fantasy/random/#type=trap",
+          "blurb": "Instant random trap ideas when the party opens the wrong door."
+        },
+        {
+          "id": "dndspeak",
+          "title": "DNDspeak",
+          "url": "https://www.dndspeak.com/",
+          "blurb": "Huge lists of rumors, dungeon details, NPC quirks, and other rollable prep tables."
+        },
+        {
+          "id": "reddit-d100",
+          "title": "r/d100",
+          "url": "https://www.reddit.com/r/d100/",
+          "blurb": "Community d100 lists for almost any table situation — browse before the session."
+        }
+      ]
+    }
+  ]
+}
