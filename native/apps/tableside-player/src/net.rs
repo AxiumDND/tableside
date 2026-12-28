@@ -71,7 +71,30 @@ impl TableClient {
         if protocol != 0 && protocol != PROTOCOL_VERSION {
             return Err("Install the player client from the same release as the DM.".into());
         }
+        save_link(link);
         Ok(fingerprint)
+    }
+
+    pub fn saved_link() -> Option<String> {
+        load_link()
+    }
+
+    pub fn has_cookie(&self) -> bool {
+        self.inner.lock().cookie.is_some()
+    }
+
+    pub fn me(&self) -> Result<VttPlayerSession, String> {
+        let inner = self.inner.lock();
+        let http = inner.http.as_ref().ok_or("Connect to a table first.")?;
+        let mut req = http.get(format!("{}/api/me", inner.origin));
+        if let Some(cookie) = &inner.cookie {
+            req = req.header("Cookie", cookie);
+        }
+        let response = req.send().map_err(|e| e.to_string())?;
+        if !response.status().is_success() {
+            return Err(read_error(response));
+        }
+        response.json().map_err(|e| e.to_string())
     }
 
     pub fn register(
@@ -440,6 +463,22 @@ fn cert_pem_path() -> PathBuf {
 
 fn cookie_path() -> PathBuf {
     player_data_dir().join("session.cookie")
+}
+
+fn link_path() -> PathBuf {
+    player_data_dir().join("table.link")
+}
+
+fn load_link() -> Option<String> {
+    fs::read_to_string(link_path())
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn save_link(value: &str) {
+    let _ = fs::create_dir_all(player_data_dir());
+    let _ = fs::write(link_path(), value);
 }
 
 fn load_pin() -> Option<String> {

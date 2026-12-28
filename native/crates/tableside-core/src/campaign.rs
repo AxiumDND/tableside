@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::combat::{CombatantKind, CombatState};
 use crate::layout::{
-    folder_order_index, gear_section_index, is_hidden_campaign_file, is_image_ext, is_note_ext,
-    should_hide_from_file_tree, SystemId, STANDARD_LAYOUT,
+    campaign_tree_group, folder_order_index, gear_section_index, is_hidden_campaign_file, is_image_ext,
+    is_note_ext, should_hide_from_file_tree, SystemId, STANDARD_LAYOUT,
 };
 use crate::map::extract_map_note;
 use crate::paths::safe_join;
@@ -182,9 +182,8 @@ fn list_tree(root: &Path, dir: &Path, depth: usize) -> std::io::Result<Vec<Campa
 
 fn sort_nodes(nodes: &mut [CampaignTreeNode]) {
     nodes.sort_by(|a, b| {
-        let group = |node: &CampaignTreeNode| if node.kind == "dir" { 0 } else { 1 };
-        group(a)
-            .cmp(&group(b))
+        campaign_tree_group(&a.kind, &a.name)
+            .cmp(&campaign_tree_group(&b.kind, &b.name))
             .then(folder_order_index(&a.name).cmp(&folder_order_index(&b.name)))
             .then(gear_section_index(&a.name).cmp(&gear_section_index(&b.name)))
             .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
@@ -625,6 +624,30 @@ mod tests {
         assert_eq!(
             fs::read_to_string(root.join("Party/Mara.json")).unwrap(),
             mara
+        );
+    }
+
+    #[test]
+    fn art_folder_sorts_after_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("Bestiary/Art")).unwrap();
+        fs::write(root.join("Bestiary/Ghoul.md"), "# Ghoul\n").unwrap();
+        fs::write(root.join("Bestiary/Zombie.md"), "# Zombie\n").unwrap();
+        fs::write(root.join("Bestiary/Art/Ghoul.webp"), b"art").unwrap();
+        let campaign = load_campaign(root).unwrap();
+        let bestiary = campaign
+            .tree
+            .iter()
+            .find(|node| node.name == "Bestiary")
+            .unwrap();
+        let children = bestiary.children.as_ref().unwrap();
+        assert_eq!(
+            children
+                .iter()
+                .map(|node| node.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Ghoul.md", "Zombie.md", "Art"]
         );
     }
 }

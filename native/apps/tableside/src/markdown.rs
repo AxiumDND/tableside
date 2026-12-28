@@ -2826,6 +2826,30 @@ mod tests {
     }
 
     #[test]
+    fn empty_combat_heading_and_block_still_add_the_party() {
+        use combat_rolls::{take_actions, NoteAction};
+
+        let mut t = UiTest::new(
+            "Sessions/Test.md",
+            "## Night combat\nKeep moving.\n\n[!combat] Ambush\nThe door is barred.\n[!/combat]\n",
+            false,
+        );
+        assert!(t.has("Add to initiative"), "{:?}", t.labels);
+        t.click("Add to initiative", 0);
+        t.click("Add to initiative", 1);
+        let actions = take_actions(&t.ctx);
+        assert_eq!(actions.len(), 2);
+        assert!(matches!(
+            &actions[0],
+            NoteAction::Encounter(e) if e.title == "Night combat" && e.include_party && e.members.is_empty()
+        ));
+        assert!(matches!(
+            &actions[1],
+            NoteAction::Encounter(e) if e.title == "Ambush" && e.include_party && e.members.is_empty()
+        ));
+    }
+
+    #[test]
     fn places_scene_art_beside_the_opening_text() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/greystead");
         let text = read_note(&root, "Sessions/Session 1 — Game Night Sheet.md").unwrap();
