@@ -288,6 +288,9 @@ fn parse_stat_numbers(markdown: &str) -> (i32, i32) {
 }
 
 pub fn resolve_campaign_file(folder: &Path, relative: &str) -> Option<PathBuf> {
+    if let Some(bundled) = crate::artwork::resolve_bundled(relative) {
+        return Some(bundled);
+    }
     let path = safe_join(folder, relative)?;
     path.is_file().then_some(path)
 }

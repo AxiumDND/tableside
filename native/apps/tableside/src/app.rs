@@ -654,12 +654,13 @@ impl DmApp {
             self.status = "Could not show that map to players.".into();
         }
         let image = self.selected_image.clone().or_else(|| {
-            first_wiki_image(&self.note_text).and_then(|name| {
-                self.open_path.as_ref().and_then(|note| {
-                    self.campaign
-                        .as_ref()
-                        .and_then(|campaign| resolve_map_image(campaign, note, &name))
-                })
+            self.open_path.as_ref().and_then(|note| {
+                tableside_core::artwork::note_artwork(
+                    &campaign,
+                    note,
+                    &self.note_text,
+                    theme::hide_bundled(),
+                )
             })
         });
         if let Some(rel) = image {

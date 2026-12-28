@@ -1,6 +1,7 @@
 //! Campaign folders, map notes, fog, accounts, and table contracts.
 
 pub mod accounts;
+pub mod artwork;
 pub mod audio;
 pub mod beyond;
 pub mod books;

@@ -340,8 +340,15 @@ impl DmApp {
                 let photo_src = direct.and_then(|name| image(name)).or_else(|| {
                     let note = npc_note.as_ref()?;
                     let text = read_note(&campaign.folder, note).ok()?;
-                    let first = first_wiki_image(&text)?;
-                    resolve_map_image(campaign, note, &first).map(|rel| tabledm_file_url(&rel))
+                    let hide = theme::hide_bundled();
+                    if hide && tableside_core::files::has_bundled_portrait(&text) {
+                        return None;
+                    }
+                    tableside_core::artwork::portrait_for_note(campaign, note, &text, hide)
+                        .or_else(|| {
+                            tableside_core::artwork::explicit_image(campaign, note, &text)
+                        })
+                        .map(|rel| tabledm_file_url(&rel))
                 });
                 let title = if !scene.title.is_empty() {
                     scene.title.clone()
@@ -403,8 +410,14 @@ impl DmApp {
                     } else {
                         scene.title.clone()
                     },
-                    ship_src: ship.as_deref().and_then(image),
-                    planet_src: planet.as_deref().and_then(image),
+                    ship_src: ship
+                        .as_deref()
+                        .and_then(image)
+                        .or_else(|| tableside_core::artwork::default_hyperspace(false).map(|p| tabledm_file_url(&p))),
+                    planet_src: planet
+                        .as_deref()
+                        .and_then(image)
+                        .or_else(|| tableside_core::artwork::default_hyperspace(true).map(|p| tabledm_file_url(&p))),
                     started_at: now,
                     arrived_at: None,
                 });
@@ -477,8 +490,12 @@ impl DmApp {
             return;
         };
         let image = self.selected_image.clone().or_else(|| {
-            first_wiki_image(&self.note_text)
-                .and_then(|name| resolve_map_image(&campaign, &path, &name))
+            tableside_core::artwork::note_artwork(
+                &campaign,
+                &path,
+                &self.note_text,
+                theme::hide_bundled(),
+            )
         });
         {
             let mut player = self.player.lock();

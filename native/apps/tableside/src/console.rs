@@ -241,7 +241,11 @@ impl DmApp {
         }
         let holo = theme == "scifi"
             && self.console.campaign_prefs["holoPortraits"].as_bool() != Some(false);
+        let previous_hide = theme::hide_bundled();
         theme::set_artwork(self.pref_bool("hideNpcPortraits", false), holo);
+        if previous_hide != theme::hide_bundled() {
+            self.publish_shown_map();
+        }
 
         let layout = self.layout_snapshot();
         if let Some(previous) = &self.console.last_layout {

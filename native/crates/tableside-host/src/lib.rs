@@ -1564,6 +1564,11 @@ pub fn show_map_data(
             label: token.label.clone(),
             kind: token.kind.as_str().to_string(),
             image_src: tableside_core::map::token_portrait(campaign, note_path, token)
+                .or_else(|| {
+                    (token.kind == tableside_core::map::TokenKind::Monster)
+                        .then(|| tableside_core::artwork::monster_portrait(&token.label))
+                        .flatten()
+                })
                 .map(|rel| tabledm_file_url(&rel)),
             overlay_tags: Vec::new(),
             combatant_id: None,

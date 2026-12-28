@@ -2013,6 +2013,66 @@ impl DmApp {
     }
 
     pub(super) fn draw_readable_note(&mut self, ui: &mut egui::Ui, path: &str) -> Option<String> {
+        if let Some(campaign) = self.campaign.as_ref() {
+            use std::hash::{Hash, Hasher};
+            let hide = theme::hide_bundled();
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            (&campaign.folder, path, &self.note_text, &campaign.files, hide).hash(&mut hasher);
+            let key = hasher.finish();
+            let id = egui::Id::unique("automatic-note-artwork");
+            let cached = ui
+                .ctx()
+                .data(|d| d.get_temp::<(u64, Option<String>)>(id))
+                .filter(|(k, _)| *k == key);
+            let art = match cached {
+                Some((_, art)) => art,
+                None => {
+                    let art = tableside_core::artwork::automatic_note_artwork(
+                        campaign,
+                        path,
+                        &self.note_text,
+                        hide,
+                    );
+                    ui.ctx().data_mut(|d| d.insert_temp(id, (key, art.clone())));
+                    art
+                }
+            };
+            if let Some(art) = art {
+                if let Some(tex) = self.textures.get(ui.ctx(), &campaign.folder.join(&art)) {
+                    let size = tex.resolution_vec2();
+                    let wide = path.split('/').any(|p| {
+                        matches!(
+                            tableside_core::layout::canonical_folder(p).as_str(),
+                            "places" | "factions"
+                        )
+                    });
+                    let (max_w, max_h): (f32, f32) = if wide { (560.0, 315.0) } else { (280.0, 320.0) };
+                    let scale = (max_w.min(ui.available_width()) / size.x)
+                        .min(max_h / size.y)
+                        .min(1.0);
+                    let response = ui.add(
+                        egui::Image::new((tex.id(), size * scale))
+                            .corner_radius(4)
+                            .sense(egui::Sense::click()),
+                    );
+                    if self.selected_image.as_deref() == Some(art.as_str()) {
+                        ui.painter().rect_stroke(
+                            response.rect,
+                            4,
+                            egui::Stroke::new(2.0, theme::gold()),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    if response
+                        .on_hover_text("Click to select this image for the players")
+                        .clicked()
+                    {
+                        self.selected_image = Some(art);
+                    }
+                    ui.add_space(8.0);
+                }
+            }
+        }
         let all = segments(&self.note_text);
         let mut inline = markdown::InlineEditor {
             segments: inline_segments(&all),
