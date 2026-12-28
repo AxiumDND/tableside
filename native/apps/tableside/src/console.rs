@@ -312,7 +312,9 @@ impl DmApp {
         }
         self.save_note();
         if self.note_dirty {
-            self.status = "Could not save the open note. Save it before continuing.".into();
+            if !self.file_sync.conflict {
+                self.status = "Could not save the open note. Save it before continuing.".into();
+            }
             return false;
         }
         true

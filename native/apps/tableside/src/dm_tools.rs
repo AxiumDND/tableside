@@ -291,6 +291,7 @@ fn table_headers(ui: &mut egui::Ui, headers: &[&str]) {
 fn grid(ui: &mut egui::Ui, id: &str, headers: &[&str], add: impl FnOnce(&mut egui::Ui)) {
     egui::ScrollArea::horizontal()
         .id_salt((id, "horizontal"))
+        .auto_shrink([true, true])
         .show(ui, |ui| {
             egui::Grid::new(id)
                 .num_columns(headers.len())
@@ -321,7 +322,7 @@ fn combo(
         .map(|(_, text)| text.as_str())
         .unwrap_or("");
     egui::ComboBox::from_id_salt(id)
-        .width(ui.available_width())
+        .width((ui.available_width() - 8.0).max(80.0))
         .selected_text(selected)
         .show_ui(ui, |ui| {
             for (key, text) in options {
@@ -360,11 +361,9 @@ impl DmApp {
     pub(super) fn draw_dm_tool(&mut self, ui: &mut egui::Ui, tool: DmTool) {
         ui.horizontal(|ui| {
             theme::heading(ui, tool.label(), 18.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("Close").clicked() {
-                    self.show_right = false;
-                }
-            });
+            if ui.small_button("Close").clicked() {
+                self.show_right = false;
+            }
         });
         ui.horizontal_wrapped(|ui| {
             if ui.selectable_label(false, "Lookup").clicked() {
@@ -442,7 +441,7 @@ impl DmApp {
                     "Improvised damage",
                     "When a hazard has no printed damage, pick a d10 step.",
                 );
-                let width = (ui.available_width() - 125.0).max(120.0);
+                let width = (ui.available_width() - 150.0).max(120.0);
                 grid(
                     ui,
                     "improvise-damage",
@@ -502,7 +501,7 @@ impl DmApp {
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::TextEdit::singleline(&mut self.dm_tools.feet)
-                            .desired_width((ui.available_width() - 64.0).max(60.0)),
+                            .desired_width((ui.available_width() - 100.0).max(60.0)),
                     )
                     .labelled_by(label.id);
                     for (text, delta) in [("−", -5.0), ("+", 5.0)] {
@@ -690,7 +689,7 @@ impl DmApp {
                             .color(theme::muted()),
                     );
                     egui::ComboBox::from_id_salt("npc-style")
-                        .width(ui.available_width())
+                        .width((ui.available_width() - 8.0).max(80.0))
                         .selected_text(npc.style.label())
                         .show_ui(ui, |ui| {
                             for style in NameStyle::ALL {

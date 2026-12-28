@@ -1244,7 +1244,19 @@ if self.show_right {
                 RightPanel::Music => self.draw_music(ui),
                 RightPanel::Lookup => self.draw_lookup(ui),
                 RightPanel::Settings => self.draw_settings(ui),
-                RightPanel::Tool(tool) => self.draw_dm_tool(ui, tool),
+                RightPanel::Tool(tool) => {
+                    // Keep the resizable rail at the width chosen by the user.
+                    let rect = ui.max_rect();
+                    let mut child = ui.new_child(
+                        egui::UiBuilder::new()
+                            .id_salt("dm-tool-content")
+                            .max_rect(rect)
+                            .layout(egui::Layout::top_down(egui::Align::Min)),
+                    );
+                    child.set_clip_rect(ui.clip_rect().intersect(rect));
+                    self.draw_dm_tool(&mut child, tool);
+                    ui.advance_cursor_after_rect(rect);
+                }
             });
 }
 

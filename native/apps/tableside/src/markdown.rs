@@ -75,6 +75,7 @@ fn unquote(line: &str) -> String {
     rest.strip_prefix(' ').unwrap_or(rest).to_string()
 }
 
+#[cfg(test)]
 fn strip_comments(markdown: &str) -> Vec<String> {
     source_lines(markdown).into_iter().map(|l| l.text).collect()
 }
@@ -181,6 +182,7 @@ impl SourceLine {
     }
 }
 
+#[cfg(test)]
 fn parse(lines: &[String]) -> Vec<Block> {
     let lines: Vec<SourceLine> = lines
         .iter()

@@ -40,6 +40,11 @@ fn extension(path: &str) -> String {
 impl DmApp {
     pub(super) fn record_note_disk(&mut self) {
         self.file_sync.conflict = false;
+        if self.status
+            == "This note changed on disk. Choose which version to keep before saving."
+        {
+            self.status.clear();
+        }
         self.file_sync.baseline = match (&self.campaign, &self.open_path) {
             (Some(campaign), Some(path)) if is_note(path) => Some(Baseline {
                 folder: campaign.folder.clone(),
