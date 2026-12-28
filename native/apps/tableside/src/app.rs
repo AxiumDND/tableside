@@ -1852,5 +1852,7 @@ mod file_preview;
 
 #[path = "table_effects.rs"]
 mod table_effects;
+#[path = "electron_display.rs"]
+pub(super) mod electron_display;
 #[path = "window_state.rs"]
 pub(crate) mod window_state;

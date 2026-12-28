@@ -247,7 +247,41 @@ impl super::DmApp {
             state.monitors = monitors_of!(window);
             update_monitor_details!(state, window);
         }
+        self.adopt_electron_monitor();
         self.display_ui.monitor = self.display_ui.windows.selected_monitor();
+    }
+
+    /// Use Electron's saved TV display until the native app has its own choice.
+    fn adopt_electron_monitor(&mut self) {
+        if self.display_ui.windows.saved_monitor.is_some() {
+            return;
+        }
+        let Some(saved_id) = app_settings(&self.data_dir)
+            .get("playerDisplayId")
+            .and_then(Value::as_f64)
+        else {
+            return;
+        };
+        let displays = super::electron_display::current_displays();
+        let names: Vec<String> = self
+            .display_ui
+            .windows
+            .monitors
+            .iter()
+            .map(|monitor| monitor.name.clone())
+            .collect();
+        let Some(index) =
+            super::electron_display::monitor_index_for_display(saved_id, &displays, &names)
+        else {
+            return;
+        };
+        let monitor = self.display_ui.windows.monitors[index].clone();
+        let saved = SavedMonitor { index, monitor };
+        if let Err(error) = save_setting(&self.data_dir, "nativePlayerMonitor", json!(saved)) {
+            tracing::warn!("Could not save the TV monitor: {error}");
+            return;
+        }
+        self.display_ui.windows.saved_monitor = Some(saved);
     }
 
     pub(super) fn choose_monitor(&mut self, index: usize, ctx: &egui::Context) {
@@ -265,22 +299,28 @@ impl super::DmApp {
     pub(super) fn tick_window_state(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         let now = Instant::now();
         if let Some(window) = frame.winit_window() {
-            let state = &mut self.display_ui.windows;
-            let check = state.monitor_count != self.monitors
-                || state
-                    .monitor_checked
-                    .map(|t| now.duration_since(t) >= Duration::from_secs(1))
-                    .unwrap_or(true);
+            let check = {
+                let state = &self.display_ui.windows;
+                state.monitor_count != self.monitors
+                    || state
+                        .monitor_checked
+                        .map(|t| now.duration_since(t) >= Duration::from_secs(1))
+                        .unwrap_or(true)
+            };
             if check {
-                state.monitor_checked = Some(now);
-                state.monitor_count = self.monitors;
-                let monitors = monitors_of!(window);
-                if monitors != state.monitors {
-                    state.monitors = monitors;
+                {
+                    let state = &mut self.display_ui.windows;
+                    state.monitor_checked = Some(now);
+                    state.monitor_count = self.monitors;
+                    let monitors = monitors_of!(window);
+                    if monitors != state.monitors {
+                        state.monitors = monitors;
+                    }
+                    update_monitor_details!(state, window);
                 }
-                update_monitor_details!(state, window);
-                if state.saved_monitor.is_some() {
-                    self.display_ui.monitor = state.selected_monitor();
+                self.adopt_electron_monitor();
+                if self.display_ui.windows.saved_monitor.is_some() {
+                    self.display_ui.monitor = self.display_ui.windows.selected_monitor();
                 }
             }
 
@@ -593,5 +633,18 @@ mod tests {
         assert_eq!(resolve_monitor(&saved, std::slice::from_ref(&laptop)), None);
         let moved = MonitorInfo { x: -3840, ..tv };
         assert_eq!(resolve_monitor(&saved, &[laptop, moved]), Some(1));
+    }
+
+    #[test]
+    fn electron_display_id_selects_the_matching_monitor_name() {
+        let displays = [crate::app::electron_display::ElectronDisplay {
+            id: 59,
+            name: "HDMI-1".into(),
+        }];
+        let names = ["eDP-1".to_string(), "HDMI-1".to_string()];
+        assert_eq!(
+            crate::app::electron_display::monitor_index_for_display(59.0, &displays, &names),
+            Some(1)
+        );
     }
 }
