@@ -47,4 +47,13 @@ test -f /usr/bin/Tableside
 sudo dpkg --force-depends -i "${dm[0]}"
 test -f /usr/bin/Tableside
 
+for app in Tableside Tableside-Player; do
+  bundle="/usr/lib/$app/ffmpeg"
+  test -x "$bundle/ffmpeg"
+  test -f "$bundle/NOTICE.txt"
+  test -f "$bundle/LGPL-3.0.txt"
+  test -f "$bundle/GPL-3.0.txt"
+  env PATH= "$bundle/ffmpeg" -hide_banner -version > /dev/null
+done
+
 echo "Linux migration integration test passed."

@@ -274,6 +274,40 @@ impl eframe::App for PlayerApp {
                 if ui.button("Check for updates").clicked() {
                     self.start_update_check(true);
                 }
+                let mut beta = update::channel() == tableside_core::update::UpdateChannel::Beta;
+                if ui
+                    .add_enabled(
+                        self.install_rx.is_none(),
+                        egui::Checkbox::new(&mut beta, "Include test (beta) updates"),
+                    )
+                    .on_hover_text("Also offer signed GitHub Pre-releases. Turning this off does not roll you back.")
+                    .changed()
+                {
+                    let channel = if beta {
+                        tableside_core::update::UpdateChannel::Beta
+                    } else {
+                        tableside_core::update::UpdateChannel::Stable
+                    };
+                    match update::save_channel(channel) {
+                        Ok(()) => {
+                            // Discard any check started for the previous channel.
+                            self.update_rx = None;
+                            self.pending_update = None;
+                            self.update_prompt = false;
+                            self.update_status = Some(if beta {
+                                "Test (beta) updates are enabled.".into()
+                            } else {
+                                "Only stable updates are enabled.".into()
+                            });
+                            if update::running_packaged() {
+                                self.start_update_check(true);
+                            }
+                        }
+                        Err(error) => {
+                            self.update_status = Some(format!("Could not save settings: {error}"));
+                        }
+                    }
+                }
             });
             if let Some(error) = &self.error {
                 ui.colored_label(Color32::LIGHT_RED, error);
@@ -447,7 +481,11 @@ impl PlayerApp {
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ui.ctx(), |ui| {
-                ui.label(format!("Tableside Player {} is available.", offer.version));
+                if offer.prerelease {
+                    ui.label(format!("Tableside Player {} is available as a test (beta) update.", offer.version));
+                } else {
+                    ui.label(format!("Tableside Player {} is available.", offer.version));
+                }
                 ui.label("Install the player client from the same release as the DM. Nothing downloads until you press Install.");
                 ui.horizontal(|ui| {
                     if ui.button("Install").clicked() {

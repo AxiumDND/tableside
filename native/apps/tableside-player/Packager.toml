@@ -9,11 +9,15 @@ license-file = "../../../LICENSE"
 icons = ["../../resources/icon.png", "../../resources/icon.ico"]
 out-dir = "dist"
 binaries-dir = "../../target/release"
-before-packaging-command = "cargo build --release -p tableside-player --manifest-path ../../Cargo.toml"
+before-packaging-command = "node ../../ffmpeg/fetch.mjs && cargo build --release -p tableside-player --manifest-path ../../Cargo.toml"
 
 [[binaries]]
 path = "Tableside-Player"
 main = true
+
+[[resources]]
+src = "../../ffmpeg/bundle"
+target = "ffmpeg"
 
 [deb]
 depends = ["libwebkit2gtk-4.1-0", "libgtk-3-0", "libasound2t64 | libasound2"]

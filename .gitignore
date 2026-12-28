@@ -30,3 +30,7 @@ examples/scifi test/
 /native/**/*.AppImage
 /native/**/*.sig
 
+
+/native/ffmpeg/bundle/
+/native/ffmpeg/.cache/
+/native/ffmpeg/.staging-*/

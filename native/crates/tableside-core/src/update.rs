@@ -30,6 +30,7 @@ pub struct NativeRelease {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateOffer {
+    pub prerelease: bool,
     pub version: String,
     pub tag: String,
     pub asset_name: String,
@@ -132,13 +133,57 @@ pub fn signature_asset<'a>(assets: &'a [ReleaseAsset], asset_name: &str) -> Opti
     assets.iter().find(|asset| asset.name == expected)
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum UpdateChannel {
+    #[default]
+    Stable,
+    Beta,
+}
+
+impl UpdateChannel {
+    pub fn parse(value: Option<&str>) -> Self {
+        if value == Some("beta") {
+            Self::Beta
+        } else {
+            Self::Stable
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Beta => "beta",
+        }
+    }
+
+    /// Uses the same settings.json field as the Electron app.
+    pub fn load(data_dir: &std::path::Path) -> Self {
+        let settings = crate::settings::app_settings(data_dir);
+        Self::parse(settings.get("updateChannel").and_then(|v| v.as_str()))
+    }
+
+    pub fn save(self, data_dir: &std::path::Path) -> std::io::Result<()> {
+        crate::settings::save_setting(data_dir, "updateChannel", serde_json::json!(self.as_str()))
+    }
+}
+
 pub fn update_offer(
     release: &NativeRelease,
     app: NativeApp,
     kind: PackageKind,
     current_version: &str,
 ) -> Option<UpdateOffer> {
-    if release.draft || release.prerelease {
+    channel_update_offer(release, app, kind, current_version, UpdateChannel::Stable)
+}
+
+pub fn channel_update_offer(
+    release: &NativeRelease,
+    app: NativeApp,
+    kind: PackageKind,
+    current_version: &str,
+    channel: UpdateChannel,
+) -> Option<UpdateOffer> {
+    if release.draft || (release.prerelease && channel != UpdateChannel::Beta) {
         return None;
     }
     let version = release_version(&release.tag_name);
@@ -148,6 +193,7 @@ pub fn update_offer(
     let asset = pick_asset(&release.assets, app, kind)?;
     let kind = package_kind(&asset.name)?;
     Some(UpdateOffer {
+        prerelease: release.prerelease,
         version,
         tag: release.tag_name.clone(),
         asset_name: asset.name.clone(),
@@ -156,6 +202,39 @@ pub fn update_offer(
         size: asset.size,
         kind,
     })
+}
+
+/// Select the highest published version that has a package for this app and platform.
+pub fn select_beta_release(
+    releases: &[NativeRelease],
+    app: NativeApp,
+    kind: PackageKind,
+) -> Option<&NativeRelease> {
+    let mut best: Option<&NativeRelease> = None;
+    for release in releases {
+        if release.draft || pick_asset(&release.assets, app, kind).is_none() {
+            continue;
+        }
+        let version = release_version(&release.tag_name);
+        let parts: Vec<_> = version.split('.').collect();
+        if parts.len() != 3
+            || parts.iter().any(|p| {
+                p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) || p.parse::<u64>().is_err()
+            })
+        {
+            continue;
+        }
+        match best {
+            Some(current) => {
+                let order = compare_versions(&version, &release_version(&current.tag_name));
+                if order > 0 || (order == 0 && current.prerelease && !release.prerelease) {
+                    best = Some(release);
+                }
+            }
+            None => best = Some(release),
+        }
+    }
+    best
 }
 
 pub fn release_has_native_app(release: &NativeRelease, app: NativeApp) -> bool {
@@ -227,12 +306,120 @@ mod tests {
             false,
         );
         assert!(update_offer(&electron, NativeApp::Player, PackageKind::Nsis, "1.9.0").is_none());
-        let beta = release(
-            "v1.9.1",
-            &["Tableside-Player_1.9.1_x64-setup.exe"],
-            true,
-        );
+        let beta = release("v1.9.1", &["Tableside-Player_1.9.1_x64-setup.exe"], true);
         assert!(update_offer(&beta, NativeApp::Player, PackageKind::Nsis, "1.9.0").is_none());
+    }
+
+    #[test]
+    fn beta_channel_selects_highest_compatible_published_release() {
+        let releases = vec![
+            release(
+                "v1.9.2",
+                &[
+                    "Tableside_1.9.2_amd64.deb",
+                    "Tableside-Player_1.9.2_x64-setup.exe",
+                ],
+                false,
+            ),
+            release(
+                "v1.9.10",
+                &[
+                    "Tableside_1.9.10_amd64.deb",
+                    "Tableside_1.9.10_amd64.deb.sig",
+                ],
+                true,
+            ),
+            release(
+                "v1.9.9",
+                &[
+                    "Tableside_1.9.9_amd64.deb",
+                    "Tableside-Player_1.9.9_x64-setup.exe",
+                ],
+                true,
+            ),
+            release("v2.0.0", &["Tableside-Setup-2.0.0.exe", "latest.yml"], true),
+            release("v3.0.0", &["Tableside_3.0.0_x64-setup.exe"], true),
+            release("invalid", &["Tableside_9.0.0_amd64.deb"], true),
+        ];
+        let mut releases = releases;
+        let mut draft = release("v4.0.0", &["Tableside_4.0.0_amd64.deb"], true);
+        draft.draft = true;
+        releases.push(draft);
+
+        let dm = select_beta_release(&releases, NativeApp::Dm, PackageKind::Deb).unwrap();
+        assert_eq!(dm.tag_name, "v1.9.10");
+        let offer = channel_update_offer(
+            dm,
+            NativeApp::Dm,
+            PackageKind::Deb,
+            "1.9.1",
+            UpdateChannel::Beta,
+        )
+        .unwrap();
+        assert!(offer.prerelease);
+        assert_eq!(
+            offer.signature_url.as_deref(),
+            Some("https://example.test/Tableside_1.9.10_amd64.deb.sig")
+        );
+        assert!(update_offer(dm, NativeApp::Dm, PackageKind::Deb, "1.9.1").is_none());
+        assert!(channel_update_offer(
+            dm,
+            NativeApp::Dm,
+            PackageKind::Deb,
+            "1.9.10",
+            UpdateChannel::Beta
+        )
+        .is_none());
+        assert!(channel_update_offer(
+            &releases[6],
+            NativeApp::Dm,
+            PackageKind::Deb,
+            "1.9.1",
+            UpdateChannel::Beta
+        )
+        .is_none());
+
+        let player = select_beta_release(&releases, NativeApp::Player, PackageKind::Nsis).unwrap();
+        assert_eq!(player.tag_name, "v1.9.9");
+        let unsigned = channel_update_offer(
+            player,
+            NativeApp::Player,
+            PackageKind::Nsis,
+            "1.9.1",
+            UpdateChannel::Beta,
+        )
+        .unwrap();
+        assert!(unsigned.signature_url.is_none());
+
+        releases.push(release("v1.9.11", &["Tableside_1.9.11_amd64.deb"], false));
+        let stable = select_beta_release(&releases, NativeApp::Dm, PackageKind::Deb).unwrap();
+        assert_eq!(stable.tag_name, "v1.9.11");
+        assert!(update_offer(stable, NativeApp::Dm, PackageKind::Deb, "1.9.10").is_some());
+        // Leaving the beta channel never downgrades an installed beta.
+        assert!(update_offer(&releases[0], NativeApp::Dm, PackageKind::Deb, "1.9.10").is_none());
+    }
+
+    #[test]
+    fn update_channel_defaults_to_stable_and_preserves_other_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(UpdateChannel::load(dir.path()), UpdateChannel::Stable);
+        std::fs::write(
+            dir.path().join("settings.json"),
+            r#"{"updateChannel":"beta","theme":"light"}"#,
+        )
+        .unwrap();
+        assert_eq!(UpdateChannel::load(dir.path()), UpdateChannel::Beta);
+        UpdateChannel::Stable.save(dir.path()).unwrap();
+        assert_eq!(UpdateChannel::load(dir.path()), UpdateChannel::Stable);
+        assert_eq!(crate::settings::app_settings(dir.path())["theme"], "light");
+        UpdateChannel::Beta.save(dir.path()).unwrap();
+        assert_eq!(
+            crate::settings::read_electron_settings(dir.path())
+                .update_channel
+                .as_deref(),
+            Some("beta")
+        );
+        assert_eq!(UpdateChannel::parse(Some("unknown")), UpdateChannel::Stable);
     }
 
     #[test]
