@@ -9,16 +9,21 @@ pub struct CrawlBlock {
     pub preface: Option<String>,
 }
 
+fn is_crawl(scene: &crate::scenes::SceneBlock) -> bool {
+    scene.kind == "crawl" || scene.kind == "opening"
+}
+
+fn crawl_from_scene(block: &crate::scenes::SceneBlock) -> CrawlBlock {
+    CrawlBlock {
+        title: block.title.clone(),
+        body: clean_crawl_body(&scene_body(block)),
+        preface: scene_field(block, "preface").or_else(|| scene_field(block, "ago")),
+    }
+}
+
 pub fn extract_crawl(markdown: &str) -> Option<CrawlBlock> {
-    if let Some(block) = extract_scenes(markdown)
-        .into_iter()
-        .find(|scene| scene.kind == "crawl" || scene.kind == "opening")
-    {
-        return Some(CrawlBlock {
-            title: block.title.clone(),
-            body: clean_crawl_body(&scene_body(&block)),
-            preface: scene_field(&block, "preface").or_else(|| scene_field(&block, "ago")),
-        });
+    if let Some(block) = extract_scenes(markdown).iter().find(|scene| is_crawl(scene)) {
+        return Some(crawl_from_scene(block));
     }
     let re = Regex::new(r"(?is)>\s*\[!(?:crawl|opening)\]\s*([^\n]*)\n((?:>.*\n?)*)").ok()?;
     let caps = re.captures(markdown)?;
@@ -81,15 +86,35 @@ pub struct CrawlDetails {
     pub logo: Option<String>,
 }
 
+/// All playable crawls in document order, each with its own presentation fields.
+pub fn extract_crawls(markdown: &str) -> Vec<(CrawlBlock, CrawlDetails)> {
+    let crawls: Vec<_> = extract_scenes(markdown)
+        .into_iter()
+        .filter(is_crawl)
+        .map(|scene| {
+            let block = crawl_from_scene(&scene);
+            (block, details_from_lines(scene.lines))
+        })
+        .collect();
+    if crawls.is_empty() {
+        return extract_crawl(markdown)
+            .map(|block| vec![(block, crawl_details(markdown))])
+            .unwrap_or_default();
+    }
+    crawls
+}
+
 /// Read the opening crawl's presentation fields, including the default opening line.
 pub fn crawl_details(markdown: &str) -> CrawlDetails {
-    let mut lines: Vec<String> = Vec::new();
-    if let Some(block) = extract_scenes(markdown)
+    let lines = extract_scenes(markdown)
         .into_iter()
-        .find(|scene| scene.kind == "crawl" || scene.kind == "opening")
-    {
-        lines = block.lines;
-    }
+        .find(is_crawl)
+        .map(|block| block.lines)
+        .unwrap_or_default();
+    details_from_lines(lines)
+}
+
+fn details_from_lines(lines: Vec<String>) -> CrawlDetails {
     let mut details = CrawlDetails {
         preface: Some(DEFAULT_PREFACE.to_string()),
         ..Default::default()
@@ -109,7 +134,7 @@ pub fn crawl_details(markdown: &str) -> CrawlDetails {
             Some(v.to_string())
         }
     };
-    for line in lines {
+    for line in &lines {
         if let Some((key, value)) = line.split_once(':') {
             match key.trim().to_lowercase().as_str() {
                 "preface" | "ago" => {
@@ -124,7 +149,7 @@ pub fn crawl_details(markdown: &str) -> CrawlDetails {
                     continue;
                 }
                 "end" | "end image" | "finale" => {
-                    details.end = clean(value);
+                    details.end = markdown_image(value).or_else(|| clean(value));
                     continue;
                 }
                 _ => {}
@@ -138,7 +163,42 @@ pub fn crawl_details(markdown: &str) -> CrawlDetails {
             }
         }
     }
+    if details.logo.is_none() {
+        details.logo = markdown_logo(&lines);
+    }
     details
+}
+
+fn markdown_logo(lines: &[String]) -> Option<String> {
+    lines.iter().find_map(|line| {
+        let key = line
+            .split_once(':')
+            .map(|(key, _)| key.trim().to_lowercase())
+            .unwrap_or_default();
+        if matches!(
+            key.as_str(),
+            "end" | "end image" | "finale" | "music" | "crawl music" | "theme" | "preface" | "ago"
+        ) {
+            None
+        } else {
+            markdown_image(line)
+        }
+    })
+}
+
+fn markdown_image(line: &str) -> Option<String> {
+    let start = line.find("![")?;
+    let rest = &line[start + 2..];
+    let mid = rest.find("](")?;
+    let target = &rest[mid + 2..];
+    let end = target.find(')')?;
+    let target = target[..end].trim();
+    let target = if let Some(inner) = target.strip_prefix('<') {
+        inner.split('>').next()?
+    } else {
+        target.split_whitespace().next()?
+    };
+    (!target.is_empty()).then(|| target.to_string())
 }
 
 pub fn crawl_music_delay(preface: Option<&str>) -> i64 {
@@ -174,5 +234,32 @@ mod tests {
         assert_eq!(crawl.title, "The Pale Well");
         assert!(crawl.body.contains("mill wheel"));
         assert_eq!(crawl.preface.as_deref(), Some("Far off, the ridge is quiet."));
+    }
+
+    #[test]
+    fn reads_every_crawl_with_its_own_presentation_fields() {
+        let md = concat!(
+            "[!crawl] First\npreface: none\nmusic: first.mp3\n![[first.png]]\nFirst story.\n[!/crawl]\n",
+            "[!legend] Tale\nA legend.\n[!/legend]\n",
+            "> [!opening] Second\n> preface: Later.\n> music: second.mp3\n> ![[second.png]]\n> end: final.png\n> Second story.\n\n",
+            "Private notes.\n",
+            "<!-- [!crawl] Hidden\nSecret\n[!/crawl] -->\n",
+            "[!crawl] Third\nThird story.\n[!/crawl]\n"
+        );
+        let crawls = extract_crawls(md);
+        assert_eq!(crawls.len(), 3);
+        assert_eq!(crawls[0].0.title, "First");
+        assert_eq!(crawls[0].1.preface, None);
+        assert_eq!(crawls[0].1.music.as_deref(), Some("first.mp3"));
+        assert_eq!(crawls[1].0.title, "Second");
+        assert_eq!(crawls[1].0.body, "Second story.");
+        assert_eq!(crawls[1].1.preface.as_deref(), Some("Later."));
+        assert_eq!(crawls[1].1.music.as_deref(), Some("second.mp3"));
+        assert_eq!(crawls[1].1.logo.as_deref(), Some("second.png"));
+        assert_eq!(crawls[1].1.end.as_deref(), Some("final.png"));
+        assert_eq!(crawls[2].0.title, "Third");
+        assert_eq!(crawls[2].1.music, None);
+        assert_eq!(crawls[2].1.logo, None);
+        assert!(extract_crawls("No scenes here.").is_empty());
     }
 }

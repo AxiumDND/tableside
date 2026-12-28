@@ -3,6 +3,7 @@
 pub mod accounts;
 pub mod artwork;
 pub mod audio;
+pub mod audio_migration;
 pub mod beyond;
 pub mod books;
 pub mod calendar;
@@ -25,6 +26,7 @@ pub mod note_save;
 pub mod paths;
 pub mod player;
 pub mod quick_links;
+pub mod remote_images;
 pub mod scenes;
 pub mod settings;
 pub mod spelling;

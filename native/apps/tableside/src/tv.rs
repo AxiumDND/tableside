@@ -30,7 +30,11 @@ fn local_texture(
     textures: &mut TextureCache,
 ) -> Option<egui::TextureHandle> {
     let folder = folder?;
-    let rel = parse_tabledm_file(src?)?;
+    let src = src?;
+    if let Some(key) = tableside_core::remote_images::register(src) {
+        return textures.get(ui.ctx(), &folder.join(key));
+    }
+    let rel = parse_tabledm_file(src)?;
     textures.get(ui.ctx(), &folder.join(rel))
 }
 
@@ -170,8 +174,58 @@ pub fn draw_tv(
     let rect = ui.max_rect().intersect(ui.clip_rect());
     let mut root = child(ui, rect);
     let ui = &mut root;
-    ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
     let now = now_ms();
+    if let Some(fade) = player.scene_fade {
+        let mut base = player.clone();
+        base.crawl = None;
+        base.clear_scenes();
+        base.dice = None;
+        base.hourglass = None;
+        base.calendar_mark = None;
+        base.show_initiative = false;
+        draw_tv(ui, &base, campaign_folder, textures, video_player);
+
+        let mut layer = child(ui, rect);
+        layer.multiply_opacity(fade.opacity(now));
+        let full_screen = player.legend.is_some()
+            || player.crawl.is_some()
+            || player.gallery.is_some()
+            || player.video.is_some()
+            || player.phone.is_some()
+            || player.hyperspace.is_some();
+        if full_screen {
+            let mut scene = player.clone();
+            scene.scene_fade = None;
+            scene.dice = None;
+            scene.hourglass = None;
+            scene.calendar_mark = None;
+            scene.show_initiative = false;
+            draw_tv(&mut layer, &scene, campaign_folder, textures, video_player);
+        } else {
+            if let Some(handout) = &player.handout {
+                draw_handout(&mut layer, handout, player.image_src.is_none());
+            }
+            if let Some(doom) = &player.box_of_doom {
+                draw_box(&mut layer, doom);
+            }
+        }
+        if let Some(dice) = &player.dice {
+            draw_fading_dice(ui, rect, dice, now);
+        }
+        if let Some(glass) = &player.hourglass {
+            draw_hourglass(ui, glass);
+        }
+        if let Some(mark) = player.calendar_mark {
+            if preview_layer(ui.ctx()).is_some() {
+                crate::calendar_light::draw_on_layer(ui.ctx(), rect, mark, ui.layer_id());
+            } else {
+                crate::calendar_light::draw(ui.ctx(), rect, mark);
+            }
+        }
+        ui.ctx().request_repaint();
+        return;
+    }
+    ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
 
     let scene_open = player.legend.is_some()
         || player.crawl.is_some()
@@ -297,18 +351,7 @@ pub fn draw_tv(
         draw_box(ui, doom);
     }
     if let Some(dice) = &player.dice {
-        let elapsed = now - dice.started_at;
-        let alpha = if elapsed < 800 {
-            (elapsed as f32 / 800.0).clamp(0.0, 1.0)
-        } else if elapsed > 15_000 {
-            (1.0 - (elapsed - 15_000) as f32 / 1200.0).clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
-        let mut layer = child(ui, rect);
-        layer.multiply_opacity(alpha);
-        draw_dice(&mut layer, dice);
-        ui.ctx().request_repaint();
+        draw_fading_dice(ui, rect, dice, now);
     }
     if player.show_initiative
         && !player.initiative.is_empty()
@@ -327,6 +370,26 @@ pub fn draw_tv(
         crate::calendar_light::draw(ui.ctx(), rect, mark);
         }
     }
+}
+
+fn draw_fading_dice(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    dice: &tableside_core::player::DiceThrow,
+    now: i64,
+) {
+    let elapsed = now - dice.started_at;
+    let alpha = if elapsed < 800 {
+        (elapsed as f32 / 800.0).clamp(0.0, 1.0)
+    } else if elapsed > 15_000 {
+        (1.0 - (elapsed - 15_000) as f32 / 1200.0).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    let mut layer = child(ui, rect);
+    layer.multiply_opacity(alpha);
+    draw_dice(&mut layer, dice);
+    ui.ctx().request_repaint();
 }
 
 fn draw_handout(ui: &mut egui::Ui, handout: &tableside_core::handout::PlayerHandout, only: bool) {
@@ -667,7 +730,7 @@ fn draw_legend(ui: &mut egui::Ui, legend: &tableside_core::player::PlayerLegend)
 }
 
 fn legend_colors(look: &str) -> (Color32, Color32, Color32, Color32) {
-    match look.trim().to_ascii_lowercase().as_str() {
+    match tableside_core::scenes::parse_legend_look(look) {
         "embers" => (
             Color32::from_rgb(0x12, 0x0A, 0x06),
             Color32::from_rgb(0x2A, 0x14, 0x08),

@@ -888,7 +888,8 @@ impl Renderer<'_, '_, '_> {
                     }
                     Some(Link::HtmlImage(target)) => {
                         let found = self.campaign.is_some_and(|c| {
-                            tableside_core::wiki::resolve_image(c, self.note_path, &target)
+                            tableside_core::remote_images::register(&target)
+                                .or_else(|| tableside_core::wiki::resolve_image(c, self.note_path, &target))
                                 .or_else(|| resolve_map_image(c, self.note_path, &target))
                                 .or_else(|| resolve_campaign_media(c, &target))
                                 .is_some()
@@ -899,7 +900,9 @@ impl Renderer<'_, '_, '_> {
                     }
                     Some(Link::Embed(target)) => {
                         let image = self.campaign.and_then(|c| {
-                            tableside_core::wiki::resolve_image(c, self.note_path, &target)
+                            tableside_core::remote_images::register(&target).or_else(|| {
+                                tableside_core::wiki::resolve_image(c, self.note_path, &target)
+                            })
                         });
                         if image.is_some() {
                             self.image(ui, &target, 160.0, 160.0);
@@ -972,7 +975,8 @@ impl Renderer<'_, '_, '_> {
             .images
             .entry(name.to_string())
             .or_insert_with(|| {
-                tableside_core::wiki::resolve_image(campaign, from, name)
+                tableside_core::remote_images::register(name)
+                    .or_else(|| tableside_core::wiki::resolve_image(campaign, from, name))
                     .or_else(|| resolve_map_image(campaign, from, name))
                     .or_else(|| resolve_campaign_media(campaign, name))
             })
@@ -1011,7 +1015,16 @@ impl Renderer<'_, '_, '_> {
                 }
                 return;
             }
-            ui.label(egui::RichText::new(rel).color(muted()));
+            if let Some(url) = tableside_core::remote_images::url_for_path(Path::new(&rel)) {
+                let text = if tableside_core::remote_images::failed(&url) {
+                    format!("Could not load image: {url}")
+                } else {
+                    "Loading image…".to_string()
+                };
+                ui.label(egui::RichText::new(text).color(muted()));
+            } else {
+                ui.label(egui::RichText::new(rel).color(muted()));
+            }
         } else {
             ui.label(egui::RichText::new(name).color(muted()));
         }

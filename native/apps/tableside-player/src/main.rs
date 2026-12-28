@@ -1,3 +1,5 @@
+#[path = "../../tableside/src/animation.rs"]
+mod animation;
 mod app;
 mod audio;
 mod beyond;

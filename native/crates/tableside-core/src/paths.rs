@@ -92,6 +92,9 @@ pub fn find_srd_dir() -> Option<PathBuf> {
 }
 
 pub fn tabledm_file_url(relative_path: &str) -> String {
+    if let Some(url) = crate::remote_images::url_for_path(std::path::Path::new(relative_path)) {
+        return url;
+    }
     let encoded = relative_path
         .replace('\\', "/")
         .split('/')

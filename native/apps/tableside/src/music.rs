@@ -313,14 +313,27 @@ impl DmApp {
             .get("lastAmbienceId")
             .and_then(|v| v.as_str())
             .map(str::to_string);
-        let output = value
+        let mut output = value
             .get("outputDeviceId")
             .and_then(|v| v.as_str())
             .unwrap_or("")
             .to_string();
+        let outputs = MixerEngine::output_devices();
+        if let Some(migrated) =
+            tableside_core::audio_migration::migrate(&self.data_dir, &output, &outputs)
+        {
+            output = migrated;
+            if let Err(error) = tableside_core::settings::patch_object(
+                &folder.join("audio.json"),
+                "outputDeviceId",
+                serde_json::json!(output),
+            ) {
+                tracing::warn!("Could not save migrated audio output: {error}");
+            }
+        }
         self.mixer.set_output(&output);
         self.audio_ui.output = output;
-        self.audio_ui.outputs = MixerEngine::output_devices();
+        self.audio_ui.outputs = outputs;
         self.apply_audio_gains();
         self.publish_mixer();
     }
@@ -607,7 +620,7 @@ impl DmApp {
         self.publish_mixer();
     }
 
-    fn end_scene_audio(&mut self) {
+    pub(super) fn end_scene_audio(&mut self) {
         if let Some(scene) = self.audio_ui.scene.take() {
             self.mixer.stop(Layer::Scene);
             self.mixer.stop(Layer::SceneLoop);

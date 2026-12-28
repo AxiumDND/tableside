@@ -14,7 +14,6 @@ use tableside_core::campaign::{
     resolve_note_link, sample_revision, save_combat, write_note, Campaign, CampaignTreeNode,
 };
 use tableside_core::combat::{Combatant, CombatantKind};
-use tableside_core::crawl::extract_crawl;
 use tableside_core::fog::{decode_fog, encode_fog, fog_size_of, paint_fog_disk, DEFAULT_FOG_SIZE};
 use tableside_core::layout::SystemId;
 use tableside_core::layout::{is_image_ext, is_note_ext};
@@ -69,24 +68,43 @@ enum MapTool {
 
 pub struct TextureCache {
     inner: HashMap<PathBuf, egui::TextureHandle>,
+    animations: HashMap<PathBuf, crate::animation::AnimatedTexture>,
 }
 
 impl TextureCache {
     pub(crate) fn new() -> Self {
         Self {
             inner: HashMap::new(),
+            animations: HashMap::new(),
         }
     }
 
     pub fn get(&mut self, ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
         if let Some(tex) = self.inner.get(path) {
+            if let Some(animation) = self.animations.get_mut(path) {
+                if animation.texture.id() == tex.id() {
+                    animation.update(ctx);
+                }
+            }
             return Some(tex.clone());
         }
-        let bytes = fs::read(path).ok()?;
-        let image = tableside_core::images::decode(&bytes).ok()?.to_rgba8();
-        let size = [image.width() as usize, image.height() as usize];
-        let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
-        let tex = ctx.load_texture(path.to_string_lossy(), color, Default::default());
+        let bytes = if let Some(url) = tableside_core::remote_images::url_for_path(path) {
+            let repaint = ctx.clone();
+            let cached = tableside_core::remote_images::cached_or_fetch(&url, move || {
+                repaint.request_repaint();
+                repaint.request_repaint_of(egui::ViewportId::from_hash_of("tableside-tv"));
+            })?;
+            fs::read(cached).ok()?
+        } else {
+            fs::read(path).ok()?
+        };
+        let (tex, animation) =
+            crate::animation::AnimatedTexture::load(ctx, &path.to_string_lossy(), &bytes)?;
+        self.animations
+            .retain(|key, _| key != path && self.inner.contains_key(key));
+        if let Some(animation) = animation {
+            self.animations.insert(path.to_path_buf(), animation);
+        }
         self.inner.insert(path.to_path_buf(), tex.clone());
         Some(tex)
     }
@@ -243,6 +261,7 @@ impl DmApp {
             quick: quick_links::QuickState::default(),
             file_preview: file_preview::FilePreview::default(),
         };
+        app.init_window_state(cc);
         app.restore_or_open_sample();
         app.tick_file_sync(&cc.egui_ctx);
         app.init_console(&cc.egui_ctx);
@@ -895,12 +914,13 @@ impl DmApp {
 
 impl eframe::App for DmApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.flush_window_state();
         if !self.file_sync.allow_close {
             self.save_before_leaving();
         }
     }
 
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         #[cfg(target_os = "linux")]
         while gtk::events_pending() {
             gtk::main_iteration_do(false);
@@ -935,6 +955,7 @@ impl eframe::App for DmApp {
         self.tick_file_sync(ctx);
         self.poll_updates();
         self.tick_display();
+        self.tick_window_state(ctx, frame);
         self.sync_file_preview();
         self.sync_quick_calendar(ctx);
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
@@ -1311,7 +1332,7 @@ if self.show_left {
                                     )
                                     .clicked()
                                 {
-                                    self.display_ui.monitor = Some(monitor);
+                                    self.choose_monitor(monitor, ui.ctx());
                                     self.show_tv = true;
                                     ui.close();
                                 }
@@ -1426,9 +1447,25 @@ if self.show_right {
                     self.editor = note_editor::EditorState::default();
                     self.editing = true;
                 }
-                    if extract_crawl(&self.note_text).is_some() && ui.button("Play crawl").clicked()
-                    {
-                    self.play_crawl();
+                let crawls = tableside_core::crawl::extract_crawls(&self.note_text);
+                if crawls.len() == 1 {
+                    if ui.button("Play crawl").clicked() {
+                        self.play_crawl();
+                    }
+                } else if crawls.len() > 1 {
+                    ui.menu_button("Play crawl", |ui| {
+                        for (index, (crawl, _)) in crawls.iter().enumerate() {
+                            let label = if crawl.title.is_empty() {
+                                format!("Crawl {}", index + 1)
+                            } else {
+                                crawl.title.clone()
+                            };
+                            if ui.push_id(("play-crawl", index), |ui| ui.button(label)).inner.clicked() {
+                                self.play_crawl_at(index);
+                                ui.close();
+                            }
+                        }
+                    });
                 }
                 let scenes = extract_scenes(&self.note_text);
                 for kind in ["legend", "gallery", "video", "phone", "hyperspace"] {
@@ -1669,6 +1706,9 @@ fn draw_markdown(
 }
 
 fn display_file_name(path: &str) -> String {
+    if let Some(url) = tableside_core::remote_images::url_for_path(Path::new(path)) {
+        return url;
+    }
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     let stem = name
         .strip_suffix(".md")
@@ -1767,3 +1807,5 @@ mod file_preview;
 
 #[path = "table_effects.rs"]
 mod table_effects;
+#[path = "window_state.rs"]
+pub(crate) mod window_state;

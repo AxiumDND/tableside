@@ -802,6 +802,9 @@ async fn serve_allowed(handle: &HostHandle, headers: &HeaderMap, kind: Allowed) 
                 let folder = inner.campaign_folder.as_ref();
                 folder.and_then(|folder| {
                     let src = scene_image(&inner.player)?;
+                    if let Some(url) = tableside_core::remote_images::parse(src) {
+                        return tableside_core::remote_images::cached_or_fetch(&url, || {});
+                    }
                     let rel = parse_tabledm_file(src)?;
                     resolve_campaign_file(folder, &rel)
                 })
@@ -1095,6 +1098,13 @@ fn snapshot_for(inner: &HostInner, account: &StoredAccount) -> VttTableSnapshot 
     }
     snapshot.hourglass = player.hourglass.clone();
     snapshot.calendar_mark = player.calendar_mark;
+    if let Some(fade) = snapshot.scene_fade.as_mut() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        fade.elapsed_ms = Some(now.saturating_sub(fade.started_at).max(0));
+    }
     let elapsed = inner.mixer_updated.elapsed().as_millis() as u64;
     if !snapshot.mixer.music_paused {
         if let Some(music) = snapshot.mixer.music.as_mut() {
@@ -1141,6 +1151,7 @@ fn base_snapshot_for(inner: &HostInner, account: &StoredAccount) -> VttTableSnap
         scene: None,
         hourglass: None,
         calendar_mark: None,
+        scene_fade: inner.player.scene_fade,
         app_version: APP_VERSION.into(),
         protocol_version: PROTOCOL_VERSION,
     };
@@ -1346,6 +1357,9 @@ fn picture_url(src: &str) -> String {
 fn picture_path(inner: &HostInner) -> Option<PathBuf> {
     let folder = inner.campaign_folder.as_ref()?;
     let src = inner.player.image_src.as_deref()?;
+    if let Some(url) = tableside_core::remote_images::parse(src) {
+        return tableside_core::remote_images::cached_or_fetch(&url, || {});
+    }
     let rel = parse_tabledm_file(src)?;
     resolve_campaign_file(folder, &rel)
 }
