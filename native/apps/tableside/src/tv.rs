@@ -240,6 +240,9 @@ pub fn draw_tv(
     if let Some(glass) = &player.hourglass {
         draw_hourglass(ui, glass);
     }
+    if let Some(mark) = player.calendar_mark {
+        crate::calendar_light::draw(ui.ctx(), rect, mark);
+    }
 }
 
 fn draw_handout(ui: &mut egui::Ui, handout: &tableside_core::handout::PlayerHandout, only: bool) {

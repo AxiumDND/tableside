@@ -2028,6 +2028,12 @@ impl DmApp {
 
         let typing = ctx.text_edit_focused();
         if pressed(Key::Escape) {
+            if self.quick.settings.is_some() {
+                if !egui::Popup::is_any_open(ctx) {
+                    self.quick.settings = None;
+                }
+                return;
+            }
             if egui::Popup::is_any_open(ctx)
                 || (self.editing
                     && self.map_data.is_none()

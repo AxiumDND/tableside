@@ -193,6 +193,8 @@ pub struct VttTableSnapshot {
     pub protocol_version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hourglass: Option<crate::player::PlayerHourglass>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calendar_mark: Option<crate::calendar::PlayerCalendarMark>,
 }
 
 /// Non-dice presentation shared with the downloadable player client.

@@ -987,6 +987,7 @@ fn snapshot_for(inner: &HostInner, account: &StoredAccount) -> VttTableSnapshot 
         snapshot.scene = Some(scene);
     }
     snapshot.hourglass = player.hourglass.clone();
+    snapshot.calendar_mark = player.calendar_mark;
     let elapsed = inner.mixer_updated.elapsed().as_millis() as u64;
     if !snapshot.mixer.music_paused {
         if let Some(music) = snapshot.mixer.music.as_mut() {
@@ -1032,6 +1033,7 @@ fn base_snapshot_for(inner: &HostInner, account: &StoredAccount) -> VttTableSnap
         gallery: inner.player.gallery.clone(),
         scene: None,
         hourglass: None,
+        calendar_mark: None,
         app_version: APP_VERSION.into(),
         protocol_version: PROTOCOL_VERSION,
     };

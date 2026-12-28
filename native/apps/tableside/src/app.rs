@@ -155,6 +155,7 @@ pub struct DmApp {
     combat_ui: combat_panel::CombatUi,
     file_sync: file_sync::FileSync,
     dm_tools: dm_tools::ToolsState,
+    quick: quick_links::QuickState,
 }
 
 impl DmApp {
@@ -238,6 +239,7 @@ impl DmApp {
             combat_ui: combat_panel::CombatUi::default(),
             file_sync: file_sync::FileSync::default(),
             dm_tools: dm_tools::ToolsState::default(),
+            quick: quick_links::QuickState::default(),
         };
         app.restore_or_open_sample();
         app.tick_file_sync(&cc.egui_ctx);
@@ -635,6 +637,7 @@ impl DmApp {
                 state.initiative_round = player.initiative_round;
                 state.hourglass = player.hourglass.clone();
                 state.image_pad_pct = player.image_pad_pct;
+                state.calendar_mark = player.calendar_mark;
                 *player = state;
                 drop(player);
                 self.shown_map = Some(path.clone());
@@ -845,6 +848,7 @@ impl eframe::App for DmApp {
         self.tick_file_sync(ctx);
         self.poll_updates();
         self.tick_display();
+        self.sync_quick_calendar(ctx);
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
     }
 
@@ -1089,6 +1093,7 @@ impl eframe::App for DmApp {
                 ui.label(egui::RichText::new(&self.status).small().color(theme::muted()));
             }
         });
+        self.draw_quick_links(ui);
         self.draw_update_prompt(&ctx);
         self.draw_console_dialogs(&ctx);
         self.draw_close_failure(&ctx);
@@ -1590,3 +1595,9 @@ mod music;
 
 #[path = "display.rs"]
 pub(crate) mod display;
+
+#[path = "quick_links.rs"]
+mod quick_links;
+
+#[path = "dm_tools.rs"]
+mod dm_tools;
