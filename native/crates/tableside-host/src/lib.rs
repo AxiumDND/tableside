@@ -63,6 +63,7 @@ struct HostInner {
     shutdown: Option<oneshot::Sender<()>>,
     live_map: Option<LiveMap>,
     live_override: Option<LiveMap>,
+    remote_moves: Vec<(String, String, f32, f32)>,
     map_aspect: f32,
 }
 
@@ -111,6 +112,7 @@ impl HostHandle {
                 shutdown: None,
                 live_map: None,
                 live_override: None,
+                remote_moves: Vec::new(),
                 map_aspect: 1.0,
             })),
         }
@@ -131,15 +133,21 @@ impl HostHandle {
 
     pub fn set_live_map(&self, path: String, data: MapNoteData) {
         let mut inner = self.inner.lock();
-        let image_path = inner.campaign.as_ref().and_then(|campaign| {
-            resolve_map_image(campaign, &path, &data.image)
-        });
+        let image_path = inner
+            .campaign
+            .as_ref()
+            .and_then(|campaign| resolve_map_image(campaign, &path, &data.image));
         inner.live_override = Some(LiveMap {
             path,
             data,
             image_path,
         });
         refresh_live_map(&mut inner);
+    }
+
+    /// Token moves made by remote players since the DM console last checked.
+    pub fn take_remote_moves(&self) -> Vec<(String, String, f32, f32)> {
+        std::mem::take(&mut self.inner.lock().remote_moves)
     }
 
     pub fn set_mixer(&self, mixer: MixerSnapshot, files: HashMap<String, PathBuf>) {
@@ -345,9 +353,9 @@ fn json_error(status: StatusCode, error: &str) -> Response {
 
 fn cookie_header(token: Option<&str>) -> HeaderValue {
     let value = match token {
-        Some(token) => format!(
-            "{VTT_SESSION_COOKIE}={token}; HttpOnly; Secure; SameSite=Lax; Path=/"
-        ),
+        Some(token) => {
+            format!("{VTT_SESSION_COOKIE}={token}; HttpOnly; Secure; SameSite=Lax; Path=/")
+        }
         None => format!("{VTT_SESSION_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0"),
     };
     HeaderValue::from_str(&value).unwrap_or_else(|_| HeaderValue::from_static(""))
@@ -406,7 +414,8 @@ async fn gate(State(handle): State<HostHandle>, Query(query): Query<GateQuery>) 
     if !inner.sharing {
         return json_error(StatusCode::FORBIDDEN, "The DM has not opened the table.");
     }
-    Json(json!({ "ok": true, "appVersion": APP_VERSION, "protocolVersion": PROTOCOL_VERSION })).into_response()
+    Json(json!({ "ok": true, "appVersion": APP_VERSION, "protocolVersion": PROTOCOL_VERSION }))
+        .into_response()
 }
 
 #[derive(Deserialize)]
@@ -499,7 +508,10 @@ async fn login(State(handle): State<HostHandle>, Json(body): Json<LoginBody>) ->
     }
 }
 
-async fn reset_password(State(handle): State<HostHandle>, Json(body): Json<RegisterBody>) -> Response {
+async fn reset_password(
+    State(handle): State<HostHandle>,
+    Json(body): Json<RegisterBody>,
+) -> Response {
     let mut inner = handle.inner.lock();
     if !inner.sharing {
         return json_error(StatusCode::FORBIDDEN, "The DM has not opened the table.");
@@ -551,7 +563,10 @@ async fn me(State(handle): State<HostHandle>, headers: HeaderMap) -> Response {
         return json_error(StatusCode::FORBIDDEN, "The DM has not opened the table.");
     }
     let Some(account) = session_account(&mut inner, &headers) else {
-        return json_error(StatusCode::UNAUTHORIZED, "Sign in with your username and password.");
+        return json_error(
+            StatusCode::UNAUTHORIZED,
+            "Sign in with your username and password.",
+        );
     };
     Json(VttPlayerSession {
         username: account.username,
@@ -576,10 +591,14 @@ async fn rename(
         return json_error(StatusCode::FORBIDDEN, "The DM has not opened the table.");
     }
     let Some(account) = session_account(&mut inner, &headers) else {
-        return json_error(StatusCode::UNAUTHORIZED, "Sign in with your username and password.");
+        return json_error(
+            StatusCode::UNAUTHORIZED,
+            "Sign in with your username and password.",
+        );
     };
     if let Some(account) = find_account_by_id_mut(&mut inner.file, &account.id) {
-        if let Err(error) = accounts::set_character_name(account, body.character_name.as_deref().unwrap_or(""))
+        if let Err(error) =
+            accounts::set_character_name(account, body.character_name.as_deref().unwrap_or(""))
         {
             return json_error(StatusCode::BAD_REQUEST, &error);
         }
@@ -590,7 +609,10 @@ async fn rename(
         let _ = inner.store.save(&inner.file);
         return Json(session).into_response();
     }
-    json_error(StatusCode::UNAUTHORIZED, "Sign in with your username and password.")
+    json_error(
+        StatusCode::UNAUTHORIZED,
+        "Sign in with your username and password.",
+    )
 }
 
 async fn seats(State(handle): State<HostHandle>, headers: HeaderMap) -> Response {
@@ -599,7 +621,10 @@ async fn seats(State(handle): State<HostHandle>, headers: HeaderMap) -> Response
         return json_error(StatusCode::FORBIDDEN, "The DM has not opened the table.");
     }
     if session_account(&mut inner, &headers).is_none() {
-        return json_error(StatusCode::UNAUTHORIZED, "Sign in with your username and password.");
+        return json_error(
+            StatusCode::UNAUTHORIZED,
+            "Sign in with your username and password.",
+        );
     }
     let seats: Vec<Value> = inner
         .file
@@ -617,7 +642,10 @@ async fn table(State(handle): State<HostHandle>, headers: HeaderMap) -> Response
         return json_error(StatusCode::FORBIDDEN, "The DM has not opened the table.");
     }
     let Some(account) = session_account(&mut inner, &headers) else {
-        return json_error(StatusCode::UNAUTHORIZED, "Sign in with your username and password.");
+        return json_error(
+            StatusCode::UNAUTHORIZED,
+            "Sign in with your username and password.",
+        );
     };
     refresh_live_map(&mut inner);
     Json(snapshot_for(&inner, &account)).into_response()
@@ -656,7 +684,10 @@ async fn serve_allowed(handle: &HostHandle, headers: &HeaderMap, kind: Allowed) 
             return json_error(StatusCode::FORBIDDEN, "The DM has not opened the table.");
         }
         if session_account(&mut inner, headers).is_none() {
-            return json_error(StatusCode::UNAUTHORIZED, "Sign in with your username and password.");
+            return json_error(
+                StatusCode::UNAUTHORIZED,
+                "Sign in with your username and password.",
+            );
         }
         match kind {
             Allowed::Picture => picture_path(&inner),
@@ -674,7 +705,12 @@ async fn serve_allowed(handle: &HostHandle, headers: &HeaderMap, kind: Allowed) 
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, mime)
                 .body(Body::from(bytes))
-                .unwrap_or_else(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "Could not send that file."))
+                .unwrap_or_else(|_| {
+                    json_error(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Could not send that file.",
+                    )
+                })
         }
         Err(_) => json_error(StatusCode::NOT_FOUND, "Not found."),
     }
@@ -702,7 +738,10 @@ async fn token_move(
         return json_error(StatusCode::FORBIDDEN, "The DM has not opened the table.");
     }
     let Some(account) = session_account(&mut inner, &headers) else {
-        return json_error(StatusCode::UNAUTHORIZED, "Sign in with your username and password.");
+        return json_error(
+            StatusCode::UNAUTHORIZED,
+            "Sign in with your username and password.",
+        );
     };
     match apply_token_move(&mut inner, &account, &parsed.0, parsed.1, parsed.2) {
         Ok(snapshot) => Json(snapshot).into_response(),
@@ -716,7 +755,10 @@ async fn forbidden_player_action(State(handle): State<HostHandle>, headers: Head
         return json_error(StatusCode::FORBIDDEN, "The DM has not opened the table.");
     }
     if session_account(&mut inner, &headers).is_none() {
-        return json_error(StatusCode::UNAUTHORIZED, "Sign in with your username and password.");
+        return json_error(
+            StatusCode::UNAUTHORIZED,
+            "Sign in with your username and password.",
+        );
     }
     json_error(
         StatusCode::FORBIDDEN,
@@ -735,7 +777,9 @@ async fn download_page_code(AxumPath(code): AxumPath<String>) -> Html<String> {
 fn download_html(code: Option<&str>) -> String {
     let link = code
         .map(|code| format!("Paste this table link into Tableside Player: <code>/t/{code}</code>"))
-        .unwrap_or_else(|| "Ask the DM for the table link, then paste it into Tableside Player.".into());
+        .unwrap_or_else(|| {
+            "Ask the DM for the table link, then paste it into Tableside Player.".into()
+        });
     format!(
         r#"<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Tableside Player</title>
@@ -946,8 +990,16 @@ fn snapshot_for(inner: &HostInner, account: &StoredAccount) -> VttTableSnapshot 
             .as_ref()
             .map(|map| map.data.token_scale)
             .unwrap_or(0.05);
-        snapshot.grid_x = inner.live_map.as_ref().map(|map| map.data.grid_x).unwrap_or(0.0);
-        snapshot.grid_y = inner.live_map.as_ref().map(|map| map.data.grid_y).unwrap_or(0.0);
+        snapshot.grid_x = inner
+            .live_map
+            .as_ref()
+            .map(|map| map.data.grid_x)
+            .unwrap_or(0.0);
+        snapshot.grid_y = inner
+            .live_map
+            .as_ref()
+            .map(|map| map.data.grid_y)
+            .unwrap_or(0.0);
         snapshot.tokens = view
             .tokens
             .iter()
@@ -1065,9 +1117,16 @@ fn apply_token_move(
         .iter()
         .find(|token| token.id == token_id)
         .cloned()
-        .ok_or((StatusCode::NOT_FOUND, "That token is not on this map.".into()))?;
-    let markdown = read_note(&folder, &live.path)
-        .map_err(|_| (StatusCode::NOT_FOUND, "That token is not on this map.".into()))?;
+        .ok_or((
+            StatusCode::NOT_FOUND,
+            "That token is not on this map.".into(),
+        ))?;
+    let markdown = read_note(&folder, &live.path).map_err(|_| {
+        (
+            StatusCode::NOT_FOUND,
+            "That token is not on this map.".into(),
+        )
+    })?;
     let (sx, sy) = snap_token_point(
         x,
         y,
@@ -1085,8 +1144,12 @@ fn apply_token_move(
         }
     }
     let next_markdown = replace_map_fence(&markdown, &next);
-    write_note(&folder, &live.path, &next_markdown)
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Could not save that move.".into()))?;
+    write_note(&folder, &live.path, &next_markdown).map_err(|_| {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Could not save that move.".into(),
+        )
+    })?;
     if let Some(view) = inner.player.map_view.as_mut() {
         for item in &mut view.tokens {
             if item.id == token.id {
@@ -1095,6 +1158,9 @@ fn apply_token_move(
             }
         }
     }
+    inner
+        .remote_moves
+        .push((live.path.clone(), token.id.clone(), sx, sy));
     inner.live_map = Some(LiveMap {
         path: live.path.clone(),
         data: next.clone(),
@@ -1174,14 +1240,12 @@ pub fn show_map_data(
             size: token_diameter(data.token_scale, token.space),
             label: token.label.clone(),
             kind: token.kind.as_str().to_string(),
-            image_src: if token.image.is_empty() {
-                None
-            } else {
-                resolve_map_image(campaign, note_path, &token.image).map(|rel| tabledm_file_url(&rel))
-            },
+            image_src: tableside_core::map::token_portrait(campaign, note_path, token)
+                .map(|rel| tabledm_file_url(&rel)),
         })
         .collect();
-    let pins = if tableside_core::map::MapKind::is_battle(data.kind) && data.show_pins != Some(true) {
+    let pins = if tableside_core::map::MapKind::is_battle(data.kind) && data.show_pins != Some(true)
+    {
         Vec::new()
     } else {
         data.pins
@@ -1225,8 +1289,13 @@ mod tests {
         let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../examples/greystead");
         let campaign = load_campaign(&folder).unwrap();
         let markdown = read_note(&folder, "Maps/Pale Well Caves.md").unwrap();
-        let state = show_map_state(&campaign, "Maps/Pale Well Caves.md", &markdown, (1.0, 0.5, 0.5))
-            .expect("map should resolve");
+        let state = show_map_state(
+            &campaign,
+            "Maps/Pale Well Caves.md",
+            &markdown,
+            (1.0, 0.5, 0.5),
+        )
+        .expect("map should resolve");
         assert!(state.image_src.unwrap().contains("Pale"));
         assert!(state.map_view.is_some());
     }
@@ -1248,7 +1317,8 @@ mod tests {
             image: String::new(),
             combatant_id: None,
         });
-        let state = show_map_data(&campaign, "Maps/Pale Well Caves.md", &data, (1.0, 0.5, 0.5)).unwrap();
+        let state =
+            show_map_data(&campaign, "Maps/Pale Well Caves.md", &data, (1.0, 0.5, 0.5)).unwrap();
         let tokens = state.map_view.unwrap().tokens;
         assert_eq!(tokens.len(), 1);
         assert_eq!(tokens[0].label, "Bren Oak");
@@ -1301,7 +1371,11 @@ mod tests {
             .send()
             .await
             .unwrap();
-        assert!(register.status().is_success(), "{}", register.text().await.unwrap());
+        assert!(
+            register.status().is_success(),
+            "{}",
+            register.text().await.unwrap()
+        );
         let table: VttTableSnapshot = client
             .get(format!("{origin}/api/table"))
             .send()
@@ -1323,4 +1397,3 @@ mod tests {
         host.stop().await;
     }
 }
-
