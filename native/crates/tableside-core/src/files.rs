@@ -177,7 +177,12 @@ pub fn layout_folder(root: &Path, canonical: &str, fallback: &str) -> String {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         names.sort();
-        if let Some(name) = names.into_iter().find(|n| canonical_folder(n) == canonical) {
+        // Prefer the standard folder when a legacy alias also exists.
+        names.sort_by_key(|n| canonical_folder(n) != canonical);
+        if let Some(name) = names
+            .into_iter()
+            .find(|n| crate::layout::folder_matches_canonical(n, canonical))
+        {
             return name;
         }
     }
@@ -237,21 +242,29 @@ pub const TEMPLATES: [(&str, &str); 13] = [
 ];
 
 pub fn folder_kind(path: &str) -> Option<String> {
-    path.split('/').map(canonical_folder).find(|k| {
-        matches!(
-            k.as_str(),
-            "party"
-                | "npcs"
-                | "bestiary"
-                | "spells"
-                | "gear"
-                | "sessions"
-                | "maps"
-                | "places"
-                | "factions"
-                | "audio"
-        )
-    })
+    path.split('/')
+        .map(|p| {
+            if crate::layout::folder_matches_canonical(p, "gear") {
+                "gear".to_string()
+            } else {
+                canonical_folder(p)
+            }
+        })
+        .find(|k| {
+            matches!(
+                k.as_str(),
+                "party"
+                    | "npcs"
+                    | "bestiary"
+                    | "spells"
+                    | "gear"
+                    | "sessions"
+                    | "maps"
+                    | "places"
+                    | "factions"
+                    | "audio"
+            )
+        })
 }
 
 pub fn templates_for_folder(folder: &str) -> Vec<(&'static str, &'static str)> {
@@ -635,6 +648,15 @@ pub struct NewNote<'a> {
 }
 
 pub fn create_note(campaign: &Campaign, options: NewNote<'_>) -> Result<String> {
+    create_note_with_shop(campaign, options, None)
+}
+
+/// Create a note, optionally choosing the type of a new D&D shop independently of its artwork.
+pub fn create_note_with_shop(
+    campaign: &Campaign,
+    options: NewNote<'_>,
+    shop_type: Option<&str>,
+) -> Result<String> {
     let root = &campaign.folder;
     if options.name.trim().is_empty() {
         return Err(error("Enter a name for the note"));
@@ -737,6 +759,16 @@ pub fn create_note(campaign: &Campaign, options: NewNote<'_>) -> Result<String> 
                 body = mark_bundled(&body, "bundled-srd");
             }
         }
+    }
+    if template == "map" && matches!(options.map_kind, "region" | "world") {
+        body = set_map_field(&body, "kind", options.map_kind);
+    }
+    if template == "shop" && campaign.system == SystemId::Dnd5e {
+        let chosen = shop_type.filter(|s| !s.trim().is_empty()).or(match &art {
+            ArtChoice::Stock(id) => Some(id.as_str()),
+            _ => None,
+        });
+        body = crate::shop::initialize(&body, &title, chosen, &mut || rand::random::<f64>());
     }
     if template == "map" && matches!(options.map_kind, "region" | "world") {
         body = set_map_field(&body, "kind", options.map_kind);
@@ -1453,6 +1485,110 @@ mod tests {
         assert!(fs::read_to_string(dir.path().join(map))
             .unwrap()
             .contains("kind: region"));
+    }
+
+    #[test]
+    fn creates_dnd_shops_with_selected_type_stock_and_services() {
+        let (dir, mut campaign) = campaign();
+        fn options<'a>(name: &'a str, art: ArtChoice) -> NewNote<'a> {
+            NewNote {
+                folder: "Places",
+                name,
+                template: "shop",
+                art,
+                map_kind: "",
+                hide_bundled: true,
+            }
+        }
+        let other = create_note(&campaign, options("Other system", ArtChoice::None)).unwrap();
+        let other = fs::read_to_string(dir.path().join(other)).unwrap();
+        assert!(other.contains("## Wares"));
+
+        campaign.system = SystemId::Dnd5e;
+        let mut checked = 0;
+        for cat in crate::shop::catalogs() {
+            let name = format!("Shop {checked}");
+            let path =
+                create_note_with_shop(&campaign, options(&name, ArtChoice::None), Some(&cat.id))
+                    .unwrap();
+            let text = fs::read_to_string(dir.path().join(path)).unwrap();
+            assert_eq!(
+                crate::shop::shop_type(&text).as_deref(),
+                Some(cat.title.as_str())
+            );
+            let shops = crate::shop::shops(&text);
+            let stock = crate::shop::parse_stock(&text, &shops[0]);
+            assert!(!stock.is_empty(), "{text}");
+            assert!(stock.iter().all(|s| s.name != "Item Name"), "{text}");
+            assert!(!text.contains("What they will / will not do"), "{text}");
+            assert!(text.contains(&cat.tagline), "{text}");
+            assert!(text.contains("Real inventory"), "{text}");
+            checked += 1;
+        }
+        assert!(checked > 1);
+
+        let stock = create_note(
+            &campaign,
+            options("Stock choice", ArtChoice::Stock("Forge".into())),
+        )
+        .unwrap();
+        let text = fs::read_to_string(dir.path().join(stock)).unwrap();
+        assert_eq!(
+            crate::shop::shop_type(&text).unwrap(),
+            crate::shop::catalog("Forge").title
+        );
+
+        for (name, expected) in [("Forge", "Forge"), ("Unnamed business", "General Store")] {
+            let path = create_note(&campaign, options(name, ArtChoice::None)).unwrap();
+            let text = fs::read_to_string(dir.path().join(path)).unwrap();
+            assert_eq!(
+                crate::shop::shop_type(&text).unwrap(),
+                crate::shop::catalog(expected).title
+            );
+        }
+        let custom = crate::shop::initialize(
+            "# Shop\n\n[!shop]\n[!/shop]\n",
+            "Shop",
+            Some("Forge"),
+            &mut || 0.5,
+        );
+        assert_eq!(
+            crate::shop::shop_type(&custom).unwrap(),
+            crate::shop::catalog("Forge").title
+        );
+    }
+
+    #[test]
+    fn reuses_legacy_root_gear_folders() {
+        for legacy in ["Equipment", "Magic Items", "Magic Item"] {
+            let dir = tempfile::tempdir().unwrap();
+            fs::create_dir(dir.path().join(legacy)).unwrap();
+            fs::write(dir.path().join(legacy).join("Rope.md"), "# Rope\n").unwrap();
+            prepare_campaign(dir.path(), Some((SystemId::Dnd5e, "classic", "Old"))).unwrap();
+            assert!(!dir.path().join("Gear").exists());
+            assert_eq!(layout_folder(dir.path(), "gear", "Gear"), legacy);
+            assert_eq!(folder_kind(legacy).as_deref(), Some("gear"));
+            assert!(templates_for_folder(legacy)
+                .iter()
+                .any(|(id, _)| *id == "gear"));
+            assert!(dir.path().join(legacy).join("Rope.md").is_file());
+
+            let campaign = load_campaign(dir.path()).unwrap();
+            let (saved, _) = save_lookup(
+                &campaign,
+                "gear",
+                Some("Weapons"),
+                "Sword",
+                "# Sword",
+                "",
+                true,
+            )
+            .unwrap();
+            assert_eq!(saved, format!("{legacy}/Weapons/Sword.md"));
+
+            fs::create_dir(dir.path().join("Gear")).unwrap();
+            assert_eq!(layout_folder(dir.path(), "gear", "Gear"), "Gear");
+        }
     }
 
     #[test]

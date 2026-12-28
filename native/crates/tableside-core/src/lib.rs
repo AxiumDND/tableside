@@ -27,6 +27,7 @@ pub mod paths;
 pub mod player;
 pub mod quick_links;
 pub mod remote_images;
+pub mod scene_edit;
 pub mod scenes;
 pub mod settings;
 pub mod spelling;

@@ -768,6 +768,54 @@ fn unique(rows: Vec<Offer>) -> Vec<Offer> {
         .collect()
 }
 
+pub fn catalogs() -> &'static [Catalog] {
+    &data().catalogs
+}
+
+/// Save the chosen shop type and generate the initial stock and services.
+pub fn initialize(
+    markdown: &str,
+    title: &str,
+    chosen: Option<&str>,
+    random: &mut dyn FnMut() -> f64,
+) -> String {
+    let kind = chosen
+        .filter(|c| !c.trim().is_empty())
+        .map(str::to_string)
+        .or_else(|| match_art(title).map(str::to_string))
+        .unwrap_or_else(|| "General Store".into());
+    let mut initial = markdown.to_string();
+    let cat = catalog(&kind);
+    let type_re = re(r"(?i)(\|\s*\*\*Type\*\*\s*\|\s*)([^|]*)(\|)");
+    if let Some(c) = type_re.captures(&initial) {
+        let value = c.get(2).unwrap();
+        initial.replace_range(value.start()..value.end(), &format!("{} ", cat.title));
+    } else {
+        // Custom templates may omit the type row.
+        let nl = note_cards::newline(&initial);
+        let row = format!("| | |{nl}|---|---|{nl}| **Type** | {} |{nl}", cat.title);
+        let cards = note_cards::callouts(&initial);
+        if let Some(card) = cards.iter().find(|c| c.kind == "shop") {
+            let offsets = line_offsets(&initial);
+            let at = offsets[(card.start + 1).min(offsets.len() - 1)];
+            let prefix = "> ".repeat(card.body_quotes);
+            let row = row
+                .split_inclusive('\n')
+                .map(|l| format!("{prefix}{l}"))
+                .collect::<String>();
+            let separator = if at > 0 && !initial[..at].ends_with('\n') {
+                nl
+            } else {
+                ""
+            };
+            initial.insert_str(at, &format!("{separator}{row}"));
+        } else {
+            initial = format!("{}{nl}{nl}{row}", initial.trim_end());
+        }
+    }
+    generate(&initial, 0, &kind, random).unwrap_or(initial)
+}
+
 pub fn reroll(
     markdown: &str,
     index: usize,
@@ -779,7 +827,18 @@ pub fn reroll(
     let kind = shop_type(scope)
         .or_else(|| match_art(crate::wiki::stem(path)).map(str::to_string))
         .unwrap_or_else(|| "General Store".into());
-    let cat = catalog(&kind);
+    generate(markdown, index, &kind, random)
+}
+
+fn generate(
+    markdown: &str,
+    index: usize,
+    kind: &str,
+    random: &mut dyn FnMut() -> f64,
+) -> Option<String> {
+    let shop = shops(markdown).into_iter().nth(index)?;
+    let scope = &markdown[shop.scope.clone()];
+    let cat = catalog(kind);
     let mut random_int = |min: usize, max: usize| -> usize {
         if max <= min {
             min

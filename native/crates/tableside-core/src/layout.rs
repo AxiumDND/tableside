@@ -105,6 +105,17 @@ pub fn is_hidden_campaign_file(name: &str) -> bool {
         .any(|item| item.eq_ignore_ascii_case(name))
 }
 
+pub fn folder_matches_canonical(name: &str, canonical: &str) -> bool {
+    if canonical == "gear" {
+        matches!(
+            fold_folder_name(name).as_str(),
+            "gear" | "equipment" | "magic items" | "magic item"
+        )
+    } else {
+        canonical_folder(name) == canonical
+    }
+}
+
 pub fn folder_order_index(name: &str) -> usize {
     let canonical = canonical_folder(name);
     FOLDER_ORDER

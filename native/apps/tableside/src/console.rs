@@ -34,6 +34,7 @@ enum Dialog {
         name: String,
         art: ArtChoice,
         map_kind: String,
+        shop_type: String,
     },
     NewFolder {
         folder: String,
@@ -1056,6 +1057,7 @@ impl DmApp {
                 name: String::new(),
                 art: ArtChoice::Auto,
                 map_kind: "battle".into(),
+                shop_type: String::new(),
             }),
             FileAction::NewFolder(folder) => self.show_dialog(Dialog::NewFolder {
                 folder,
@@ -1309,8 +1311,49 @@ impl DmApp {
                     template,
                     art,
                     map_kind,
+                    shop_type,
                     ..
                 } => {
+                    if template == "shop" && campaign.is_some_and(|c| c.system == SystemId::Dnd5e) {
+                        ui.add_space(4.0);
+                        ui.label("Shop type");
+                        let catalogs = tableside_core::shop::catalogs();
+                        let selected = catalogs
+                            .iter()
+                            .find(|c| c.id == *shop_type)
+                            .map(|c| c.title.clone())
+                            .unwrap_or_else(|| "Automatic".into());
+                        let mut changed = false;
+                        egui::ComboBox::from_id_salt("new-shop-type")
+                            .selected_text(selected)
+                            .width(400.0)
+                            .show_ui(ui, |ui| {
+                                changed |= ui
+                                    .selectable_value(shop_type, String::new(), "Automatic")
+                                    .changed();
+                                for c in catalogs {
+                                    changed |= ui
+                                        .selectable_value(shop_type, c.id.clone(), &c.title)
+                                        .changed();
+                                }
+                            });
+                        if changed && matches!(art, ArtChoice::Auto | ArtChoice::Stock(_)) {
+                            *art = if shop_type.is_empty() {
+                                ArtChoice::Auto
+                            } else if theme::hide_bundled() {
+                                ArtChoice::None
+                            } else {
+                                ArtChoice::Stock(shop_type.clone())
+                            };
+                        }
+                        ui.label(
+                            egui::RichText::new(
+                                "Stock and services are generated for this shop type.",
+                            )
+                            .small()
+                            .color(theme::muted()),
+                        );
+                    }
                     if template == "map" {
                         ui.horizontal(|ui| {
                             ui.label("Map type");
@@ -1488,8 +1531,9 @@ impl DmApp {
                 name,
                 art,
                 map_kind,
+                shop_type,
             } => {
-                let path = files::create_note(
+                let path = files::create_note_with_shop(
                     campaign,
                     NewNote {
                         folder,
@@ -1499,6 +1543,7 @@ impl DmApp {
                         map_kind,
                         hide_bundled: self.pref_bool("hideNpcPortraits", false),
                     },
+                    Some(shop_type.as_str()),
                 )?;
                 self.reload_campaign();
                 self.open_file(&path);

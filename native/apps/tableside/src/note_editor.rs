@@ -299,6 +299,14 @@ fn set_body(text: &str, s: &Segment, value: &str) -> String {
 }
 
 fn set_title(text: &str, s: &Segment, title: &str) -> String {
+    if scene_editor::is_scene(s) {
+        if let Some(mut scene) =
+            tableside_core::scene_edit::SceneEdit::new(text, s.start, s.body_end)
+        {
+            scene.set_title(title);
+            return scene.render();
+        }
+    }
     let mut doc = Doc::new(text);
     let original = doc.lines[s.start].clone();
     let marker = original.find("[!").unwrap_or(0);
@@ -1837,7 +1845,18 @@ impl DmApp {
                         let structured =
                             sheet || treasure || combat || s.kind == Kind::Statblock;
                         ui.push_id(("block-editor", s.start), |ui| {
-                            if sheet {
+                            if scene_editor::is_scene(s) {
+                                if let Some(next) = scene_editor::draw(
+                                    ui,
+                                    note_text,
+                                    s,
+                                    campaign.as_ref(),
+                                    open_path.as_deref().unwrap_or(""),
+                                    textures,
+                                ) {
+                                    action = Some((index, Action::Change(next)));
+                                }
+                            } else if sheet {
                                 let lines: Vec<String> =
                                     content.lines().map(str::to_string).collect();
                                 if let (Some(i), Some(campaign)) =
@@ -1922,7 +1941,7 @@ impl DmApp {
                                     ));
                                 }
                             };
-                            if structured {
+                            if structured || scene_editor::is_scene(s) {
                                 ui.add_space(6.0);
                                 egui::CollapsingHeader::new("Block Markdown")
                                     .id_salt("structured-markdown")
@@ -2011,6 +2030,7 @@ impl DmApp {
             ui.ctx().request_repaint();
         }
 
+        self.finish_scene_editor(ui, &all);
         if import {
             if let (Some(index), Some(campaign), Some(path)) = (
                 selected_index,
@@ -2220,6 +2240,9 @@ impl DmApp {
         output.follow
     }
 }
+
+#[path = "note_scene_editor.rs"]
+mod scene_editor;
 
 #[cfg(test)]
 mod tests {
