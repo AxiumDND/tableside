@@ -13,7 +13,9 @@ Windows and Linux are the release targets. Campaign Tome is the icon for these p
 
 ## Editing notes in the DM console
 
-Open a note and choose **Edit**. **Blocks** lets you edit, insert, move, duplicate, and delete individual sections, with forms for character sheets, statblocks, and treasure. **Markdown** edits the whole note, and **Preview** shows the unsaved result. Use **Undo** and **Redo** to reverse changes, then **Save** to write the note or **Cancel** to discard the edits.
+Open a note and choose **Edit**. **Blocks** lets you edit, insert, move, duplicate, and delete individual sections, with forms for character sheets, statblocks, and treasure. **Markdown** edits the whole note, and **Preview** shows the unsaved result. Use **Undo** and **Redo** to reverse changes, then **Save** to write the note or **Cancel** to discard the edits. Switching notes or campaigns and closing the app also save unsaved edits. If saving fails, the app keeps the edits open.
+
+The DM console automatically reloads campaign files that change outside Tableside. If the open note changes on disk while it has unsaved edits, choose whether to load the disk version or keep your edits.
 
 ## Develop
 
@@ -31,6 +33,10 @@ cargo run -p tableside-player
 User data stays in `%APPDATA%\Tableside` and `~/.config/Tableside`. The player client uses `Tableside Player` beside that folder so the Beyond cookie jar is separate.
 
 `TABLESIDE_USER_DATA` and `TABLESIDE_PLAYER_DATA` override those folders. Share table listens on port 443, and the table link is `https://<host>/t/<code>`. `TABLESIDE_PORT` can override that port for a local check. The player client trusts the house certificate on the DM PC.
+
+Table links use this PC's local network address by default. In **VTT mode**, enter a hostname or IP address under **Public host** and choose **Save host** to use it for internet play. The setting is saved on the DM PC. **Use automatic** clears it. `TABLESIDE_ADVERTISE_HOST` sets the default when no public host is saved.
+
+Remote players drag their assigned token to move it and drag elsewhere on the map to pan. Fog hides tokens, pins, labels, and linked combatants from the local TV and remote players.
 
 The Music panel restores the Electron mixer controls and reads and writes the same campaign `audio.json`. Music, ambience, and scene audio fade over five seconds. Local TV video playback uses the FFmpeg executable included with Tableside; the same executable extracts video sound and converts WebM audio. Press F11 on the local TV to toggle full screen. Packages are built with `cargo packager` from `native/apps/tableside` and `native/apps/tableside-player`. On Linux, `bash native/pack-linux.sh` builds the `.deb` and AppImage packages. Windows builds NSIS installers. Electron stays the installed table app until a cutover release.
 
@@ -79,3 +85,9 @@ The DM Windows installer uses `native/apps/tableside/installer/installer.nsi`, b
 The native DM console includes Help & settings, recent campaigns, file creation from templates, file import and organization, full-text campaign search, and system-specific Lookup with additional books. The keyboard shortcuts are listed under **Settings → Keyboard shortcuts**.
 
 The bundled templates and reference data in `native/crates/tableside-core/data/console.json` are generated from the original app with `node scripts/export-native-console.mjs`.
+
+The Improvise, NPC, and Links panels are available from the header and the right rail. Their data in `native/crates/tableside-core/data/dm-tools.json` is generated with `node scripts/export-native-dm-tools.mjs`.
+
+## Quick links and in-world calendar
+
+The Quick links bar below the DM console header shows party and NPC sheets, conditions, skills, and tool shortcuts. Its calendar reads and writes the same `Calendar/Calendar.md` note as Electron and supports Gregorian, Forgotten Realms, Greyhawk, and custom calendars. **Show to players** displays only the light of day on the local TV and remote player client. Calendar presets and quick-reference data are generated with `node scripts/export-native-calendar.mjs`.

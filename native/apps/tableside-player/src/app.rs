@@ -4,7 +4,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Vec2};
-use tableside_core::fog::decode_fog;
+use tableside_core::fog::FogMask;
 use tableside_core::paths::player_data_dir;
 use tableside_core::update::UpdateOffer;
 use tableside_core::version::{APP_VERSION, PLAYER_APP_NAME};
@@ -15,6 +15,33 @@ use crate::beyond::BeyondPane;
 use crate::crawl::draw_crawl;
 use crate::net::TableClient;
 use crate::update::{self, UpdateCheck};
+
+#[derive(Debug, Clone, PartialEq)]
+enum MapDrag {
+    Pan,
+    Token(String),
+}
+
+fn map_drag_at(snapshot: &VttTableSnapshot, fitted: Rect, origin: Pos2) -> MapDrag {
+    let fog = FogMask::new(&snapshot.fog, snapshot.fog_size);
+    if let Some(assigned) = snapshot.assigned_token_id.as_deref() {
+        if let Some(token) = snapshot
+            .tokens
+            .iter()
+            .find(|token| token.id == assigned && !fog.hidden(token.x, token.y))
+        {
+            let center = Pos2::new(
+                fitted.min.x + token.x * fitted.width(),
+                fitted.min.y + token.y * fitted.height(),
+            );
+            let radius = (token.size * fitted.width() * 0.5).max(16.0);
+            if center.distance(origin) <= radius {
+                return MapDrag::Token(token.id.clone());
+            }
+        }
+    }
+    MapDrag::Pan
+}
 
 pub struct PlayerApp {
     client: TableClient,
@@ -30,6 +57,7 @@ pub struct PlayerApp {
     last_poll: Instant,
     pan: Vec2,
     zoom: f32,
+    map_drag: Option<MapDrag>,
     beyond: BeyondPane,
     show_beyond: bool,
     audio: PlayerAudio,
@@ -78,6 +106,7 @@ impl PlayerApp {
             last_poll: Instant::now() - Duration::from_secs(1),
             pan: Vec2::ZERO,
             zoom: 1.0,
+            map_drag: None,
             beyond: BeyondPane::new(player_data_dir().join("beyond")),
             show_beyond: true,
             audio: PlayerAudio::new(),
@@ -123,10 +152,11 @@ impl PlayerApp {
                     self.error = Some("Install the player client from the same release as the DM.".into());
                 }
                 self.audio.follow(&self.client, &snapshot.mixer);
+                let image = snapshot.image_url.as_deref().unwrap_or("");
                 let key = format!(
                     "{}:{}",
                     snapshot.view,
-                    snapshot.image_url.as_deref().unwrap_or("")
+                    image.split("&fog=").next().unwrap_or(image)
                 );
                 let map_key = if snapshot.view == "map" {
                     key
@@ -135,6 +165,7 @@ impl PlayerApp {
                 };
                 if self.view_key != map_key {
                     self.view_key = map_key;
+                    self.map_drag = None;
                     self.pan = Vec2::ZERO;
                     self.zoom = 1.0;
                     if snapshot.view == "map" {
@@ -146,6 +177,18 @@ impl PlayerApp {
                 if self.character.is_empty() {
                     self.character = snapshot.character_name.clone();
                 }
+                self.textures.retain(|url, _| {
+                    if url.starts_with("/api/asset/token/") {
+                        snapshot
+                            .tokens
+                            .iter()
+                            .any(|token| token.image_url.as_deref() == Some(url.as_str()))
+                    } else if url.starts_with("/api/asset/picture") {
+                        snapshot.image_url.as_deref() == Some(url.as_str())
+                    } else {
+                        true
+                    }
+                });
                 self.snapshot = Some(snapshot);
                 self.error = None;
             }
@@ -357,7 +400,11 @@ impl eframe::App for PlayerApp {
                 self.draw_signin(ui);
                 return;
             }
+            let rect = ui.max_rect();
             self.draw_table(ui, &ctx);
+            if let Some(mark) = self.snapshot.as_ref().and_then(|s| s.calendar_mark) {
+                crate::calendar_light::draw(&ctx, rect, mark);
+            }
         });
     }
 }
@@ -611,6 +658,19 @@ impl PlayerApp {
                                         .unwrap_or_default();
                                     ui.label(egui::RichText::new(label).small().color(color));
                                 }
+                                for condition in &entry.conditions {
+                                    egui::Frame::new()
+                                        .fill(Color32::from_rgb(0x34, 0x3C, 0x4A))
+                                        .corner_radius(3)
+                                        .inner_margin(egui::Margin::symmetric(5, 1))
+                                        .show(ui, |ui| {
+                                            ui.label(
+                                                egui::RichText::new(condition)
+                                                    .small()
+                                                    .color(Color32::from_rgb(0xE6, 0xEB, 0xF2)),
+                                            );
+                                        });
+                                }
                             });
                         });
                 }
@@ -721,7 +781,20 @@ impl PlayerApp {
         let available = ui.available_size();
         let (rect, response) = ui.allocate_exact_size(available, Sense::click_and_drag());
         if snapshot.view == "map" && !snapshot.art_fixed {
-            if response.dragged() && snapshot.assigned_token_id.is_none() {
+            if response.drag_started() {
+                let mut initial = fit(rect, tex.size_vec2() * self.zoom);
+                initial = initial.translate(self.pan);
+                let origin = ui.input(|i| i.pointer.press_origin());
+                let primary = ui.input(|i| {
+                    i.pointer.button_down(egui::PointerButton::Primary)
+                        || i.pointer.button_released(egui::PointerButton::Primary)
+                });
+                self.map_drag = Some(match origin {
+                    Some(origin) if primary => map_drag_at(&snapshot, initial, origin),
+                    _ => MapDrag::Pan,
+                });
+            }
+            if response.dragged() && self.map_drag == Some(MapDrag::Pan) {
                 self.pan += response.drag_delta();
             }
             if response.hovered() {
@@ -752,23 +825,11 @@ impl PlayerApp {
             Color32::WHITE,
         );
         if snapshot.view == "map" {
-            let cells = decode_fog(&snapshot.fog, snapshot.fog_size);
-            let size = snapshot.fog_size.max(1) as f32;
-            let cw = fitted.width() / size;
-            let ch = fitted.height() / size;
-            for y in 0..snapshot.fog_size {
-                for x in 0..snapshot.fog_size {
-                    if cells.get((y * snapshot.fog_size + x) as usize).copied().unwrap_or(0) != 0 {
-                        let cell = Rect::from_min_size(
-                            Pos2::new(fitted.min.x + x as f32 * cw, fitted.min.y + y as f32 * ch),
-                            Vec2::new(cw + 0.4, ch + 0.4),
-                        );
-                        ui.painter()
-                            .rect_filled(cell, 0.0, Color32::from_black_alpha(200));
-                    }
-                }
-            }
+            let fog = FogMask::new(&snapshot.fog, snapshot.fog_size);
             for pin in &snapshot.pins {
+                if fog.hidden(pin.x, pin.y) {
+                    continue;
+                }
                 let center = Pos2::new(
                     fitted.min.x + pin.x * fitted.width(),
                     fitted.min.y + pin.y * fitted.height(),
@@ -784,10 +845,20 @@ impl PlayerApp {
                 );
             }
             for token in &snapshot.tokens {
-                let center = Pos2::new(
+                if fog.hidden(token.x, token.y) {
+                    continue;
+                }
+                let mut center = Pos2::new(
                     fitted.min.x + token.x * fitted.width(),
                     fitted.min.y + token.y * fitted.height(),
                 );
+                if self.map_drag.as_ref() == Some(&MapDrag::Token(token.id.clone()))
+                    && response.dragged()
+                {
+                    if let Some(pos) = response.interact_pointer_pos() {
+                        center = fitted.clamp(pos);
+                    }
+                }
                 let assigned = snapshot.assigned_token_id.as_deref() == Some(token.id.as_str());
                 let radius = (token.size * fitted.width() * 0.5).max(16.0);
                 let color = if assigned {
@@ -828,26 +899,104 @@ impl PlayerApp {
                         Color32::WHITE,
                     );
                 }
-                ui.painter().text(
+                let label = ui.painter().text(
                     Pos2::new(center.x, center.y + radius + 2.0),
                     egui::Align2::CENTER_TOP,
                     &token.label,
                     egui::FontId::proportional(13.0),
                     Color32::WHITE,
                 );
-                if assigned && response.drag_stopped() {
-                    if let Some(pos) = response.interact_pointer_pos() {
-                        if fitted.contains(pos) {
-                            let x = (pos.x - fitted.min.x) / fitted.width();
-                            let y = (pos.y - fitted.min.y) / fitted.height();
-                            match self.client.move_token(&token.id, x, y) {
-                                Ok(next) => self.snapshot = Some(next),
-                                Err(error) => self.error = Some(error),
+                if let Some(tags) = &token.overlay_tags {
+                    let mut x_offset = 0.0;
+                    let galleys: Vec<_> = tags
+                        .iter()
+                        .map(|tag| {
+                            let color = if tag.tone.as_deref() == Some("blood") {
+                                Color32::from_rgb(0xE8, 0xA0, 0x90)
+                            } else {
+                                GOLD
+                            };
+                            (
+                                ui.painter().layout_no_wrap(
+                                    tag.label.clone(),
+                                    egui::FontId::proportional(12.0),
+                                    color,
+                                ),
+                                color,
+                            )
+                        })
+                        .collect();
+                    let total: f32 = galleys.iter().map(|(g, _)| g.size().x + 10.0).sum();
+                    x_offset -= total / 2.0;
+                    for (galley, color) in galleys {
+                        let badge = Rect::from_min_size(
+                            Pos2::new(center.x + x_offset, label.bottom() + 2.0),
+                            Vec2::new(galley.size().x + 8.0, galley.size().y + 2.0),
+                        );
+                        ui.painter()
+                            .rect_filled(badge, 3.0, Color32::from_rgb(0x1C, 0x22, 0x2C));
+                        ui.painter()
+                            .galley(badge.min + Vec2::new(4.0, 1.0), galley, color);
+                        x_offset += badge.width() + 2.0;
+                    }
+                }
+            }
+            draw_fog(ui, fitted, &fog);
+            if response.drag_stopped() {
+                let drag = self.map_drag.take();
+                if let Some(MapDrag::Token(id)) = drag {
+                    let still_assigned = snapshot.assigned_token_id.as_deref() == Some(id.as_str())
+                        && snapshot
+                            .tokens
+                            .iter()
+                            .any(|token| token.id == id && !fog.hidden(token.x, token.y));
+                    if still_assigned {
+                        if let Some(pos) = response.interact_pointer_pos() {
+                            if fitted.contains(pos) {
+                                let x = (pos.x - fitted.min.x) / fitted.width();
+                                let y = (pos.y - fitted.min.y) / fitted.height();
+                                match self.client.move_token(&id, x, y) {
+                                    Ok(next) => self.snapshot = Some(next),
+                                    Err(error) => self.error = Some(error),
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+fn draw_fog(ui: &egui::Ui, fitted: Rect, fog: &FogMask) {
+    if !fog.any() {
+        return;
+    }
+    let size = fog.size();
+    let cw = fitted.width() / size as f32;
+    let ch = fitted.height() / size as f32;
+    for y in 0..size {
+        let mut x = 0;
+        while x < size {
+            if !fog.cell(x, y) {
+                x += 1;
+                continue;
+            }
+            let start = x;
+            while x < size && fog.cell(x, y) {
+                x += 1;
+            }
+            let cell = Rect::from_min_max(
+                Pos2::new(
+                    fitted.min.x + start as f32 * cw,
+                    fitted.min.y + y as f32 * ch,
+                ),
+                Pos2::new(
+                    (fitted.min.x + x as f32 * cw + 0.5).min(fitted.max.x),
+                    (fitted.min.y + (y + 1) as f32 * ch + 0.5).min(fitted.max.y),
+                ),
+            );
+            ui.painter().rect_filled(cell, 0.0, Color32::BLACK);
         }
     }
 }

@@ -40,6 +40,10 @@ src = "../../../resources/stock-art"
 target = "stock-art"
 
 [[resources]]
+src = "../../../resources/npc-portraits"
+target = "npc-portraits"
+
+[[resources]]
 src = "../../ffmpeg/bundle"
 target = "ffmpeg"
 

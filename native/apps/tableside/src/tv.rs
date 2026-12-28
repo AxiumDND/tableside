@@ -1,5 +1,4 @@
 use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
-use tableside_core::fog::decode_fog;
 use tableside_core::paths::parse_tabledm_file;
 use tableside_core::player::PlayerState;
 
@@ -247,6 +246,9 @@ pub fn draw_tv(
     if let Some(glass) = &player.hourglass {
         draw_hourglass(ui, glass);
     }
+    if let Some(mark) = player.calendar_mark {
+        crate::calendar_light::draw(ui.ctx(), rect, mark);
+    }
 }
 
 fn draw_handout(ui: &mut egui::Ui, handout: &tableside_core::handout::PlayerHandout, only: bool) {
@@ -344,24 +346,11 @@ fn draw_map(
         Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
         Color32::WHITE,
     );
-    let cells = decode_fog(&map.fog, map.fog_size);
-    let size = map.fog_size.max(1) as f32;
-    let cw = fitted.width() / size;
-    let ch = fitted.height() / size;
-    for y in 0..map.fog_size {
-        for x in 0..map.fog_size {
-            let idx = (y * map.fog_size + x) as usize;
-            if cells.get(idx).copied().unwrap_or(0) != 0 {
-                let cell = Rect::from_min_size(
-                    Pos2::new(fitted.min.x + x as f32 * cw, fitted.min.y + y as f32 * ch),
-                    Vec2::new(cw + 0.5, ch + 0.5),
-                );
-                ui.painter()
-                    .rect_filled(cell, 0.0, Color32::from_black_alpha(210));
-            }
-        }
-    }
+    let fog = tableside_core::fog::FogMask::new(&map.fog, map.fog_size);
     for pin in &map.pins {
+        if fog.hidden(pin.x, pin.y) {
+            continue;
+        }
         let center = Pos2::new(
             fitted.min.x + pin.x * fitted.width(),
             fitted.min.y + pin.y * fitted.height(),
@@ -376,6 +365,9 @@ fn draw_map(
         );
     }
     for token in &map.tokens {
+        if fog.hidden(token.x, token.y) {
+            continue;
+        }
         let center = Pos2::new(
             fitted.min.x + token.x * fitted.width(),
             fitted.min.y + token.y * fitted.height(),
@@ -411,13 +403,62 @@ fn draw_map(
             egui::FontId::proportional((radius * 0.9).max(12.0)),
             Color32::WHITE,
         );
-        ui.painter().text(
+        let label = ui.painter().text(
             Pos2::new(center.x, center.y + radius + 2.0),
             egui::Align2::CENTER_TOP,
             &token.label,
             egui::FontId::proportional(13.0),
             Color32::WHITE,
         );
+        if !token.overlay_tags.is_empty() {
+            let tags = token
+                .overlay_tags
+                .iter()
+                .map(|tag| tag.label.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            ui.painter().text(
+                Pos2::new(center.x, label.bottom() + 1.0),
+                egui::Align2::CENTER_TOP,
+                tags,
+                egui::FontId::proportional(12.0),
+                GOLD,
+            );
+        }
+    }
+    draw_fog(ui, fitted, &fog);
+}
+
+fn draw_fog(ui: &egui::Ui, fitted: Rect, fog: &tableside_core::fog::FogMask) {
+    if !fog.any() {
+        return;
+    }
+    let size = fog.size();
+    let cw = fitted.width() / size as f32;
+    let ch = fitted.height() / size as f32;
+    for y in 0..size {
+        let mut x = 0;
+        while x < size {
+            if !fog.cell(x, y) {
+                x += 1;
+                continue;
+            }
+            let start = x;
+            while x < size && fog.cell(x, y) {
+                x += 1;
+            }
+            let cell = Rect::from_min_max(
+                Pos2::new(
+                    fitted.min.x + start as f32 * cw,
+                    fitted.min.y + y as f32 * ch,
+                ),
+                Pos2::new(
+                    (fitted.min.x + x as f32 * cw + 0.5).min(fitted.max.x),
+                    (fitted.min.y + (y + 1) as f32 * ch + 0.5).min(fitted.max.y),
+                ),
+            );
+            ui.painter().rect_filled(cell, 0.0, Color32::BLACK);
+        }
     }
 }
 
@@ -992,15 +1033,34 @@ fn draw_dice(ui: &mut egui::Ui, dice: &tableside_core::player::DiceThrow) {
 }
 
 fn draw_initiative(ui: &mut egui::Ui, player: &PlayerState) {
+    let hidden = player.hidden_combatants();
+    let initiative: Vec<_> = player
+        .initiative
+        .iter()
+        .filter(|entry| !hidden.contains(&entry.id))
+        .collect();
+    if initiative.is_empty() {
+        return;
+    }
     let rect = ui.max_rect();
     let scale = (rect.height() / 720.0).clamp(0.45, 1.6);
     let width = (rect.width() * 0.38).min(448.0 * scale);
     let padding = 18.0 * scale;
-    let count = player.initiative.len().max(1) as f32;
-    let row_height = ((rect.height() - padding * 2.0 - 40.0 * scale) / count)
+    let units: f32 = initiative
+        .iter()
+        .map(|entry| {
+            if entry.conditions.is_empty() {
+                1.0
+            } else {
+                1.5
+            }
+        })
+        .sum::<f32>()
+        .max(1.0);
+    let row_height = ((rect.height() - padding * 2.0 - 40.0 * scale) / units)
         .min(42.0 * scale)
         .max(12.0);
-    let panel_height = padding * 2.0 + 36.0 * scale + row_height * count;
+    let panel_height = padding * 2.0 + 36.0 * scale + row_height * units;
     let panel = Rect::from_min_size(rect.min, Vec2::new(width, panel_height.min(rect.height())));
     ui.painter()
         .rect_filled(panel, 0.0, Color32::from_rgba_unmultiplied(5, 4, 3, 190));
@@ -1017,10 +1077,19 @@ fn draw_initiative(ui: &mut egui::Ui, player: &PlayerState) {
         GOLD,
     );
     let mut y = rect.top() + padding + 36.0 * scale;
-    for entry in &player.initiative {
-        let row = Rect::from_min_size(
+    for entry in initiative {
+        let height = if entry.conditions.is_empty() {
+            row_height
+        } else {
+            row_height * 1.5
+        };
+        let full_row = Rect::from_min_size(
             Pos2::new(rect.left() + padding, y),
-            Vec2::new(width - padding * 2.0, row_height - 3.0 * scale),
+            Vec2::new(width - padding * 2.0, height - 3.0 * scale),
+        );
+        let row = Rect::from_min_size(
+            full_row.min,
+            Vec2::new(full_row.width(), row_height - 3.0 * scale),
         );
         let condition = entry.condition.as_deref().unwrap_or("");
         let lower = condition.to_lowercase();
@@ -1036,9 +1105,13 @@ fn draw_initiative(ui: &mut egui::Ui, player: &PlayerState) {
             Color32::from_rgb(0xF4, 0xE4, 0xB3)
         };
         if entry.active {
-            painter.rect_filled(row, 2.0, Color32::from_rgba_unmultiplied(230, 211, 138, 40));
             painter.rect_filled(
-                Rect::from_min_size(row.min, Vec2::new(3.0 * scale, row.height())),
+                full_row,
+                2.0,
+                Color32::from_rgba_unmultiplied(230, 211, 138, 40),
+            );
+            painter.rect_filled(
+                Rect::from_min_size(row.min, Vec2::new(3.0 * scale, full_row.height())),
                 0.0,
                 GOLD,
             );
@@ -1095,7 +1168,50 @@ fn draw_initiative(ui: &mut egui::Ui, player: &PlayerState) {
             );
         }
         painter.galley(pos, name, color);
-        y += row_height;
+        if !entry.conditions.is_empty() {
+            let available = full_row.width() - 18.0 * scale;
+            let mut size = (13.0 * scale).min((full_row.bottom() - row.bottom()).max(6.0));
+            let gap = 5.0 * scale;
+            let layout = |size: f32| -> Vec<_> {
+                entry
+                    .conditions
+                    .iter()
+                    .map(|condition| {
+                        painter.layout_no_wrap(
+                            condition.clone(),
+                            egui::FontId::proportional(size),
+                            Color32::from_rgb(0xF4, 0xE4, 0xB3),
+                        )
+                    })
+                    .collect()
+            };
+            let mut badges = layout(size);
+            let total: f32 = badges
+                .iter()
+                .map(|badge| badge.size().x + 10.0 * scale + gap)
+                .sum();
+            if total > available && total > 0.0 {
+                size *= (available / total).max(0.4);
+                badges = layout(size);
+            }
+            let mut x = row.left() + 10.0 * scale;
+            let center_y = (row.bottom() + full_row.bottom()) / 2.0;
+            for badge in badges {
+                let badge_size = badge.size();
+                let badge_rect = Rect::from_min_size(
+                    Pos2::new(x, center_y - badge_size.y / 2.0 - 1.0),
+                    Vec2::new(badge_size.x + 8.0 * scale, badge_size.y + 2.0),
+                );
+                painter.rect_filled(badge_rect, 3.0, Color32::from_rgb(0x45, 0x40, 0x2B));
+                painter.galley(
+                    Pos2::new(x + 4.0 * scale, center_y - badge_size.y / 2.0),
+                    badge,
+                    Color32::from_rgb(0xF4, 0xE4, 0xB3),
+                );
+                x = badge_rect.right() + gap;
+            }
+        }
+        y += height;
     }
 }
 

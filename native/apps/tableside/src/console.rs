@@ -60,7 +60,7 @@ enum Dialog {
 
 pub(super) struct ConsoleState {
     pub(super) prefs: Value,
-    campaign_prefs: Value,
+    pub(super) campaign_prefs: Value,
     dialog: Option<Dialog>,
     dialog_error: String,
     dialog_focus: bool,
@@ -71,8 +71,8 @@ pub(super) struct ConsoleState {
     expanded: HashSet<String>,
     collapsed: HashSet<String>,
     revealed: Option<String>,
-    currencies: Vec<Currency>,
-    campaign_name: String,
+    pub(super) currencies: Vec<Currency>,
+    pub(super) campaign_name: String,
     lookup: lookup_panel::LookupState,
     last_layout: Option<(bool, bool, String)>,
     last_mode: Option<bool>,
@@ -120,7 +120,7 @@ fn panel_name(right: RightPanel) -> &'static str {
     match right {
         RightPanel::Combat => "combat",
         RightPanel::Music => "music",
-        RightPanel::Lookup => "tools",
+        RightPanel::Lookup | RightPanel::Tool(_) => "tools",
         RightPanel::Settings => "help",
     }
 }
@@ -136,7 +136,12 @@ impl DmApp {
             Some(Value::String(panel)) => {
                 self.right = match panel.as_str() {
                     "music" => RightPanel::Music,
-                    "tools" | "lookup" => RightPanel::Lookup,
+                    "tools" | "lookup" => prefs["toolsTab"]
+                        .as_str()
+                        .and_then(dm_tools::DmTool::from_id)
+                        .filter(|_| panel == "tools")
+                        .map(RightPanel::Tool)
+                        .unwrap_or(RightPanel::Lookup),
                     "help" => RightPanel::Settings,
                     _ => RightPanel::Combat,
                 };
@@ -221,11 +226,11 @@ impl DmApp {
     }
 
     fn layout_snapshot(&self) -> (bool, bool, String) {
-        (
-            self.show_left,
-            self.show_right,
-            panel_name(self.right).to_string(),
-        )
+        let panel = match self.right {
+            RightPanel::Tool(tool) => format!("tools:{}", tool.id()),
+            right => panel_name(right).to_string(),
+        };
+        (self.show_left, self.show_right, panel)
     }
 
     pub(super) fn sync_console(&mut self, ctx: &egui::Context) {
@@ -247,25 +252,26 @@ impl DmApp {
                     changes.push(("showLeftSidebar", json!(layout.0)));
                 }
                 if previous.1 != layout.1 || previous.2 != layout.2 {
+                    let panel = panel_name(self.right);
                     changes.push((
                         "rightPanel",
-                        if layout.1 {
-                            json!(layout.2)
-                        } else {
-                            Value::Null
-                        },
+                        if layout.1 { json!(panel) } else { Value::Null },
                     ));
                     if layout.1 {
-                        changes.push(("lastRightPanel", json!(layout.2)));
+                        changes.push(("lastRightPanel", json!(panel)));
                     }
-                    if layout.1 && layout.2 == "tools" {
-                        changes.push(("toolsTab", json!("lookup")));
+                    if layout.1 && panel == "tools" {
+                        let tab = match self.right {
+                            RightPanel::Tool(tool) => tool.id(),
+                            _ => "lookup",
+                        };
+                        changes.push(("toolsTab", json!(tab)));
                     }
                 }
                 let result =
                     settings::patch_objects(&self.data_dir.join("settings.json"), &changes);
                 self.report_settings(result);
-                if layout.1 && layout.2 == "tools" {
+                if layout.1 && self.right == RightPanel::Lookup {
                     self.reload_books();
                 }
             }
@@ -307,7 +313,9 @@ impl DmApp {
         }
         self.save_note();
         if self.note_dirty {
-            self.status = "Could not save the open note. Save it before continuing.".into();
+            if !self.file_sync.conflict {
+                self.status = "Could not save the open note. Save it before continuing.".into();
+            }
             return false;
         }
         true
@@ -471,11 +479,13 @@ impl DmApp {
         self.host.set_player_state(player.clone());
     }
 
-    fn clear_open_file(&mut self) {
+    pub(super) fn clear_open_file(&mut self) {
         self.open_path = None;
         self.note_text.clear();
         self.note_dirty = false;
         self.editing = false;
+        self.file_sync.conflict = false;
+        self.map_editor.dirty = false;
         self.map_data = None;
         self.fog_cells.clear();
         self.selected_image = None;
@@ -493,17 +503,8 @@ impl DmApp {
         };
         self.console.campaign_prefs = settings::campaign_settings(&campaign.folder);
         if let Some(path) = self.open_path.clone() {
-            if !campaign.folder.join(&path).exists() {
-                self.clear_open_file();
-            } else if !self.note_dirty {
-                let editing = self.editing;
-                let selected = self.selected_image.clone();
-                self.navigating_history = true;
-                self.open_file(&path);
-                self.navigating_history = false;
-                self.editing = editing;
-                self.selected_image = selected;
-            }
+            let folder = campaign.folder.clone();
+            self.refresh_open_file(&folder, &path);
         }
     }
 
@@ -1440,9 +1441,7 @@ impl DmApp {
     fn submit_dialog(&mut self, dialog: &Dialog) -> std::io::Result<bool> {
         if let Dialog::DiscardEdits = dialog {
             if let Some(path) = self.open_path.clone() {
-                self.navigating_history = true;
-                self.open_file(&path);
-                self.navigating_history = false;
+                self.discard_and_reopen(&path);
             }
             return Ok(true);
         }
@@ -2067,6 +2066,12 @@ impl DmApp {
 
         let typing = ctx.text_edit_focused();
         if pressed(Key::Escape) {
+            if self.quick.settings.is_some() {
+                if !egui::Popup::is_any_open(ctx) {
+                    self.quick.settings = None;
+                }
+                return;
+            }
             if egui::Popup::is_any_open(ctx)
                 || (self.editing
                     && self.map_data.is_none()
