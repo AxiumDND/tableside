@@ -44,9 +44,28 @@ Table links use this PC's local network address by default. In **VTT mode**, ent
 
 Remote players drag their assigned token to move it and drag elsewhere on the map to pan. Fog hides tokens, pins, labels, and linked combatants from the local TV and remote players.
 
-The Music panel restores the Electron mixer controls and reads and writes the same campaign `audio.json`. Music, ambience, and scene audio fade over five seconds. Local TV video playback uses `ffmpeg` on the DM PC; `ffmpeg` also extracts video sound and converts WebM audio. Press F11 on the local TV to toggle full screen. Packages are built with `cargo packager` from `native/apps/tableside` and `native/apps/tableside-player`. On Linux, `bash native/pack-linux.sh` builds the `.deb` and AppImage packages. Windows builds NSIS installers. Electron stays the installed table app until a cutover release.
+The Music panel restores the Electron mixer controls and reads and writes the same campaign `audio.json`. Music, ambience, and scene audio fade over five seconds. Local TV video playback uses the FFmpeg executable included with Tableside; the same executable extracts video sound and converts WebM audio. Press F11 on the local TV to toggle full screen. Packages are built with `cargo packager` from `native/apps/tableside` and `native/apps/tableside-player`. On Linux, `bash native/pack-linux.sh` builds the `.deb` and AppImage packages. Windows builds NSIS installers. Electron stays the installed table app until a cutover release.
 
-The updater embeds the public key in `native/updater.pub`. Signed updates need `CARGO_PACKAGER_SIGN_PRIVATE_KEY` and `CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD` in GitHub Actions secrets. Local and pull-request packaging skips signing if the private key is absent. Tagged releases from `v1.9.0` onward require signing and fail if any package or signature is missing or does not match the embedded public key. The DM app and the player client both check GitHub Latest for a newer native release of the same version. If a newer signed package is listed, each app asks before installing. Nothing downloads until Install. An unsigned update is refused. The private key is not stored in the repository.
+The updater embeds the public key in `native/updater.pub`. Signed updates need `CARGO_PACKAGER_SIGN_PRIVATE_KEY` and `CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD` in GitHub Actions secrets. Local and pull-request packaging skips signing if the private key is absent. Tagged releases from `v1.9.0` onward require signing and fail if any package or signature is missing or does not match the embedded public key. By default, the DM app and the player client check GitHub Latest for a newer stable native release. **Include test (beta) updates**, under **Help & settings → Updates** in the DM app and in the player client's header, also offers GitHub Pre-releases. The DM app keeps the existing Electron `updateChannel` setting in `settings.json`; the player client stores its own choice. Turning beta updates off does not downgrade the app. If a newer signed package is listed, each app asks before installing. Nothing downloads until Install. Both channels refuse unsigned updates and packages with invalid signatures. Releases retain the compatibility manifests used by older Electron versions. The private key is not stored in the repository.
+
+## Local TV dice
+
+The local TV shows animated 3D dice. Choose a dice bag under **Help & settings → Settings → Dice → Dice bag**; the native app reads the same `diceLookPreset` setting as Electron. The downloadable player client does not display dice.
+
+## Bundled FFmpeg
+
+The Windows NSIS installers and Linux `.deb` and AppImage packages for both apps include FFmpeg, so video and audio playback do not require a separate installation. The bundled x86-64 build is FFmpeg 8.1 from FFmpeg-Builds, under the LGPL version 3 or later. Its license and source information are installed in the same `ffmpeg` resource directory as the FFmpeg executable.
+
+Packaging requires Node.js 22 or later and downloads the build pinned in `native/ffmpeg/manifest.json` before creating and signing each package. The download and extracted executable are checked against SHA-256 hashes. For local development, run this from the repository root:
+
+```bash
+node native/ffmpeg/fetch.mjs
+node --test native/ffmpeg/fetch.test.mjs
+```
+
+The downloaded files are ignored by Git. If the development bundle is absent, Tableside falls back to `ffmpeg` on PATH. To prepare a bundle offline, set `TABLESIDE_FFMPEG_ARCHIVE_DIR` to a directory containing the original archive named in the manifest; the same checksum checks apply. FFmpeg-Builds retains monthly builds for two years, so update the pinned monthly build before November 2028.
+
+After packaging, `node native/ffmpeg/verify-packages.mjs` checks the finished packages without modifying them. On Windows this check requires 7-Zip.
 
 ## Upgrading from Electron
 

@@ -126,6 +126,18 @@ impl DmApp {
                         .as_bool()
                         .unwrap_or(true);
                 if show {
+                    let dropped = crate::dice3d::dropped_faces(&result.faces, &result.detail);
+                    let mode = match mode {
+                        DiceMode::Normal => None,
+                        DiceMode::Advantage if result.detail.contains("(advantage:") => {
+                            Some("advantage".to_string())
+                        }
+                        DiceMode::Disadvantage if result.detail.contains("(disadvantage:") => {
+                            Some("disadvantage".to_string())
+                        }
+                        DiceMode::Crit => Some("crit".to_string()),
+                        _ => None,
+                    };
                     let mut player = self.player.lock();
                     player.dice = Some(DiceThrow {
                         expr: result.expr,
@@ -133,6 +145,15 @@ impl DmApp {
                         detail: result.detail,
                         faces: result.faces,
                         started_at: now_ms(),
+                        look_preset: Some(
+                            self.console.prefs["diceLookPreset"]
+                                .as_str()
+                                .unwrap_or("ivory")
+                                .to_string(),
+                        ),
+                        dropped,
+                        mode,
+                        source: source.to_string(),
                     });
                     self.host.set_player_state(player.clone());
                     self.show_tv = true;

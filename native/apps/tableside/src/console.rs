@@ -234,6 +234,7 @@ impl DmApp {
     }
 
     pub(super) fn sync_console(&mut self, ctx: &egui::Context) {
+        crate::dice3d::sync_preference(ctx, &self.console.prefs);
         let theme = self.console_theme();
         if theme::active() != theme {
             theme::apply_palette(ctx, &theme);
@@ -1729,7 +1730,37 @@ impl DmApp {
                     .default_open(false)
                     .show(ui, |ui| {
                         ui.label(format!("{APP_NAME} v{APP_VERSION}"));
-                        ui.label(egui::RichText::new("Updates come from the latest signed native release.").small().color(theme::muted()));
+                        ui.label(egui::RichText::new("Updates come from signed native releases.").small().color(theme::muted()));
+                        let mut beta =
+                            update::channel() == tableside_core::update::UpdateChannel::Beta;
+                        if ui
+                            .add_enabled(
+                                self.install_rx.is_none(),
+                                egui::Checkbox::new(&mut beta, "Include test (beta) updates"),
+                            )
+                            .changed()
+                        {
+                            let channel = if beta {
+                                tableside_core::update::UpdateChannel::Beta
+                            } else {
+                                tableside_core::update::UpdateChannel::Stable
+                            };
+                            let result = tableside_core::settings::save_setting(
+                                &self.data_dir,
+                                "updateChannel",
+                                json!(channel.as_str()),
+                            );
+                            let saved = result.is_ok();
+                            self.report_settings(result);
+                            if saved {
+                                self.update_channel_changed();
+                            }
+                        }
+                        ui.label(
+                            egui::RichText::new("Also offer GitHub Pre-releases. Leave this off unless you want to try builds before they are marked Latest. Turning it off later does not roll you back.")
+                                .small()
+                                .color(theme::muted()),
+                        );
                         if ui.button("Check for updates").clicked() {
                             self.start_update_check(true);
                         }
@@ -1916,6 +1947,11 @@ impl DmApp {
         let mut sound = super::combat_panel::dice_sound_enabled(&self.console.prefs);
         if ui.checkbox(&mut sound, "Play roll sound").changed() {
             self.set_dice_sound(sound);
+        }
+        if let Some(preset) = crate::dice3d::picker(ui, &self.console.prefs) {
+            self.set_pref("diceLookPreset", json!(preset));
+            crate::dice3d::sync_preference(ui.ctx(), &self.console.prefs);
+            ui.ctx().request_repaint();
         }
         let mut hold = self.console.prefs["boxOfDoomHoldSec"]
             .as_f64()

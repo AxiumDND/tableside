@@ -60,7 +60,7 @@ fn open_decoder(path: &Path) -> Result<AudioSource, String> {
 
 pub fn ffmpeg_command() -> Command {
     #[allow(unused_mut)]
-    let mut command = Command::new("ffmpeg");
+    let mut command = Command::new(tableside_core::paths::find_ffmpeg());
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -107,7 +107,7 @@ pub fn convert_audio(path: &Path) -> Result<PathBuf, String> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
-        .map_err(|e| format!("This audio format needs ffmpeg. {e}"))?;
+        .map_err(|e| format!("Could not start FFmpeg to decode this audio. Reinstall Tableside if its media files are missing. {e}"))?;
     if !status.success() {
         let _ = std::fs::remove_file(&partial);
         return Err("Could not decode the audio.".into());
@@ -572,3 +572,7 @@ impl MixerEngine {
         self.sfx.retain(|(_, v)| !v.finished());
     }
 }
+
+#[cfg(test)]
+#[path = "bundled_media_tests.rs"]
+pub(crate) mod bundled_media_tests;

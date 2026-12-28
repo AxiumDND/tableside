@@ -69,6 +69,14 @@ pub struct DiceThrow {
     pub detail: String,
     pub faces: Vec<(u32, i32)>,
     pub started_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look_preset: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dropped: Vec<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -3,6 +3,7 @@ mod app;
 mod audio;
 mod calendar_light;
 mod crawl;
+mod dice3d;
 mod theme;
 mod tv;
 mod update;

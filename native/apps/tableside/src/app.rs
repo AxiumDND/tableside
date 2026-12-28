@@ -734,6 +734,20 @@ impl DmApp {
         self.navigating_history = false;
     }
 
+    fn update_channel_changed(&mut self) {
+        // Dropping the receiver discards any check started for the previous channel.
+        self.update_rx = None;
+        self.pending_update = None;
+        self.update_prompt = false;
+        self.status = match update::channel() {
+            tableside_core::update::UpdateChannel::Beta => "Test (beta) updates are enabled.".into(),
+            tableside_core::update::UpdateChannel::Stable => "Only stable updates are enabled.".into(),
+        };
+        if update::running_packaged() {
+            self.start_update_check(true);
+        }
+    }
+
     fn start_update_check(&mut self, from_button: bool) {
         if self.update_rx.is_some() {
             return;
@@ -802,7 +816,11 @@ impl DmApp {
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.label(format!("Tableside {} is available.", offer.version));
+                if offer.prerelease {
+                    ui.label(format!("Tableside {} is available as a test (beta) update.", offer.version));
+                } else {
+                    ui.label(format!("Tableside {} is available.", offer.version));
+                }
                 ui.label("Nothing downloads until you press Install.");
                 ui.horizontal(|ui| {
                     if ui.button("Install").clicked() {
