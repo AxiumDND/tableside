@@ -546,6 +546,11 @@ impl DmApp {
                 self.follow_saved_title();
                 self.record_note_disk();
                 self.reload_campaign();
+                if let (Some(campaign), Some(path)) = (&self.campaign, &self.open_path) {
+                    let folder = campaign.folder.clone();
+                    let changes = std::collections::BTreeSet::from([path.clone()]);
+                    self.sync_changed_token_sizes(&folder, &changes);
+                }
             }
             Err(error) => {
                 self.status = format!("Could not save the note: {error}");
@@ -1347,7 +1352,7 @@ if self.show_left {
                                 if ui
                                     .selectable_label(
                                         selected,
-                                        format!("Monitor {}", monitor + 1),
+                                        self.display_ui.windows.monitor_description(monitor),
                                     )
                                     .clicked()
                                 {
@@ -1717,6 +1722,8 @@ mod dm_tools;
 mod combat_panel;
 #[path = "file_sync.rs"]
 mod file_sync;
+#[path = "live_token_sizes.rs"]
+mod live_token_sizes;
 #[path = "map_editor.rs"]
 mod map_editor;
 #[path = "markdown.rs"]

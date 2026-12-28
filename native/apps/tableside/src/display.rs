@@ -159,7 +159,9 @@ impl DmApp {
             });
         }
         self.publish_player();
-        self.trigger_sfx(DICE_ONE, false);
+        if super::combat_panel::dice_sound_enabled(&self.console.prefs) {
+            self.trigger_sfx(DICE_ONE, false);
+        }
         self.show_tv = true;
     }
 
@@ -221,7 +223,7 @@ impl DmApp {
         player.clear_scenes();
         match kind {
             "legend" => {
-                let body = scene_body(&scene);
+                let body = tableside_core::scenes::legend_plain_text(&scene.lines.join("\n"));
                 let delay = 1500;
                 audio.music = field(&scene, &["music", "legend music", "theme"])
                     .and_then(|m| self.resolve_audio_ref(&m));

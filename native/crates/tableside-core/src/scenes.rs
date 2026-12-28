@@ -145,6 +145,52 @@ pub fn scene_body(block: &SceneBlock) -> String {
         .join("\n")
 }
 
+/// Convert a legend to the plain text shown to players, matching Electron.
+pub fn legend_plain_text(markdown: &str) -> String {
+    use regex::{Captures, Regex};
+    use std::sync::OnceLock;
+
+    static RULES: OnceLock<Vec<Regex>> = OnceLock::new();
+    let rules = RULES.get_or_init(|| {
+        [
+            r"(?im)^(?:preface|ago|opening)\s*:.*$",
+            r"(?im)^(?:music|legend\s*music|theme|crawl\s*music)\s*:.*$",
+            r"(?im)^(?:end|end\s*image|finale)\s*:.*$",
+            r"(?im)^(?:look|style|atmosphere)\s*:.*$",
+            r"!\[\[[^\]]*\]\]",
+            r"!\[[^\]]*\]\([^)]+\)",
+            r"\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]",
+            r"\[([^\]]+)\]\([^)]+\)",
+            r"[*_~`]+",
+            r"(?m)^#{1,6}\s+",
+            r"(?m)^\s*>\s?",
+            r"[ \t]+\n",
+            r"\n{3,}",
+        ]
+        .into_iter()
+        .map(|pattern| Regex::new(pattern).expect("legend pattern"))
+        .collect()
+    });
+    let mut text = markdown.replace('\r', "");
+    for (index, rule) in rules.iter().enumerate() {
+        text = match index {
+            6 => rule
+                .replace_all(&text, |caps: &Captures<'_>| {
+                    caps.get(2)
+                        .unwrap_or_else(|| caps.get(1).unwrap())
+                        .as_str()
+                        .trim()
+                        .to_string()
+                })
+                .into_owned(),
+            7 => rule.replace_all(&text, "${1}").into_owned(),
+            12 => rule.replace_all(&text, "\n\n").into_owned(),
+            _ => rule.replace_all(&text, "").into_owned(),
+        };
+    }
+    text.trim().to_string()
+}
+
 pub fn scene_images(block: &SceneBlock) -> Vec<String> {
     block
         .lines
@@ -205,6 +251,25 @@ mod tests {
         assert_eq!(legend_look(scene), "crimson");
         let scene = &extract_scenes("[!legend] Tale\nA story.\n[!/legend]")[0];
         assert_eq!(legend_look(scene), "mist");
+    }
+
+    #[test]
+    fn legend_body_removes_markdown_and_metadata() {
+        let md = r#"[!legend] Secret DM label
+look: embers
+atmosphere: mist
+# The old well
+> **Long ago**, _Lira_ met [[NPCs/Bren|the keeper]] and [[Mara]].
+![[well.webp]] ![map](map.png)
+
+Read [the tale](https://example.com) with `care` and ~~doubt~~.
+[!/legend]"#;
+        let scenes = extract_scenes(md);
+        assert_eq!(scenes[0].title, "Secret DM label");
+        assert_eq!(
+            legend_plain_text(&scenes[0].lines.join("\n")),
+            "The old well\nLong ago, Lira met the keeper and Mara.\n\nRead the tale with care and doubt."
+        );
     }
 
     #[test]

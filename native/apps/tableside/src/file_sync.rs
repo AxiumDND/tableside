@@ -334,6 +334,8 @@ impl DmApp {
             }
         }
 
+        self.sync_changed_token_sizes(&folder, changes);
+
         if let Some(shown) = self.shown_map.clone() {
             let image_changed = changes.iter().any(|p| is_image_ext(&extension(p)));
             if changes.contains(&shown) || image_changed {
@@ -411,7 +413,7 @@ impl DmApp {
         self.record_note_disk();
     }
 
-    fn publish_changed_map(&mut self, folder: &Path, shown: &str) {
+    pub(super) fn publish_changed_map(&mut self, folder: &Path, shown: &str) {
         let Some(campaign) = &self.campaign else {
             return;
         };
