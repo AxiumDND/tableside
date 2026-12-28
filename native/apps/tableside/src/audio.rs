@@ -116,6 +116,27 @@ pub fn convert_audio(path: &Path) -> Result<PathBuf, String> {
     Ok(out)
 }
 
+/// Prepare a local file preview without publishing anything to the table mixer.
+pub(crate) fn prepare_preview(path: &Path) -> Result<(PathBuf, Option<Duration>), String> {
+    let decoded = match open_decoder(path) {
+        Ok(decoder) => (path.to_path_buf(), decoder.total_duration()),
+        Err(error) => {
+            if !path.is_file() {
+                return Err(format!("Could not find {}.", display_name(path)));
+            }
+            let converted = convert_audio(path)
+                .map_err(|e| format!("Could not decode {}. {e} ({error})", display_name(path)))?;
+            let duration = open_decoder(&converted)?.total_duration();
+            (converted, duration)
+        }
+    };
+    Ok(decoded)
+}
+
+pub(crate) fn preview_source(path: &Path) -> Result<Box<dyn Source<Item = i16> + Send>, String> {
+    open_decoder(path)
+}
+
 /// A decoded file that can reopen itself to loop without holding the whole track in memory.
 struct FileSource {
     path: PathBuf,
@@ -550,24 +571,4 @@ impl MixerEngine {
         }
         self.sfx.retain(|(_, v)| !v.finished());
     }
-}
-/// Prepare a local file preview without publishing anything to the table mixer.
-pub(crate) fn prepare_preview(path: &Path) -> Result<(PathBuf, Option<Duration>), String> {
-    let decoded = match open_decoder(path) {
-        Ok(decoder) => (path.to_path_buf(), decoder.total_duration()),
-        Err(error) => {
-            if !path.is_file() {
-                return Err(format!("Could not find {}.", display_name(path)));
-            }
-            let converted = convert_audio(path)
-                .map_err(|e| format!("Could not decode {}. {e} ({error})", display_name(path)))?;
-            let duration = open_decoder(&converted)?.total_duration();
-            (converted, duration)
-        }
-    };
-    Ok(decoded)
-}
-
-pub(crate) fn preview_source(path: &Path) -> Result<Box<dyn Source<Item = i16> + Send>, String> {
-    open_decoder(path)
 }
