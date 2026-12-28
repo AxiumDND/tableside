@@ -144,6 +144,7 @@ pub struct DmApp {
     update_prompt: bool,
     show_left: bool,
     show_right: bool,
+    editor: note_editor::EditorState,
     launch_check_started: bool,
     update_from_button: bool,
 }
@@ -217,6 +218,7 @@ impl DmApp {
             update_prompt: false,
             show_left: true,
             show_right: true,
+            editor: note_editor::EditorState::default(),
             launch_check_started: false,
             update_from_button: false,
         };
@@ -408,10 +410,16 @@ impl DmApp {
             map.fog = encode_fog(&self.fog_cells);
             self.note_text = replace_map_fence(&self.note_text, map);
         }
-        if write_note(&campaign.folder, path, &self.note_text).is_ok() {
-            self.note_dirty = false;
-            self.editing = false;
-            self.reload_campaign();
+        match write_note(&campaign.folder, path, &self.note_text) {
+            Ok(()) => {
+                self.note_dirty = false;
+                self.editing = false;
+                self.editor = note_editor::EditorState::default();
+                self.reload_campaign();
+            }
+            Err(error) => {
+                self.status = format!("Could not save the note: {error}");
+            }
         }
     }
 
@@ -1044,7 +1052,11 @@ impl eframe::App for DmApp {
         if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::S)) && self.editing {
             self.save_note();
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape))
+            && !(self.editing
+                && self.map_data.is_none()
+                && (self.editor.popup_open || ctx.any_popup_open()))
+        {
             if self.editing {
                 if let Some(path) = self.open_path.clone() {
                     self.open_file(&path);
@@ -1412,9 +1424,11 @@ if self.show_right {
                         self.save_note();
                     }
                     if ui.button("Cancel").clicked() {
+                        self.editor = note_editor::EditorState::default();
                         self.open_file(&path);
                     }
                 } else if ui.button("Edit").clicked() {
+                    self.editor = note_editor::EditorState::default();
                     self.editing = true;
                 }
                 if extract_crawl(&self.note_text).is_some() && ui.button("Play crawl").clicked() {
@@ -1490,7 +1504,10 @@ if self.show_right {
                     }
                 });
             }
-            if self.editing {
+            if self.editing && self.map_data.is_none() {
+                self.draw_note_editor(ui);
+                self.editor.popup_open = ui.ctx().any_popup_open();
+            } else if self.editing {
                 let response = ui.add(
                     egui::TextEdit::multiline(&mut self.note_text)
                         .desired_width(f32::INFINITY)
@@ -2010,6 +2027,8 @@ impl DmApp {
 
 #[path = "markdown.rs"]
 mod markdown;
+#[path = "note_editor.rs"]
+mod note_editor;
 
 fn draw_markdown(
     ui: &mut egui::Ui,
