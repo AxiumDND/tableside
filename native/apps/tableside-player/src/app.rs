@@ -46,7 +46,16 @@ pub struct PlayerApp {
 impl PlayerApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut visuals = egui::Visuals::dark();
-        visuals.panel_fill = Color32::from_rgb(0x14, 0x0F, 0x0C);
+        visuals.panel_fill = Color32::from_rgb(0x14, 0x18, 0x20);
+        visuals.window_fill = Color32::from_rgb(0x14, 0x18, 0x20);
+        visuals.extreme_bg_color = Color32::from_rgb(0x0B, 0x0D, 0x11);
+        visuals.override_text_color = Some(Color32::from_rgb(0xE6, 0xEB, 0xF2));
+        visuals.hyperlink_color = Color32::from_rgb(0xE6, 0xD3, 0x8A);
+        visuals.selection.bg_fill = Color32::from_rgb(0x45, 0x40, 0x2B);
+        visuals.selection.stroke = egui::Stroke::new(1.0, Color32::from_rgb(0xE6, 0xD3, 0x8A));
+        visuals.widgets.inactive.bg_fill = Color32::from_rgb(0x1C, 0x22, 0x2C);
+        visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(0x1C, 0x22, 0x2C);
+        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(0x34, 0x3C, 0x4A));
         cc.egui_ctx.set_visuals(visuals);
         #[cfg(target_os = "linux")]
         {
