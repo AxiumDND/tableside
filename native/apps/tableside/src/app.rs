@@ -530,6 +530,7 @@ impl DmApp {
         player.image_src = state.image_src;
         player.image_title = state.image_title;
         player.map_view = state.map_view;
+        player.sync_token_conditions(&campaign.combat, campaign.system);
         drop(player);
         self.host.set_live_map(path, data);
         self.host.set_player_state(self.player.lock().clone());
@@ -612,6 +613,7 @@ impl DmApp {
                 state.initiative = player.initiative.clone();
                 state.show_initiative = player.show_initiative;
                 state.initiative_round = player.initiative_round;
+                state.sync_token_conditions(&campaign.combat, campaign.system);
                 state.hourglass = player.hourglass.clone();
                 state.image_pad_pct = player.image_pad_pct;
                 *player = state;
@@ -754,6 +756,68 @@ impl DmApp {
                     }
                 });
             });
+    }
+
+    fn draw_public_host(&mut self, ui: &mut egui::Ui) {
+        let id = egui::Id::unique("tableside-public-host");
+        let (mut draft, mut error, default_host) = ui
+            .ctx()
+            .data(|d| d.get_temp::<(String, Option<String>, String)>(id))
+            .unwrap_or_else(|| (self.host.public_host(), None, self.host.default_host()));
+        let mut save = None;
+        ui.horizontal_wrapped(|ui| {
+            let label = ui.label("Public host");
+            let input = ui
+                .add(
+                    egui::TextEdit::singleline(&mut draft)
+                        .desired_width(240.0)
+                        .hint_text(format!("Automatic ({default_host})")),
+                )
+                .labelled_by(label.id)
+                .on_hover_text(
+                    "Hostname or IP address that players use to reach this PC. Leave empty to use this PC's local network address.",
+                );
+            let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if ui.button("Save host").clicked() || enter {
+                save = Some(draft.clone());
+            }
+            if ui
+                .button("Use automatic")
+                .on_hover_text("Clear the saved public host")
+                .clicked()
+            {
+                save = Some(String::new());
+            }
+            ui.weak("Leave empty for the local network address.");
+        });
+        if let Some(value) = save {
+            let previous = self.host.status().table_link;
+            match self.host.set_public_host(&value) {
+                Ok(status) => {
+                    draft = self.host.public_host();
+                    error = None;
+                    let default = self.host.default_host();
+                    if let Some(link) = status.table_link {
+                        if previous.as_deref() == Some(self.status.as_str())
+                            || self.status.starts_with("https://")
+                        {
+                            self.status = link;
+                        }
+                    } else {
+                        self.status = "Public host saved.".into();
+                    }
+                    ui.ctx()
+                        .data_mut(|d| d.insert_temp(id, (draft, error, default)));
+                    return;
+                }
+                Err(message) => error = Some(message.to_string()),
+            }
+        }
+        if let Some(message) = &error {
+            ui.colored_label(Color32::LIGHT_RED, message);
+        }
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(id, (draft, error, default_host)));
     }
 
     fn sync_remote_map_moves(&mut self) {
@@ -1051,7 +1115,8 @@ impl eframe::App for DmApp {
                         }
                     });
                 }
-                ui.label(status.setup_note);
+                self.draw_public_host(ui);
+                ui.label(self.host.status().setup_note);
             }
             if !self.status.is_empty()
                     && !matches!(

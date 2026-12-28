@@ -5373,6 +5373,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "hex",
+ "image",
  "parking_lot",
  "rand 0.9.5",
  "rcgen",

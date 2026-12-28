@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::combat::{CombatState, CombatantKind};
+use crate::combat::CombatState;
 use crate::layout::SystemId;
 use crate::vtt::InitiativeSnapshot;
 use crate::version::APP_NAME;
@@ -15,6 +15,13 @@ pub struct PlayerMapToken {
     pub label: String,
     pub kind: String,
     pub image_src: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overlay_tags: Vec<crate::vtt::OverlayTag>,
+    /// Internal link used to keep conditions current and to hide fogged combatants.
+    #[serde(skip)]
+    pub combatant_id: Option<String>,
+    #[serde(skip)]
+    pub source_token: Option<crate::map::MapToken>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -238,18 +245,86 @@ impl PlayerState {
         self.initiative = combat
             .combatants
             .iter()
-            .map(|c| InitiativeSnapshot {
-                id: c.id.clone(),
-                name: c.name.clone(),
-                active: combat.active_id.as_deref() == Some(c.id.as_str()),
-                condition: combat.player_condition(c, system).or_else(|| {
-                    if c.kind != CombatantKind::Pc {
-                        None
-                    } else {
-                        None
+            .map(|c| {
+                let condition = combat.player_condition(c, system);
+                let mut conditions: Vec<String> = Vec::new();
+                for id in &c.conditions {
+                    let label = crate::combat_sheet::condition_label(system, id);
+                    if label.is_empty()
+                        || condition
+                            .as_ref()
+                            .is_some_and(|health| health.eq_ignore_ascii_case(&label))
+                        || conditions
+                            .iter()
+                            .any(|existing| existing.eq_ignore_ascii_case(&label))
+                    {
+                        continue;
                     }
-                }),
+                    conditions.push(label);
+                }
+                InitiativeSnapshot {
+                    id: c.id.clone(),
+                    name: c.name.clone(),
+                    active: combat.active_id.as_deref() == Some(c.id.as_str()),
+                    condition,
+                    conditions,
+                }
             })
             .collect();
+        self.sync_token_conditions(combat, system);
+    }
+
+    pub fn sync_token_conditions(&mut self, combat: &CombatState, system: SystemId) {
+        let Some(map) = self.map_view.as_mut() else {
+            return;
+        };
+        for token in &mut map.tokens {
+            let Some(source) = token.source_token.as_ref() else {
+                continue;
+            };
+            let combatant = crate::combat_sheet::combatant_for_token(&combat.combatants, source);
+            token.combatant_id = combatant.map(|c| c.id.clone());
+            token.overlay_tags.clear();
+            if let Some(c) = combatant {
+                if let Some(health) = combat.player_condition(c, system) {
+                    token.overlay_tags.push(crate::vtt::OverlayTag {
+                        label: crate::combat_sheet::condition_label(system, &health),
+                        tone: Some("blood".into()),
+                    });
+                }
+                if let Some(entry) = self.initiative.iter().find(|entry| entry.id == c.id) {
+                    for label in &entry.conditions {
+                        token.overlay_tags.push(crate::vtt::OverlayTag {
+                            label: label.clone(),
+                            tone: Some("muted".into()),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    /// Combatants whose map tokens are all covered by fog.
+    pub fn hidden_combatants(&self) -> std::collections::HashSet<String> {
+        let mut hidden = std::collections::HashSet::new();
+        let Some(map) = self.map_view.as_ref() else {
+            return hidden;
+        };
+        let fog = crate::fog::FogMask::new(&map.fog, map.fog_size);
+        if !fog.any() {
+            return hidden;
+        }
+        let mut visible = std::collections::HashSet::new();
+        for token in &map.tokens {
+            if let Some(id) = &token.combatant_id {
+                if fog.hidden(token.x, token.y) {
+                    hidden.insert(id.clone());
+                } else {
+                    visible.insert(id.clone());
+                }
+            }
+        }
+        hidden.retain(|id| !visible.contains(id));
+        hidden
     }
 }
