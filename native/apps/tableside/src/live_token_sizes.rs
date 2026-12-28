@@ -19,14 +19,11 @@ impl DmApp {
         }
         for path in paths {
             let open = self.open_path.as_deref() == Some(path.as_str()) && self.map_data.is_some();
-            if open
+            let unsaved = open
                 && (self.editing
                     || self.note_dirty
                     || self.map_editor.dirty
-                    || self.file_sync.conflict)
-            {
-                continue;
-            }
+                    || self.file_sync.conflict);
             let disk = match read_note(folder, &path) {
                 Ok(text) => text,
                 Err(_) => continue,
@@ -61,12 +58,17 @@ impl DmApp {
                 continue;
             }
             if open {
-                if self.detect_note_conflict() {
-                    continue;
+                if unsaved {
+                    self.map_data = Some(data);
+                    self.map_editor.dirty = true;
+                } else {
+                    if self.detect_note_conflict() {
+                        continue;
+                    }
+                    self.map_data = Some(data);
+                    self.map_editor.dirty = true;
+                    self.save_map_changes();
                 }
-                self.map_data = Some(data);
-                self.map_editor.dirty = true;
-                self.save_map_changes();
             } else {
                 let text = replace_map_fence(&disk, &data);
                 if let Err(error) = write_note(folder, &path, &text) {

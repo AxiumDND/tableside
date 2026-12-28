@@ -43,8 +43,17 @@ impl DmApp {
             return;
         }
         if let Some(url) = &url {
-            if ui.button("Show web sheet").on_hover_text(url).clicked() {
-                self.open_character_web_sheet(url);
+            let label = if self.show_web {
+                "Show note"
+            } else {
+                "Show web sheet"
+            };
+            if ui.button(label).on_hover_text(url).clicked() {
+                if self.show_web {
+                    self.show_web = false;
+                } else {
+                    self.open_character_web_sheet(url);
+                }
             }
         }
         let key = egui::Id::unique(("web-sheet-draft", path));

@@ -177,28 +177,7 @@ fn kind_label(kind: MapKind) -> &'static str {
 }
 
 fn initials(label: &str) -> String {
-    let parts: Vec<&str> = label.split_whitespace().collect();
-    if parts.len() >= 2 {
-        parts[..2]
-            .iter()
-            .filter_map(|p| p.chars().next())
-            .flat_map(char::to_uppercase)
-            .collect()
-    } else {
-        let s: String = parts
-            .first()
-            .unwrap_or(&"")
-            .chars()
-            .filter(|c| c.is_alphanumeric())
-            .take(2)
-            .flat_map(char::to_uppercase)
-            .collect();
-        if s.is_empty() {
-            "?".into()
-        } else {
-            s
-        }
-    }
+    tableside_core::map::token_initials(label)
 }
 
 fn screen(map: Rect, p: (f32, f32)) -> Pos2 {
