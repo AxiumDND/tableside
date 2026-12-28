@@ -1159,7 +1159,7 @@ impl PlayerApp {
             .and_then(|url| self.texture(ctx, url));
         match scene.kind.as_str() {
             "legend" => {
-                let (night, title) = match tableside_core::scenes::parse_legend_look(&scene.look) {
+                let (night, _) = match tableside_core::scenes::parse_legend_look(&scene.look) {
                     "embers" => (
                         Color32::from_rgb(0x2A, 0x14, 0x08),
                         Color32::from_rgb(0xF0, 0xD9, 0xA0),
@@ -1184,9 +1184,9 @@ impl PlayerApp {
                 egui::ScrollArea::vertical()
                     .id_salt(("legend", scene.started_at))
                     .show(&mut content, |ui| {
-                        ui.label(egui::RichText::new(&scene.title).size(32.0).color(title));
-                        ui.add_space(16.0);
-                        for paragraph in scene.body.split("\n\n") {
+                        // The legend title is a label for the DM only.
+                        let body = tableside_core::scenes::legend_plain_text(&scene.body);
+                        for paragraph in body.split("\n\n") {
                             ui.label(
                                 egui::RichText::new(paragraph.trim())
                                     .size(20.0)

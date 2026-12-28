@@ -561,16 +561,16 @@ fn draw_map(
                 _ => Color32::from_rgb(0xC9, 0xA2, 0x27),
             };
             ui.painter().circle_filled(center, radius, color);
+            ui.painter().text(
+                center,
+                egui::Align2::CENTER_CENTER,
+                token.label.chars().next().unwrap_or('?').to_string(),
+                egui::FontId::proportional((radius * 0.9).max(12.0)),
+                Color32::WHITE,
+            );
         }
         ui.painter()
             .circle_stroke(center, radius, egui::Stroke::new(2.0, Color32::WHITE));
-        ui.painter().text(
-            center,
-            egui::Align2::CENTER_CENTER,
-            token.label.chars().next().unwrap_or('?').to_string(),
-            egui::FontId::proportional((radius * 0.9).max(12.0)),
-            Color32::WHITE,
-        );
         let label = ui.painter().text(
             Pos2::new(center.x, center.y + radius + 2.0),
             egui::Align2::CENTER_TOP,
@@ -697,20 +697,10 @@ fn draw_legend(ui: &mut egui::Ui, legend: &tableside_core::player::PlayerLegend)
 
     let scale = (rect.height() / 720.0).clamp(0.4, 1.8);
     let width = (card.width() - 56.0 * scale).min(900.0 * scale).max(40.0);
+    // The legend title is a label for the DM only.
     let mut blocks = Vec::new();
-    if !legend.title.is_empty() {
-        blocks.push((
-            ui.painter().layout(
-                legend.title.clone(),
-                egui::FontId::new(36.0 * scale, crate::theme::display()),
-                title,
-                width,
-            ),
-            title,
-        ));
-    }
-    for paragraph in legend
-        .body
+    let body_text = tableside_core::scenes::legend_plain_text(&legend.body);
+    for paragraph in body_text
         .split("\n\n")
         .map(str::trim)
         .filter(|p| !p.is_empty())
@@ -785,6 +775,13 @@ fn legend_colors(look: &str) -> (Color32, Color32, Color32, Color32) {
     }
 }
 
+fn hyperspace_phase(elapsed_ms: f64, speed: f64, index: usize, reach: f32) -> f32 {
+    if reach <= 0.0 {
+        return 0.0;
+    }
+    ((elapsed_ms * speed + index as f64 * 37.0).rem_euclid(reach as f64)) as f32
+}
+
 fn draw_hyperspace(
     ui: &mut egui::Ui,
     jump: &tableside_core::player::PlayerHyperspace,
@@ -793,16 +790,18 @@ fn draw_hyperspace(
 ) {
     let rect = ui.max_rect();
     ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis() as f32)
-        .unwrap_or(0.0);
+    let elapsed = now_ms() - jump.started_at;
+    let now = if jump.started_at == 0 {
+        ui.input(|i| i.time) * 1000.0
+    } else {
+        elapsed.max(0) as f64
+    };
     let center = rect.center();
     let reach = rect.width().max(rect.height());
     for i in 0..140 {
         let angle = (i as f32 / 140.0) * std::f32::consts::TAU + (i % 5) as f32 * 0.11;
-        let speed = 0.22 + (i % 9) as f32 * 0.03;
-        let phase = ((now * speed) + i as f32 * 37.0) % reach;
+        let speed = 0.22 + (i % 9) as f64 * 0.03;
+        let phase = hyperspace_phase(now, speed, i, reach);
         let dist = 8.0 + phase;
         let dir = Vec2::new(angle.cos(), angle.sin());
         let start = center + dir * dist;
@@ -814,7 +813,6 @@ fn draw_hyperspace(
             );
         }
     }
-    let elapsed = now_ms() - jump.started_at;
     if let Some(arrived) = jump.arrived_at {
         if let Some(tex) = local_texture(ui, campaign_folder, jump.planet_src.as_deref(), textures)
         {
@@ -1475,5 +1473,114 @@ mod preview_tests {
                 assert!(preview.contains(*pos), "{text} at {pos:?}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn texts(output: &egui::FullOutput) -> Vec<String> {
+        output
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn legend_hides_dm_title_and_renders_plain_text() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let legend = tableside_core::player::PlayerLegend {
+            title: "Secret DM label".into(),
+            body: "**Long ago**, [[Lira]] found the well.".into(),
+            look: "mist".into(),
+            started_at: now_ms(),
+            end_src: None,
+        };
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0));
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            },
+            |ui| draw_legend(ui, &legend),
+        );
+        let found = texts(&output);
+        output.textures_delta.clear();
+        assert!(found.iter().any(|t| t == "Long ago, Lira found the well."));
+        assert!(!found.iter().any(|t| t.contains("Secret DM label")));
+    }
+
+    #[test]
+    fn token_initial_is_only_drawn_without_a_portrait() {
+        let ctx = egui::Context::default();
+        let folder =
+            std::env::temp_dir().join(format!("tableside-tv-token-test-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 255, 255, 255]))
+            .save(folder.join("portrait.png"))
+            .unwrap();
+        let image = egui::ColorImage::filled([4, 4], Color32::WHITE);
+        let texture = ctx.load_texture("map", image, Default::default());
+        let mut textures = TextureCache::new();
+        let token = |label: &str, image_src: Option<String>| tableside_core::player::PlayerMapToken {
+            id: label.into(),
+            x: 0.5,
+            y: 0.5,
+            size: 0.1,
+            label: label.into(),
+            kind: "npc".into(),
+            image_src,
+            overlay_tags: Vec::new(),
+            combatant_id: None,
+            source_token: None,
+        };
+        let map = tableside_core::player::PlayerMapView {
+            zoom: 1.0,
+            center_x: 0.5,
+            center_y: 0.5,
+            fog: String::new(),
+            fog_size: tableside_core::fog::DEFAULT_FOG_SIZE,
+            tokens: vec![
+                token(
+                    "Bren",
+                    Some(tableside_core::paths::tabledm_file_url("portrait.png")),
+                ),
+                token("Lira", None),
+                token(
+                    "Mara",
+                    Some(tableside_core::paths::tabledm_file_url("missing.png")),
+                ),
+            ],
+            pins: Vec::new(),
+        };
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0));
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            },
+            |ui| draw_map(ui, &texture, &map, &folder, &mut textures),
+        );
+        let found = texts(&output);
+        output.textures_delta.clear();
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(!found.iter().any(|t| t == "B"));
+        assert!(found.iter().any(|t| t == "Bren"));
+        assert!(found.iter().any(|t| t == "L"));
+        assert!(found.iter().any(|t| t == "M"));
+    }
+
+    #[test]
+    fn hyperspace_streaks_move_between_consecutive_frames() {
+        let first = hyperspace_phase(1000.0, 0.22, 0, 1280.0);
+        let second = hyperspace_phase(1016.0, 0.22, 0, 1280.0);
+        assert!(second > first);
+        assert!((second - first - 3.52).abs() < 0.01);
     }
 }

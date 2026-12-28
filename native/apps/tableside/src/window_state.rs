@@ -99,6 +99,8 @@ pub(crate) struct WindowState {
     monitors: Vec<MonitorInfo>,
     monitor_checked: Option<Instant>,
     monitor_count: usize,
+    friendly_names: std::collections::HashMap<String, String>,
+    dm_monitor: Option<usize>,
 }
 
 impl WindowState {
@@ -122,6 +124,32 @@ impl WindowState {
                 }
             }
         }
+    }
+
+    pub(super) fn monitor_description(&self, index: usize) -> String {
+        let Some(monitor) = self.monitors.get(index) else {
+            return format!("Monitor {}", index + 1);
+        };
+        let name = self
+            .friendly_names
+            .get(&monitor.name)
+            .map(String::as_str)
+            .unwrap_or(monitor.name.trim());
+        let name = if name.is_empty() {
+            format!("Monitor {}", index + 1)
+        } else {
+            name.to_string()
+        };
+        format!(
+            "{name} · {}×{}{}",
+            monitor.width,
+            monitor.height,
+            if self.dm_monitor == Some(index) {
+                " (DM)"
+            } else {
+                ""
+            }
+        )
     }
 
     fn selected_monitor(&self) -> Option<usize> {
@@ -150,6 +178,65 @@ macro_rules! monitors_of {
     }};
 }
 
+macro_rules! update_monitor_details {
+    ($state:expr, $window:expr) => {{
+        let current = $window.current_monitor();
+        $state.dm_monitor = current.and_then(|current| {
+            let position = current.position();
+            let size = current.size();
+            let name = current.name().unwrap_or_default();
+            $state.monitors.iter().position(|m| {
+                m.name == name
+                    && m.x == position.x
+                    && m.y == position.y
+                    && m.width == size.width
+                    && m.height == size.height
+            })
+        });
+        let mut names = std::collections::HashMap::new();
+        #[cfg(windows)]
+        for info in platform::windows_monitors() {
+            if !info.label.is_empty() {
+                names.insert(info.device, info.label);
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            use gtk::gdk::prelude::*;
+            if let Some(display) = gtk::gdk::Display::default() {
+                for monitor in &$state.monitors {
+                    for i in 0..display.n_monitors() {
+                        let Some(gdk) = display.monitor(i) else {
+                            continue;
+                        };
+                        let geometry = gdk.geometry();
+                        let scale = gdk.scale_factor().max(1);
+                        if geometry.x() * scale == monitor.x && geometry.y() * scale == monitor.y {
+                            let model = gdk.model().map(|s| s.to_string()).unwrap_or_default();
+                            let model = model.trim();
+                            if !model.is_empty()
+                                && model != monitor.name
+                                && !model.eq_ignore_ascii_case("unknown")
+                            {
+                                names.insert(
+                                    monitor.name.clone(),
+                                    if monitor.name.is_empty() {
+                                        model.to_string()
+                                    } else {
+                                        format!("{model} ({})", monitor.name)
+                                    },
+                                );
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        $state.friendly_names = names;
+    }};
+}
+
 impl super::DmApp {
     pub(super) fn init_window_state(&mut self, cc: &eframe::CreationContext<'_>) {
         let state = &mut self.display_ui.windows;
@@ -158,6 +245,7 @@ impl super::DmApp {
             .and_then(|v| serde_json::from_value(v.clone()).ok());
         if let Some(window) = cc.winit_window() {
             state.monitors = monitors_of!(window);
+            update_monitor_details!(state, window);
         }
         self.display_ui.monitor = self.display_ui.windows.selected_monitor();
     }
@@ -190,6 +278,7 @@ impl super::DmApp {
                 if monitors != state.monitors {
                     state.monitors = monitors;
                 }
+                update_monitor_details!(state, window);
                 if state.saved_monitor.is_some() {
                     self.display_ui.monitor = state.selected_monitor();
                 }
@@ -232,8 +321,194 @@ impl super::DmApp {
     }
 }
 
+#[cfg(windows)]
+mod platform {
+    use std::ffi::c_void;
+
+    pub(super) struct WindowsMonitor {
+        pub device: String,
+        pub label: String,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct Luid {
+        low: u32,
+        high: i32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct PathInfo {
+        source_adapter: Luid,
+        source_id: u32,
+        source_mode: u32,
+        source_flags: u32,
+        target_adapter: Luid,
+        target_id: u32,
+        target_rest: [u32; 9],
+        flags: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct ModeInfo {
+        data: [u64; 8],
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct Header {
+        kind: u32,
+        size: u32,
+        adapter: Luid,
+        id: u32,
+    }
+
+    #[repr(C)]
+    struct SourceName {
+        header: Header,
+        name: [u16; 32],
+    }
+
+    #[repr(C)]
+    struct TargetName {
+        header: Header,
+        flags: u32,
+        technology: u32,
+        manufacturer: u16,
+        product: u16,
+        connector: u32,
+        friendly: [u16; 64],
+        path: [u16; 128],
+    }
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetDisplayConfigBufferSizes(flags: u32, paths: *mut u32, modes: *mut u32) -> i32;
+        fn QueryDisplayConfig(
+            flags: u32,
+            path_count: *mut u32,
+            paths: *mut PathInfo,
+            mode_count: *mut u32,
+            modes: *mut ModeInfo,
+            topology: *mut c_void,
+        ) -> i32;
+        fn DisplayConfigGetDeviceInfo(header: *mut Header) -> i32;
+    }
+
+    fn wide(value: &[u16]) -> String {
+        let end = value.iter().position(|&c| c == 0).unwrap_or(value.len());
+        String::from_utf16_lossy(&value[..end])
+    }
+
+    pub(super) fn windows_monitors() -> Vec<WindowsMonitor> {
+        const ACTIVE: u32 = 2;
+        let mut paths: Vec<PathInfo> = Vec::new();
+        for _ in 0..3 {
+            let (mut path_count, mut mode_count) = (0, 0);
+            // SAFETY: all pointers refer to initialized values or vectors of the
+            // requested length, and the structures match the Windows ABI.
+            unsafe {
+                if GetDisplayConfigBufferSizes(ACTIVE, &mut path_count, &mut mode_count) != 0 {
+                    return Vec::new();
+                }
+                paths = vec![PathInfo::default(); path_count as usize];
+                let mut modes = vec![ModeInfo::default(); mode_count as usize];
+                let result = QueryDisplayConfig(
+                    ACTIVE,
+                    &mut path_count,
+                    paths.as_mut_ptr(),
+                    &mut mode_count,
+                    modes.as_mut_ptr(),
+                    std::ptr::null_mut(),
+                );
+                if result == 122 {
+                    paths.clear();
+                    continue;
+                }
+                if result != 0 {
+                    return Vec::new();
+                }
+                paths.truncate(path_count as usize);
+                break;
+            }
+        }
+        let mut result: Vec<WindowsMonitor> = Vec::new();
+        for path in paths {
+            let mut source = SourceName {
+                header: Header {
+                    kind: 1,
+                    size: std::mem::size_of::<SourceName>() as u32,
+                    adapter: path.source_adapter,
+                    id: path.source_id,
+                },
+                name: [0; 32],
+            };
+            let mut target = TargetName {
+                header: Header {
+                    kind: 2,
+                    size: std::mem::size_of::<TargetName>() as u32,
+                    adapter: path.target_adapter,
+                    id: path.target_id,
+                },
+                flags: 0,
+                technology: 0,
+                manufacturer: 0,
+                product: 0,
+                connector: 0,
+                friendly: [0; 64],
+                path: [0; 128],
+            };
+            // SAFETY: both headers are the first field of repr(C) structures and
+            // contain the correct structure size.
+            unsafe {
+                if DisplayConfigGetDeviceInfo(&mut source.header) != 0 {
+                    continue;
+                }
+                DisplayConfigGetDeviceInfo(&mut target.header);
+            }
+            let device = wide(&source.name);
+            if result.iter().any(|m| m.device == device) {
+                continue;
+            }
+            result.push(WindowsMonitor {
+                device,
+                label: wide(&target.friendly).trim().to_string(),
+            });
+        }
+        result
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn monitor_picker_describes_name_resolution_and_dm_screen() {
+        let mut state = WindowState::default();
+        state.monitors = vec![
+            MonitorInfo {
+                name: "HDMI-1".into(),
+                width: 3840,
+                height: 2160,
+                ..Default::default()
+            },
+            MonitorInfo {
+                width: 1920,
+                height: 1080,
+                ..Default::default()
+            },
+        ];
+        state.dm_monitor = Some(1);
+        assert_eq!(state.monitor_description(0), "HDMI-1 · 3840×2160");
+        assert_eq!(state.monitor_description(1), "Monitor 2 · 1920×1080 (DM)");
+        state
+            .friendly_names
+            .insert("HDMI-1".into(), "Living room TV".into());
+        assert_eq!(state.monitor_description(0), "Living room TV · 3840×2160");
+        assert_eq!(state.monitor_description(2), "Monitor 3");
+    }
+
     use super::*;
 
     fn dir(name: &str) -> std::path::PathBuf {

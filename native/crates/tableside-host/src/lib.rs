@@ -1102,8 +1102,9 @@ fn snapshot_for(inner: &HostInner, account: &StoredAccount) -> VttTableSnapshot 
     let mut scene = tableside_core::vtt::RemoteScene::default();
     if let Some(legend) = &player.legend {
         scene.kind = "legend".into();
-        scene.title = legend.title.clone();
-        scene.body = legend.body.clone();
+        // The legend title is a label for the DM only.
+        scene.title.clear();
+        scene.body = tableside_core::scenes::legend_plain_text(&legend.body);
         scene.look = legend.look.clone();
         scene.started_at = legend.started_at;
     } else if player.crawl.is_some() {
