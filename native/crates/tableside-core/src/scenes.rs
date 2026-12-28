@@ -199,6 +199,114 @@ pub fn scene_images(block: &SceneBlock) -> Vec<String> {
         .collect()
 }
 
+/// Gallery, video, and phone scenes need media or a caller before they can be shown.
+pub fn scene_can_play(scene: &SceneBlock) -> bool {
+    match scene.kind.as_str() {
+        "gallery" => {
+            !scene_images(scene).is_empty()
+                || scene.lines.iter().any(|line| {
+                    let lower = line.to_ascii_lowercase();
+                    lower.contains("](")
+                        && [".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".bmp"]
+                            .iter()
+                            .any(|ext| lower.contains(ext))
+                })
+        }
+        "video" => {
+            let field = ["video", "clip", "file"]
+                .iter()
+                .find_map(|key| scene_field(scene, key))
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty());
+            field.is_some() || !scene_images(scene).is_empty()
+        }
+        "phone" => {
+            ["npc", "caller", "from"]
+                .iter()
+                .find_map(|key| scene_field(scene, key))
+                .is_some_and(|value| !value.trim().is_empty())
+                || scene
+                    .lines
+                    .iter()
+                    .any(|line| line.contains("[[") && !line.contains("![["))
+        }
+        _ => true,
+    }
+}
+
+pub const BOX_OF_DOOM_TUMBLE_MS: i64 = 1800;
+pub const BOX_OF_DOOM_REVEAL_MS: i64 = 650;
+pub const BOX_OF_DOOM_VERDICT_AT: i64 = BOX_OF_DOOM_TUMBLE_MS + BOX_OF_DOOM_REVEAL_MS;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoxOfDoomPhase {
+    Wait,
+    Tumble,
+    Reveal,
+    Verdict,
+}
+
+pub fn box_of_doom_phase(rolled: bool, started_at: i64, now: i64) -> BoxOfDoomPhase {
+    if !rolled {
+        return BoxOfDoomPhase::Wait;
+    }
+    let elapsed = (now - started_at).max(0);
+    if elapsed < BOX_OF_DOOM_TUMBLE_MS {
+        BoxOfDoomPhase::Tumble
+    } else if elapsed < BOX_OF_DOOM_VERDICT_AT {
+        BoxOfDoomPhase::Reveal
+    } else {
+        BoxOfDoomPhase::Verdict
+    }
+}
+
+pub fn box_of_doom_tumble_face(started_at: i64, now: i64, salt: i32) -> i32 {
+    let tick = ((now - started_at).max(0) / 70) as i32;
+    1 + ((tick * 7 + 3 + salt * 11) % 20)
+}
+
+pub const HYPERSPACE_STARFIELD_MS: i64 = 1600;
+pub const HYPERSPACE_ENTER_MS: i64 = 1200;
+pub const HYPERSPACE_TUNNEL_HOLD_MS: i64 = 1600;
+pub const HYPERSPACE_SHIP_AT_MS: i64 =
+    HYPERSPACE_STARFIELD_MS + HYPERSPACE_ENTER_MS + HYPERSPACE_TUNNEL_HOLD_MS;
+pub const HYPERSPACE_EXIT_STREAK_MS: i64 = 1800;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HyperspacePhase {
+    Stars,
+    Tunnel,
+    Cruise,
+    ExitStreaks,
+    Reveal,
+}
+
+pub fn hyperspace_phase_at(elapsed_ms: i64, arrived_elapsed_ms: Option<i64>) -> HyperspacePhase {
+    if let Some(arrived) = arrived_elapsed_ms {
+        if arrived < HYPERSPACE_EXIT_STREAK_MS {
+            HyperspacePhase::ExitStreaks
+        } else {
+            HyperspacePhase::Reveal
+        }
+    } else if elapsed_ms < HYPERSPACE_STARFIELD_MS {
+        HyperspacePhase::Stars
+    } else if elapsed_ms < HYPERSPACE_SHIP_AT_MS {
+        HyperspacePhase::Tunnel
+    } else {
+        HyperspacePhase::Cruise
+    }
+}
+
+pub fn hyperspace_warp(phase: HyperspacePhase, elapsed_ms: i64) -> f32 {
+    match phase {
+        HyperspacePhase::Stars | HyperspacePhase::Cruise | HyperspacePhase::Reveal => 0.0,
+        HyperspacePhase::ExitStreaks => 1.0,
+        HyperspacePhase::Tunnel => ((elapsed_ms - HYPERSPACE_STARFIELD_MS) as f32
+            / HYPERSPACE_ENTER_MS as f32)
+            .clamp(0.0, 1.0),
+    }
+}
+
 pub fn scene_field(block: &SceneBlock, key: &str) -> Option<String> {
     let prefix = format!("{}:", key.to_ascii_lowercase());
     block.lines.iter().find_map(|line| {
@@ -234,10 +342,28 @@ mod tests {
     #[test]
     fn reads_legend_style_aliases() {
         let cases: [(&str, &[&str]); 4] = [
-            ("mist", &["mist", "smoke", "fog", "gothic", "strahd", "unknown", ""]),
-            ("embers", &["embers", "ember", "fire", "campfire", "sparks", "camp_fire"]),
+            (
+                "mist",
+                &["mist", "smoke", "fog", "gothic", "strahd", "unknown", ""],
+            ),
+            (
+                "embers",
+                &["embers", "ember", "fire", "campfire", "sparks", "camp_fire"],
+            ),
             ("crimson", &["crimson", "blood", "vampire", "vitae"]),
-            ("neon", &["neon", "cyber", "cyberpunk", "holo", "scifi", "sci-fi", "void", " SCI - FI "]),
+            (
+                "neon",
+                &[
+                    "neon",
+                    "cyber",
+                    "cyberpunk",
+                    "holo",
+                    "scifi",
+                    "sci-fi",
+                    "void",
+                    " SCI - FI ",
+                ],
+            ),
         ];
         for (expected, aliases) in cases {
             for alias in aliases {
@@ -280,5 +406,48 @@ Read [the tale](https://example.com) with `care` and ~~doubt~~.
         assert_eq!(scenes[0].title, "The Pale Well");
         assert!(scene_body(&scenes[0]).contains("vanishes"));
         assert_eq!(scene_images(&scenes[1]).len(), 2);
+    }
+
+    #[test]
+    fn empty_gallery_video_and_phone_cannot_play() {
+        let gallery = &extract_scenes("[!gallery] Faces\ninterval: manual\n[!/gallery]\n")[0];
+        assert!(!scene_can_play(gallery));
+        let gallery = &extract_scenes("[!gallery] Faces\n![[One.png]]\n[!/gallery]\n")[0];
+        assert!(scene_can_play(gallery));
+        let video = &extract_scenes("[!video] Clip\n[!/video]\n")[0];
+        assert!(!scene_can_play(video));
+        let video = &extract_scenes("[!video] Clip\nvideo: ![[intro.mp4]]\n[!/video]\n")[0];
+        assert!(scene_can_play(video));
+        let phone = &extract_scenes("[!phone] Call\n[!/phone]\n")[0];
+        assert!(!scene_can_play(phone));
+        let phone = &extract_scenes("[!phone] Call\nnpc: [[Ash]]\n[!/phone]\n")[0];
+        assert!(scene_can_play(phone));
+    }
+
+    #[test]
+    fn hyperspace_holds_starfield_then_tunnel_then_ship() {
+        assert_eq!(hyperspace_phase_at(0, None), HyperspacePhase::Stars);
+        assert_eq!(hyperspace_phase_at(1599, None), HyperspacePhase::Stars);
+        assert_eq!(hyperspace_phase_at(1600, None), HyperspacePhase::Tunnel);
+        assert_eq!(hyperspace_phase_at(4399, None), HyperspacePhase::Tunnel);
+        assert_eq!(hyperspace_phase_at(4400, None), HyperspacePhase::Cruise);
+        assert_eq!(
+            hyperspace_phase_at(5000, Some(0)),
+            HyperspacePhase::ExitStreaks
+        );
+        assert_eq!(hyperspace_warp(HyperspacePhase::Stars, 800), 0.0);
+        assert!(hyperspace_warp(HyperspacePhase::Tunnel, 2200) > 0.4);
+    }
+
+    #[test]
+    fn box_of_doom_tumbles_before_the_verdict() {
+        assert_eq!(box_of_doom_phase(false, 1000, 1000), BoxOfDoomPhase::Wait);
+        assert_eq!(box_of_doom_phase(true, 1000, 1000), BoxOfDoomPhase::Tumble);
+        assert_eq!(box_of_doom_phase(true, 1000, 2800), BoxOfDoomPhase::Reveal);
+        assert_eq!(box_of_doom_phase(true, 1000, 3450), BoxOfDoomPhase::Verdict);
+        assert_ne!(
+            box_of_doom_tumble_face(1000, 1000, 0),
+            box_of_doom_tumble_face(1000, 1140, 0)
+        );
     }
 }

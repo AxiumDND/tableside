@@ -1425,9 +1425,7 @@ if self.show_right {
                 }
             let Some(path) = self.open_path.clone() else {
                 self.web.place(None, 1.0);
-                ui.centered_and_justified(|ui| {
-                    ui.label("Open a note from the file tree.");
-                });
+                self.draw_start_screen(ui);
                 return;
             };
             ui.horizontal_wrapped(|ui| {
@@ -1476,33 +1474,66 @@ if self.show_right {
                     }
                 }
                 let scenes = extract_scenes(&self.note_text);
+                let legend_ok = tableside_core::settings::legend_play_enabled(&self.console_theme());
                 for kind in ["legend", "gallery", "video", "phone", "hyperspace"] {
                     let matching: Vec<_> = scenes
                         .iter()
                         .filter(|scene| scene.kind == kind)
                         .cloned()
                         .collect();
+                    if matching.is_empty() {
+                        continue;
+                    }
+                    let playable: Vec<_> = matching
+                        .iter()
+                        .filter(|scene| {
+                            (kind != "legend" || legend_ok)
+                                && tableside_core::scenes::scene_can_play(scene)
+                        })
+                        .cloned()
+                        .collect();
+                    let hint = if kind == "legend" && !legend_ok {
+                        "Classic, Light, or Vampire look required"
+                    } else if playable.is_empty() {
+                        match kind {
+                            "gallery" => "Add at least one image",
+                            "video" => "Pick a video file",
+                            "phone" => "Pick an NPC",
+                            _ => "",
+                        }
+                    } else {
+                        ""
+                    };
                     if matching.len() == 1 {
-                        if ui.button(format!("Show {kind}")).clicked() {
+                        let enabled = !playable.is_empty();
+                        let response = ui.add_enabled(enabled, egui::Button::new(format!("Show {kind}")));
+                        if !hint.is_empty() {
+                            response.clone().on_hover_text(hint);
+                        }
+                        if response.clicked() {
                             self.play_scene(kind);
                         }
-                    } else if matching.len() > 1 {
-                        ui.menu_button(format!("Show {kind}"), |ui| {
-                            for (index, scene) in matching.into_iter().enumerate() {
-                                let label = if scene.title.is_empty() {
-                                    format!("{} {}", kind, index + 1)
-                                } else {
-                                    scene.title.clone()
-                                };
-                                if ui.button(label).clicked() {
-                                    if let (Some(campaign), Some(path)) =
-                                        (self.campaign.clone(), self.open_path.clone())
-                                    {
-                                        self.play_scene_block(&campaign, &path, scene);
+                    } else {
+                        ui.add_enabled_ui(!playable.is_empty(), |ui| {
+                            ui.menu_button(format!("Show {kind}"), |ui| {
+                                for (index, scene) in matching.clone().into_iter().enumerate() {
+                                    let can = (kind != "legend" || legend_ok)
+                                        && tableside_core::scenes::scene_can_play(&scene);
+                                    let label = if scene.title.is_empty() {
+                                        format!("{} {}", kind, index + 1)
+                                    } else {
+                                        scene.title.clone()
+                                    };
+                                    if ui.add_enabled(can, egui::Button::new(label)).clicked() {
+                                        if let (Some(campaign), Some(path)) =
+                                            (self.campaign.clone(), self.open_path.clone())
+                                        {
+                                            self.play_scene_block(&campaign, &path, scene);
+                                        }
+                                        ui.close();
                                     }
-                                    ui.close();
                                 }
-                            }
+                            });
                         });
                     }
                 }
@@ -1584,6 +1615,18 @@ if self.show_right {
                 return;
             }
             if self.draw_legacy_character(ui, &path) {
+                return;
+            }
+            if !is_note_ext(
+                &Path::new(&path)
+                    .extension()
+                    .map(|e| format!(".{}", e.to_string_lossy()))
+                    .unwrap_or_default(),
+            ) && self.selected_image.is_none()
+            {
+                ui.label(
+                    egui::RichText::new("No preview for this file type.").color(theme::muted()),
+                );
                 return;
             }
             if self.map_data.is_some() && !self.editing {
@@ -1778,6 +1821,91 @@ fn wiki_image(line: &str) -> Option<String> {
 
 fn first_wiki_image(markdown: &str) -> Option<String> {
     markdown.lines().find_map(wiki_image)
+}
+
+impl DmApp {
+    fn draw_start_screen(&mut self, ui: &mut egui::Ui) {
+        let has_campaign = self.campaign.is_some();
+        egui::ScrollArea::vertical()
+            .id_salt("start-screen")
+            .show(ui, |ui| {
+                ui.set_max_width(560.0);
+                ui.add_space(18.0);
+                ui.label(
+                    egui::RichText::new(if has_campaign {
+                        "Pick a note to begin"
+                    } else {
+                        APP_NAME
+                    })
+                    .family(theme::bold())
+                    .size(26.0)
+                    .color(gold()),
+                );
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new(if has_campaign {
+                        "Start Here has the overview. Then open a session, game night sheet, or map from the file tree. Right-click a folder to add players, NPCs, places, or shops."
+                    } else {
+                        "Local dual-monitor tool for in-person games. Pick a system and a look when you create a campaign (D&D 5e, Pathfinder 2e, or Vampire 5th). Your laptop is the DM console; the second screen shows maps and art — no account, no cloud. First launch opens Greystead, a D&D 5e level-1 one-shot; Sample loads the same folder."
+                    })
+                    .size(14.0)
+                    .color(theme::ink()),
+                );
+                if !has_campaign {
+                    ui.add_space(10.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .add(egui::Button::new(
+                                egui::RichText::new("Open Sample").family(theme::bold()),
+                            ))
+                            .clicked()
+                        {
+                            self.open_sample();
+                        }
+                        if ui.button("Open campaign folder").clicked() {
+                            if let Some(folder) =
+                                self.folder_dialog("Open campaign folder").pick_folder()
+                            {
+                                self.open_chosen_campaign(folder);
+                            }
+                        }
+                    });
+                }
+                ui.add_space(12.0);
+                for (title, body) in [
+                    (
+                        "1. Show the table",
+                        "Click a map or portrait in a note, then Show to players (or Alt+S).",
+                    ),
+                    (
+                        "2. Run combat",
+                        "Open Combat. Use night-sheet Add to initiative (NPCs auto-roll), or Add all players plus the Bestiary list. Next turn: Alt+T. Previous: Alt+Shift+T.",
+                    ),
+                    (
+                        "3. Look up rules",
+                        "Lookup searches the pack for this campaign. D&D 5e uses the bundled SRD; optional PHB/DMG text in Additional books adds extra chips.",
+                    ),
+                ] {
+                    theme::card(theme::line()).show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(title)
+                                .family(theme::bold())
+                                .size(14.0)
+                                .color(gold()),
+                        );
+                        ui.label(egui::RichText::new(body).size(13.0).color(theme::ink()));
+                    });
+                    ui.add_space(6.0);
+                }
+                ui.label(
+                    egui::RichText::new(
+                        "Open Help & settings in the header for the campaign look, night-sheet, and Lookup recipes.",
+                    )
+                    .size(12.0)
+                    .color(theme::muted()),
+                );
+            });
+    }
 }
 
 fn fit(bounds: Rect, size: Vec2) -> Rect {

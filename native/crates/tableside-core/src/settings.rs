@@ -117,6 +117,12 @@ mod tests {
         remember_open_campaign(&dir, &campaign, Some("Sessions/Tonight.md"));
         let settings = read_electron_settings(&dir);
         assert_eq!(settings.theme.as_deref(), Some("classic"));
+        assert!(legend_play_enabled("classic"));
+        assert!(legend_play_enabled("light"));
+        assert!(legend_play_enabled("vampire"));
+        assert!(!legend_play_enabled("scifi"));
+        assert!(!legend_play_enabled("cyberpunk"));
+        assert!(!legend_play_enabled("matrix"));
         assert_eq!(settings.table_mode.as_deref(), Some("vtt"));
         assert_eq!(
             restored_campaign_folder(&settings).as_deref(),
@@ -228,6 +234,11 @@ pub const THEMES: [(&str, &str, &str); 6] = [
 
 pub fn is_theme(value: &str) -> bool {
     THEMES.iter().any(|(id, _, _)| *id == value)
+}
+
+/// Opening legend scroll on the player screen. Classic, Light, and Vampire looks.
+pub fn legend_play_enabled(theme: &str) -> bool {
+    matches!(theme, "classic" | "light" | "vampire")
 }
 
 pub fn resolve_theme(data_dir: &Path, campaign: Option<&Path>) -> String {

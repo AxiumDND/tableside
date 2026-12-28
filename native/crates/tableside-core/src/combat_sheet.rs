@@ -601,9 +601,7 @@ fn parse_encounter(title: &str, body: &str) -> Option<Encounter> {
             }
         }
     }
-    if encounter.members.is_empty() && roster.is_none() {
-        return None;
-    }
+    // A combat heading or empty combat block still loads the party.
     Some(encounter)
 }
 
@@ -1240,6 +1238,13 @@ mod tests {
         assert!(is_combat_heading("Encounter — ambush"));
         assert!(!is_combat_heading("🕯 The passage (no combat)"));
         assert!(!is_combat_heading("Aftermath"));
+        let empty = parse_encounters("## Night combat\nKeep moving.\n");
+        assert_eq!(empty.len(), 1);
+        assert!(empty[0].include_party);
+        assert!(empty[0].members.is_empty());
+        let empty_block = encounter_from_block("Ambush", "The door is barred.\n").unwrap();
+        assert!(empty_block.include_party);
+        assert!(empty_block.members.is_empty());
         let encounters = parse_encounters(
             "## Night combat\n**Combatants:** [[Wolf]]\n\n## ⚔️ Ambush\n**Combatants:** [[Cultist]]\n",
         );

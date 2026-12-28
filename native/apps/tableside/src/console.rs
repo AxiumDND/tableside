@@ -326,7 +326,7 @@ impl DmApp {
         true
     }
 
-    fn folder_dialog(&self, title: &str) -> rfd::FileDialog {
+    pub(super) fn folder_dialog(&self, title: &str) -> rfd::FileDialog {
         let mut dialog = rfd::FileDialog::new().set_title(title);
         if let Some(campaign) = &self.campaign {
             dialog = dialog.set_directory(&campaign.folder);
@@ -334,7 +334,7 @@ impl DmApp {
         dialog
     }
 
-    fn open_chosen_campaign(&mut self, folder: PathBuf) {
+    pub(super) fn open_chosen_campaign(&mut self, folder: PathBuf) {
         if !self.preserve_unsaved() {
             return;
         }
@@ -713,8 +713,11 @@ impl DmApp {
             if let Some(path) = &self.open_path {
                 let mut current = files::parent(path);
                 while !current.is_empty() {
-                    self.console.collapsed.remove(current);
-                    self.console.expanded.insert(current.to_string());
+                    let name = current.rsplit('/').next().unwrap_or(current);
+                    if tableside_core::layout::folder_reveals_open_file(current, name, Some(path)) {
+                        self.console.collapsed.remove(current);
+                        self.console.expanded.insert(current.to_string());
+                    }
                     current = files::parent(current);
                 }
             }

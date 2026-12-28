@@ -97,7 +97,11 @@ impl PlayerApp {
         let _ = std::fs::create_dir_all(player_data_dir());
         let mut app = Self {
             client: TableClient::new(),
-            link: std::env::var("TABLESIDE_TABLE_LINK").unwrap_or_default(),
+            link: std::env::var("TABLESIDE_TABLE_LINK")
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+                .or_else(TableClient::saved_link)
+                .unwrap_or_default(),
             username: String::new(),
             password: String::new(),
             confirm: String::new(),
@@ -137,8 +141,30 @@ impl PlayerApp {
                 }
                 Err(error) => app.error = Some(error),
             }
+        } else {
+            app.restore_session();
         }
         app
+    }
+
+    fn restore_session(&mut self) {
+        if self.link.trim().is_empty() || !self.client.has_cookie() {
+            return;
+        }
+        match self.client.connect(&self.link) {
+            Ok(fingerprint) => {
+                self.fingerprint = Some(fingerprint);
+                match self.client.me() {
+                    Ok(session) => {
+                        self.character = session.character_name.clone();
+                        self.session_name = Some(session.character_name);
+                        self.error = None;
+                    }
+                    Err(_) => {}
+                }
+            }
+            Err(_) => {}
+        }
     }
 
     fn poll(&mut self) {
@@ -1318,29 +1344,53 @@ impl PlayerApp {
                 );
             }
             "hyperspace" => {
-                let t = ctx.input(|i| i.time) as f32;
+                let elapsed = (unix_ms() - scene.started_at).max(0);
+                let phase = tableside_core::scenes::hyperspace_phase_at(
+                    elapsed,
+                    scene
+                        .answered
+                        .then_some(tableside_core::scenes::HYPERSPACE_EXIT_STREAK_MS),
+                );
+                let warp = tableside_core::scenes::hyperspace_warp(phase, elapsed);
+                let t = elapsed as f32;
                 let center = rect.center();
                 let reach = rect.width().max(rect.height()).max(1.0);
                 for i in 0..140 {
                     let angle = i as f32 / 140.0 * std::f32::consts::TAU + (i % 5) as f32 * 0.11;
-                    let speed = 0.22 + (i % 9) as f32 * 0.03;
-                    let dist = 8.0 + (t * 1000.0 * speed + i as f32 * 37.0) % reach;
                     let dir = Vec2::new(angle.cos(), angle.sin());
+                    if warp < 0.04 {
+                        let radius = 10.0 + ((i * 17) % 97) as f32 / 97.0 * reach * 0.48;
+                        painter.circle_filled(
+                            center + dir * radius,
+                            if i % 7 == 0 { 1.6 } else { 0.8 },
+                            Color32::from_rgb(0xE6, 0xEE, 0xFF),
+                        );
+                        continue;
+                    }
+                    let speed = 0.22 + (i % 9) as f32 * 0.03;
+                    let dist = 8.0 + (t * speed + i as f32 * 37.0) % reach;
                     painter.line_segment(
                         [
                             center + dir * dist,
-                            center + dir * (dist + 22.0 + (i % 6) as f32 * 8.0),
+                            center + dir * (dist + (22.0 + (i % 6) as f32 * 8.0) * (0.35 + warp * 0.65)),
                         ],
-                        egui::Stroke::new(1.6, Color32::from_rgb(0xC8, 0xDC, 0xFF)),
+                        egui::Stroke::new(1.2 + warp * 0.8, Color32::from_rgb(0xC8, 0xDC, 0xFF)),
                     );
                 }
+                let show_ship = matches!(
+                    phase,
+                    tableside_core::scenes::HyperspacePhase::Cruise
+                        | tableside_core::scenes::HyperspacePhase::ExitStreaks
+                );
                 if let Some(tex) = &texture {
-                    let bounds = if scene.answered {
-                        rect
-                    } else {
-                        rect.shrink(rect.height() * 0.12)
-                    };
-                    paint(ui, tex, bounds);
+                    if scene.answered || show_ship {
+                        let bounds = if scene.answered {
+                            rect
+                        } else {
+                            rect.shrink(rect.height() * 0.12)
+                        };
+                        paint(ui, tex, bounds);
+                    }
                 }
                 painter.text(
                     Pos2::new(center.x, rect.bottom() - 36.0),

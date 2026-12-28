@@ -407,6 +407,7 @@ pub fn draw_tv(
     if player.show_initiative
         && !player.initiative.is_empty()
         && player.hourglass.is_none()
+        && player.box_of_doom.is_none()
         && !scene_open
     {
         draw_initiative(ui, player);
@@ -815,35 +816,69 @@ fn draw_hyperspace(
     } else {
         elapsed.max(0) as f64
     };
+    let arrived_elapsed = jump.arrived_at.map(|at| (now_ms() - at).max(0));
+    let jump_phase = if jump.started_at == 0 {
+        tableside_core::scenes::HyperspacePhase::Tunnel
+    } else {
+        tableside_core::scenes::hyperspace_phase_at(elapsed.max(0), arrived_elapsed)
+    };
+    let warp = tableside_core::scenes::hyperspace_warp(jump_phase, elapsed.max(0));
     let center = rect.center();
     let reach = rect.width().max(rect.height());
     for i in 0..140 {
         let angle = (i as f32 / 140.0) * std::f32::consts::TAU + (i % 5) as f32 * 0.11;
+        let dir = Vec2::new(angle.cos(), angle.sin());
+        if warp < 0.04 {
+            let radius = 10.0 + ((i * 17) % 97) as f32 / 97.0 * reach * 0.48;
+            let pos = center + dir * radius;
+            if rect.contains(pos) {
+                ui.painter().circle_filled(
+                    pos,
+                    if i % 7 == 0 { 1.6 } else { 0.8 },
+                    Color32::from_rgb(0xE6, 0xEE, 0xFF),
+                );
+            }
+            continue;
+        }
         let speed = 0.22 + (i % 9) as f64 * 0.03;
         let phase = hyperspace_phase(now, speed, i, reach);
         let dist = 8.0 + phase;
-        let dir = Vec2::new(angle.cos(), angle.sin());
         let start = center + dir * dist;
-        let end = center + dir * (dist + 22.0 + (i % 6) as f32 * 8.0);
+        let length = (22.0 + (i % 6) as f32 * 8.0) * (0.35 + warp * 0.65);
+        let end = center + dir * (dist + length);
         if rect.expand(40.0).contains(start) || rect.expand(40.0).contains(end) {
             ui.painter().line_segment(
                 [start, end],
-                egui::Stroke::new(1.6, Color32::from_rgb(0xC8, 0xDC, 0xFF)),
+                egui::Stroke::new(
+                    1.2 + warp * 0.8,
+                    Color32::from_rgba_unmultiplied(0xC8, 0xDC, 0xFF, (80.0 + warp * 175.0) as u8),
+                ),
             );
         }
     }
-    if let Some(arrived) = jump.arrived_at {
+    if jump_phase == tableside_core::scenes::HyperspacePhase::Reveal {
         if let Some(tex) = local_texture(ui, campaign_folder, jump.planet_src.as_deref(), textures)
         {
-            let alpha = ((now_ms() - arrived) as f32 / 1800.0).clamp(0.0, 1.0);
+            let alpha = arrived_elapsed
+                .map(|arrived| {
+                    ((arrived - tableside_core::scenes::HYPERSPACE_EXIT_STREAK_MS) as f32 / 1400.0)
+                        .clamp(0.0, 1.0)
+                })
+                .unwrap_or(1.0);
             paint_image(ui, &tex, rect, alpha);
         }
-    } else if elapsed >= 4400 || jump.started_at == 0 {
+    } else if matches!(
+        jump_phase,
+        tableside_core::scenes::HyperspacePhase::Cruise
+            | tableside_core::scenes::HyperspacePhase::ExitStreaks
+    ) || jump.started_at == 0
+    {
         if let Some(tex) = local_texture(ui, campaign_folder, jump.ship_src.as_deref(), textures) {
             let alpha = if jump.started_at == 0 {
                 1.0
             } else {
-                ((elapsed - 4400) as f32 / 1200.0).clamp(0.0, 1.0)
+                ((elapsed - tableside_core::scenes::HYPERSPACE_SHIP_AT_MS) as f32 / 1200.0)
+                    .clamp(0.0, 1.0)
             };
             paint_image(ui, &tex, rect.shrink(rect.height() * 0.12), alpha);
         }
@@ -1025,15 +1060,29 @@ fn draw_box(ui: &mut egui::Ui, doom: &tableside_core::player::PlayerBoxOfDoom) {
         egui::FontId::proportional(28.0),
         GOLD,
     );
-    let face = doom
-        .d20
-        .map(|value| value.to_string())
-        .unwrap_or_else(|| "?".into());
+    let now = now_ms();
+    let phase = tableside_core::scenes::box_of_doom_phase(doom.d20.is_some(), doom.started_at, now);
+    let tumbling = phase == tableside_core::scenes::BoxOfDoomPhase::Tumble;
+    let verdict = phase == tableside_core::scenes::BoxOfDoomPhase::Verdict;
+    let face = match phase {
+        tableside_core::scenes::BoxOfDoomPhase::Wait => "?".into(),
+        tableside_core::scenes::BoxOfDoomPhase::Tumble => {
+            tableside_core::scenes::box_of_doom_tumble_face(doom.started_at, now, 0).to_string()
+        }
+        _ => doom
+            .d20
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "?".into()),
+    };
     let die = Rect::from_center_size(rect.center() - Vec2::new(0.0, 12.0), Vec2::splat(168.0));
-    let tone = match doom.success {
-        Some(true) => Color32::from_rgb(0x2E, 0x6A, 0x3A),
-        Some(false) => Color32::from_rgb(0x7A, 0x2A, 0x2A),
-        None => Color32::from_rgb(0x3A, 0x2C, 0x20),
+    let tone = if verdict {
+        match doom.success {
+            Some(true) => Color32::from_rgb(0x2E, 0x6A, 0x3A),
+            Some(false) => Color32::from_rgb(0x7A, 0x2A, 0x2A),
+            None => Color32::from_rgb(0x3A, 0x2C, 0x20),
+        }
+    } else {
+        Color32::from_rgb(0x3A, 0x2C, 0x20)
     };
     ui.painter().rect_filled(die, 18.0, tone);
     ui.painter().rect_stroke(
@@ -1049,7 +1098,14 @@ fn draw_box(ui: &mut egui::Ui, doom: &tableside_core::player::PlayerBoxOfDoom) {
         egui::FontId::proportional(72.0),
         Color32::WHITE,
     );
-    if let Some(other) = doom.second_d20 {
+    if doom.second_d20.is_some() || tumbling && doom.second_d20.is_some() {
+        let other = if tumbling {
+            tableside_core::scenes::box_of_doom_tumble_face(doom.started_at, now, 1).to_string()
+        } else {
+            doom.second_d20
+                .map(|value| value.to_string())
+                .unwrap_or_else(|| "?".into())
+        };
         let second = die.translate(Vec2::new(die.width() + 32.0, 24.0));
         let second = Rect::from_center_size(second.center(), die.size() * 0.6);
         ui.painter()
@@ -1057,7 +1113,7 @@ fn draw_box(ui: &mut egui::Ui, doom: &tableside_core::player::PlayerBoxOfDoom) {
         ui.painter().text(
             second.center(),
             egui::Align2::CENTER_CENTER,
-            other.to_string(),
+            other,
             egui::FontId::proportional(40.0),
             Color32::GRAY,
         );
@@ -1067,13 +1123,24 @@ fn draw_box(ui: &mut egui::Ui, doom: &tableside_core::player::PlayerBoxOfDoom) {
     } else {
         format!("− {}", doom.modifier.abs())
     };
-    let detail = match (doom.d20, doom.total, doom.success) {
-        (Some(d20), Some(total), Some(success)) => format!(
-            "{d20} {signed} = {total}  ·  DC {}  ·  {}",
-            doom.dc,
-            if success { "Success" } else { "Failure" }
-        ),
-        _ => format!("DC {} · waiting to roll", doom.dc),
+    let detail = if verdict {
+        match (doom.d20, doom.total, doom.success) {
+            (Some(d20), Some(total), Some(success)) => format!(
+                "{d20} {signed} = {total}  ·  DC {}  ·  {}",
+                doom.dc,
+                if success { "Success" } else { "Failure" }
+            ),
+            _ => format!("DC {} · waiting to roll", doom.dc),
+        }
+    } else if tumbling {
+        format!("DC {} · rolling", doom.dc)
+    } else if phase == tableside_core::scenes::BoxOfDoomPhase::Reveal {
+        match doom.d20 {
+            Some(d20) => format!("{d20} {signed}  ·  DC {}", doom.dc),
+            None => format!("DC {} · waiting to roll", doom.dc),
+        }
+    } else {
+        format!("DC {} · waiting to roll", doom.dc)
     };
     ui.painter().text(
         Pos2::new(rect.center().x, die.max.y + 48.0),
@@ -1082,6 +1149,13 @@ fn draw_box(ui: &mut egui::Ui, doom: &tableside_core::player::PlayerBoxOfDoom) {
         egui::FontId::proportional(26.0),
         Color32::WHITE,
     );
+    if matches!(
+        phase,
+        tableside_core::scenes::BoxOfDoomPhase::Tumble
+            | tableside_core::scenes::BoxOfDoomPhase::Reveal
+    ) {
+        ui.ctx().request_repaint();
+    }
 }
 
 fn draw_hourglass(ui: &mut egui::Ui, glass: &tableside_core::player::PlayerHourglass) {

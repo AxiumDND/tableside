@@ -211,6 +211,21 @@ impl DmApp {
     }
 
     pub(super) fn play_scene_block(&mut self, campaign: &Campaign, path: &str, scene: SceneBlock) {
+        if scene.kind == "legend"
+            && !tableside_core::settings::legend_play_enabled(&self.console_theme())
+        {
+            self.status = "Classic, Light, or Vampire look required".into();
+            return;
+        }
+        if !tableside_core::scenes::scene_can_play(&scene) {
+            self.status = match scene.kind.as_str() {
+                "gallery" => "Add at least one image".into(),
+                "video" => "Pick a video file".into(),
+                "phone" => "Pick an NPC".into(),
+                _ => self.status.clone(),
+            };
+            return;
+        }
         let kind = scene.kind.as_str();
         let now = now_ms();
         let image = |name: &str| -> Option<String> {
@@ -697,11 +712,14 @@ impl DmApp {
             }
         }
         if let Some(path) = &self.open_path {
-            if self.map_data.is_none()
-                && tableside_core::handout::is_handout_sheet(path)
-                && ui.button("Show handout").clicked()
-            {
-                self.show_handout(false);
+            if self.map_data.is_none() && tableside_core::handout::is_handout_sheet(path) {
+                let response = ui.button("Show handout").on_hover_text(
+                    "Show art and item details. Shift+click includes GM-only notes (Alt+I).",
+                );
+                if response.clicked() {
+                    let shift = ui.input(|i| i.modifiers.shift);
+                    self.show_handout(shift);
+                }
             }
         }
         if state
