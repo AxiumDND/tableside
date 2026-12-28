@@ -568,8 +568,8 @@ SectionEnd
 !if "${IDENTIFIER}" == "com.tableside.dm"
 ; cargo-packager compiles this template in its intermediate directory.
 ; The license file identifies the repository root on both Windows and Linux.
-!searchreplace TABLESIDE_INSTALLER_DIR "${LICENSE}" "/LICENSE" "/native/apps/tableside/installer"
-!searchreplace TABLESIDE_INSTALLER_DIR "${TABLESIDE_INSTALLER_DIR}" "\LICENSE" "\native\apps\tableside\installer"
+!searchreplace TABLESIDE_INSTALLER_DIR "${LICENSE}" "/LICENSE" "/native/apps/tableside/installer/"
+!searchreplace TABLESIDE_INSTALLER_DIR "${TABLESIDE_INSTALLER_DIR}" "\LICENSE" "\native\apps\tableside\installer\"
 
 !define LEGACY_ELECTRON_ID "1842ee24-d590-5fab-a545-f92c8f0db219"
 Var LegacyElectronFound
@@ -611,8 +611,8 @@ Function RemoveLegacyElectron
     DetailPrint "Removing previous Electron version of Tableside..."
     InitPluginsDir
     SetOutPath "$PLUGINSDIR"
-    File "${TABLESIDE_INSTALLER_DIR}/remove-electron.ps1"
-    File "${TABLESIDE_INSTALLER_DIR}/electron-files.txt"
+    File "${TABLESIDE_INSTALLER_DIR}remove-electron.ps1"
+    File "${TABLESIDE_INSTALLER_DIR}electron-files.txt"
 
     System::Call 'Kernel32::SetEnvironmentVariable(t, t)i ("TABLESIDE_MIGRATION_INSTALL_DIR", "$INSTDIR").r0'
     ${If} ${RunningX64}
