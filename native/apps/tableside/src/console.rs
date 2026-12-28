@@ -196,7 +196,7 @@ impl DmApp {
         self.console.prefs[key].as_bool().unwrap_or(default)
     }
 
-    fn set_campaign_pref(&mut self, key: &str, value: Value) {
+    pub(super) fn set_campaign_pref(&mut self, key: &str, value: Value) {
         let Some(folder) = self.campaign.as_ref().map(|c| c.folder.clone()) else {
             return;
         };
@@ -213,7 +213,7 @@ impl DmApp {
         }
     }
 
-    fn console_theme(&self) -> String {
+    pub(super) fn console_theme(&self) -> String {
         self.console.campaign_prefs["theme"]
             .as_str()
             .filter(|t| settings::is_theme(t))

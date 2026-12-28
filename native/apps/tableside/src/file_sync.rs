@@ -38,7 +38,7 @@ fn extension(path: &str) -> String {
 }
 
 impl DmApp {
-    pub(super) fn record_note_disk(&mut self) {
+    pub(in crate::app) fn record_note_disk(&mut self) {
         self.file_sync.conflict = false;
         if self.status
             == "This note changed on disk. Choose which version to keep before saving."
@@ -56,7 +56,7 @@ impl DmApp {
     }
 
     /// True when saving the open note would overwrite a change made on disk.
-    pub(super) fn detect_note_conflict(&mut self) -> bool {
+    pub(in crate::app) fn detect_note_conflict(&mut self) -> bool {
         let (Some(campaign), Some(path), Some(base)) =
             (&self.campaign, &self.open_path, &self.file_sync.baseline)
         else {

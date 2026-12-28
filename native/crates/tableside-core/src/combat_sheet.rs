@@ -685,7 +685,7 @@ pub fn parse_encounters(markdown: &str) -> Vec<Encounter> {
         if let Some(c) = regex!(r"^#{1,2}\s+(.+)$").captures(line) {
             flush(section.take(), &mut out);
             let heading = c[1].trim();
-            if regex!(r"(?i)^(combat|encounter|battle|fight)\b").is_match(heading) {
+            if is_combat_heading(heading) {
                 section = Some((heading.to_string(), String::new()));
             }
             continue;
@@ -698,6 +698,186 @@ pub fn parse_encounters(markdown: &str) -> Vec<Encounter> {
     flush(active.take(), &mut out);
     flush(section.take(), &mut out);
     out
+}
+
+/// Electron treats a heading as combat when it contains combat, encounter, or ⚔.
+pub fn is_combat_heading(heading: &str) -> bool {
+    if heading.to_lowercase().contains("no combat") {
+        return false;
+    }
+    let lower = heading.to_lowercase();
+    lower.contains("combat") || lower.contains("encounter") || heading.contains('⚔')
+}
+
+fn stem_of(path: &str) -> String {
+    let name = path.replace('\\', "/");
+    let file = name.rsplit('/').next().unwrap_or(&name);
+    file.rsplit_once('.')
+        .map(|(stem, _)| stem.to_string())
+        .unwrap_or_else(|| file.to_string())
+}
+
+pub fn has_statblock(markdown: &str) -> bool {
+    regex!(r"(?i)```statblock").is_match(markdown)
+        || regex!(r"(?i)layout:\s*Basic (?:5e|PF2e|V5) Layout").is_match(markdown)
+}
+
+/// Party, NPC, and monster sheets, including notes that only have facts.
+pub fn is_npc_sheet(markdown: &str, path: &str) -> bool {
+    if regex!(r"(?i)roster").is_match(&stem_of(path)) {
+        return false;
+    }
+    if crate::wiki::path_has_folder(path, "gear")
+        || crate::wiki::path_has_folder(path, "spells")
+        || crate::wiki::path_has_folder(path, "places")
+        || crate::wiki::path_has_folder(path, "factions")
+    {
+        return false;
+    }
+    has_statblock(markdown)
+        || crate::wiki::path_has_folder(path, "npcs")
+        || crate::wiki::path_has_folder(path, "party")
+        || crate::wiki::path_has_folder(path, "bestiary")
+        || regex!(r"(?i)\[!(?:pc|npc|monster|creature|bestiary|player|character|infobox)\]")
+            .is_match(markdown)
+}
+
+pub fn is_art_sheet_path(path: &str) -> bool {
+    [
+        "party", "npcs", "bestiary", "places", "factions", "gear", "spells",
+    ]
+    .iter()
+    .any(|kind| crate::wiki::path_has_folder(path, kind))
+        && !regex!(r"(?i)roster").is_match(&stem_of(path))
+}
+
+pub fn can_add_sheet_to_combat(path: &str) -> bool {
+    (crate::wiki::path_has_folder(path, "party")
+        || crate::wiki::path_has_folder(path, "npcs")
+        || crate::wiki::path_has_folder(path, "bestiary"))
+        && !regex!(r"(?i)roster").is_match(&stem_of(path))
+}
+
+fn sheet_facts(markdown: &str) -> Vec<(String, String)> {
+    let mut facts = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for c in regex!(r"\|\s*\*\*([^*]+)\*\*\s*\|\s*([^|]+)\|").captures_iter(markdown) {
+        let label = c[1].trim().to_string();
+        if seen.insert(label.to_lowercase()) {
+            facts.push((label, c[2].trim().to_string()));
+        }
+    }
+    for label in [
+        "Aliases", "Ancestry", "Gender", "Age", "Role", "Faction", "Location", "Status", "CR", "AC",
+        "HP", "Health", "Perception", "Willpower", "Hunger",
+    ] {
+        if seen.contains(&label.to_lowercase()) {
+            continue;
+        }
+        let pattern = format!(r"(?im)^\*{{0,2}}{}\*{{0,2}}\s*[|:·\t]+\s*(.+)$", regex::escape(label));
+        if let Ok(re) = Regex::new(&pattern) {
+            if let Some(c) = re.captures(markdown) {
+                seen.insert(label.to_lowercase());
+                facts.push((label.to_string(), c[1].trim().to_string()));
+            }
+        }
+    }
+    facts
+}
+
+fn fact_value<'a>(facts: &'a [(String, String)], label: &str) -> Option<&'a str> {
+    facts
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(label))
+        .map(|(_, value)| value.as_str())
+}
+
+fn parse_pair(value: &str) -> Option<(i32, i32)> {
+    let nums: Vec<i32> = regex!(r"\d+")
+        .find_iter(value)
+        .filter_map(|m| m.as_str().parse().ok())
+        .collect();
+    match nums.as_slice() {
+        [current, max, ..] => Some((*current, *max)),
+        [current] => Some((*current, *current)),
+        _ => None,
+    }
+}
+
+/// Roll block used when a Party or NPC sheet has no statblock fence.
+pub fn fallback_statblock_markdown(path: &str, markdown: &str) -> String {
+    let facts = sheet_facts(markdown);
+    let heading = regex!(r"(?m)^#\s+\*?(.+?)\*?\s*$")
+        .captures(markdown)
+        .map(|c| c[1].replace('*', "").trim().to_string());
+    let name = heading.filter(|n| !n.is_empty()).unwrap_or_else(|| {
+        regex!(r"(?i)^pc\s*[—–-]\s*")
+            .replace(&stem_of(path), "")
+            .trim()
+            .to_string()
+    });
+    let ac = fact_value(&facts, "AC")
+        .and_then(leading_number)
+        .unwrap_or(10);
+    let hp = fact_value(&facts, "HP")
+        .and_then(parse_pair)
+        .or_else(|| fact_value(&facts, "Health").and_then(parse_pair))
+        .map(|(current, _)| current)
+        .unwrap_or(10);
+    let mut out = format!("name: {name}\nac: {ac}\nhp: {hp}\nstats: [10, 10, 10, 10, 10, 10]");
+    if let Some(perception) = fact_value(&facts, "Perception") {
+        if let Some(n) = leading_number(perception) {
+            out.push_str(&format!("\ninitiative: {n}"));
+        }
+    }
+    if let Some(cr) = fact_value(&facts, "CR") {
+        out.push_str(&format!("\ncr: {cr}"));
+    }
+    if let Some((will, max)) = fact_value(&facts, "Willpower").and_then(parse_pair) {
+        out.push_str(&format!("\nwillpower: {will}/{max}"));
+    }
+    if let Some((hunger, _)) = fact_value(&facts, "Hunger").and_then(parse_pair) {
+        out.push_str(&format!("\nhunger: {hunger}"));
+    }
+    out
+}
+
+fn combatants_roster_line(markdown: &str) -> Option<String> {
+    markdown.lines().find_map(|line| {
+        if line.trim_start().starts_with('>') {
+            return None;
+        }
+        roster_line(line).map(str::to_string)
+    })
+}
+
+/// Wikilink names on a Combatants line that are not Party / NPC / Bestiary sheets.
+pub fn missing_combatant_sheets(campaign: &Campaign, body: &str) -> Vec<String> {
+    let Some(roster) = combatants_roster_line(body) else {
+        return Vec::new();
+    };
+    let mut missing = Vec::new();
+    for part in roster.split(['·', '|', ',', ';']) {
+        let raw = part.trim();
+        if raw.is_empty() || raw.eq_ignore_ascii_case("party") {
+            continue;
+        }
+        let stripped = regex!(r"(?i)\s*[×x]\s*\d+\s*$").replace(raw, "");
+        let name = match regex!(r"\[\[([^\]\n]+)\]\]").captures(&stripped) {
+            Some(c) => c[1].split('|').next().unwrap_or("").trim().to_string(),
+            None => stripped.replace('*', "").trim().to_string(),
+        };
+        if name.is_empty()
+            || name.eq_ignore_ascii_case("monster name")
+            || name.eq_ignore_ascii_case("npc name")
+        {
+            continue;
+        }
+        if find_character(campaign, &name).is_none() && !missing.iter().any(|n| n == &name) {
+            missing.push(name);
+        }
+    }
+    missing
 }
 
 /// Fields shown by the structured combat block editor.
@@ -1046,5 +1226,60 @@ mod tests {
         assert_eq!(encounters.len(), 2);
         assert_eq!(encounters[0].members, vec![("Cultist".to_string(), 2)]);
         assert!(encounters[0].include_party);
+    }
+
+    #[test]
+    fn recognizes_legacy_combat_headings() {
+        assert!(is_combat_heading("Night combat"));
+        assert!(is_combat_heading("⚔️ Ambush"));
+        assert!(is_combat_heading("Encounter — ambush"));
+        assert!(!is_combat_heading("🕯 The passage (no combat)"));
+        assert!(!is_combat_heading("Aftermath"));
+        let encounters = parse_encounters(
+            "## Night combat\n**Combatants:** [[Wolf]]\n\n## ⚔️ Ambush\n**Combatants:** [[Cultist]]\n",
+        );
+        assert_eq!(
+            encounters
+                .iter()
+                .map(|e| e.title.as_str())
+                .collect::<Vec<_>>(),
+            ["Night combat", "⚔️ Ambush"]
+        );
+    }
+
+    #[test]
+    fn builds_fallback_blocks_for_sheets_without_a_statblock() {
+        let ash = "# *Ash*\n\n[!npc]\n| **Role** | Minion |\n| **CR** | 1/8 |\n[!/npc]\n";
+        assert!(is_npc_sheet(ash, "NPCs/Ash.md"));
+        assert!(!has_statblock(ash));
+        assert!(!is_npc_sheet("[!party]\n- [[Mara]]\n", "Party/Party Roster.md"));
+        let block = fallback_statblock_markdown("NPCs/Ash.md", ash);
+        assert!(block.contains("name: Ash"));
+        assert!(block.contains("ac: 10"));
+        assert!(block.contains("hp: 10"));
+        assert!(block.contains("cr: 1/8"));
+        let with_ac = fallback_statblock_markdown(
+            "Party/PC — Test.md",
+            "# *Bren*\n| **AC** | 16 |\n| **HP** | 12 |\n| **Perception** | +3 |\n",
+        );
+        assert!(with_ac.contains("name: Bren"));
+        assert!(with_ac.contains("ac: 16"));
+        assert!(with_ac.contains("hp: 12"));
+        assert!(with_ac.contains("initiative: 3"));
+    }
+
+    #[test]
+    fn lists_missing_combat_sheets() {
+        let campaign = crate::campaign::load_campaign(
+            &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../examples/greystead"),
+        )
+        .unwrap();
+        let missing = missing_combatant_sheets(
+            &campaign,
+            "**Combatants:** [[Cultist]] ×2 · [[No Such Beast]] · party\n",
+        );
+        assert_eq!(missing, vec!["No Such Beast".to_string()]);
+        assert!(missing_combatant_sheets(&campaign, "Fight [[Wolf]]").is_empty());
     }
 }
