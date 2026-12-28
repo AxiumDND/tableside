@@ -218,9 +218,7 @@ pub fn draw_tv(
     }
     if let Some(dice) = &player.dice {
         let elapsed = now - dice.started_at;
-        let alpha = if elapsed < 800 {
-            (elapsed as f32 / 800.0).clamp(0.0, 1.0)
-        } else if elapsed > 15_000 {
+        let alpha = if elapsed > 15_000 {
             (1.0 - (elapsed - 15_000) as f32 / 1200.0).clamp(0.0, 1.0)
         } else {
             1.0
@@ -228,7 +226,16 @@ pub fn draw_tv(
         let mut layer = child(ui, rect);
         layer.multiply_opacity(alpha);
         draw_dice(&mut layer, dice);
-        ui.ctx().request_repaint();
+        if elapsed < 1950 || elapsed > 15_000 {
+            ui.ctx().request_repaint();
+        } else {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(
+                    (15_000 - elapsed).max(1) as u64,
+                ));
+        }
+    } else {
+        crate::dice3d::clear(ui.ctx());
     }
     if player.show_initiative
         && !player.initiative.is_empty()
@@ -981,44 +988,7 @@ fn draw_card(ui: &mut egui::Ui, title: &str, subtitle: &str) {
 }
 
 fn draw_dice(ui: &mut egui::Ui, dice: &tableside_core::player::DiceThrow) {
-    let rect = ui.max_rect();
-    let die_size = (rect.height() * 0.22).clamp(120.0, 180.0);
-    let gap = die_size + 18.0;
-    let mut x = rect.center().x - (dice.faces.len() as f32 * gap) / 2.0;
-    let y = rect.center().y;
-    for (sides, face) in &dice.faces {
-        let die = Rect::from_center_size(Pos2::new(x + die_size / 2.0, y), Vec2::splat(die_size));
-        ui.painter()
-            .rect_filled(die, 8.0, Color32::from_rgb(0xF4, 0xEC, 0xD8));
-        ui.painter().rect_stroke(
-            die,
-            8.0,
-            egui::Stroke::new(2.0, Color32::from_rgb(0x6A, 0x4E, 0x1E)),
-            egui::StrokeKind::Outside,
-        );
-        ui.painter().text(
-            die.center(),
-            egui::Align2::CENTER_CENTER,
-            format!("{face}"),
-            egui::FontId::proportional((die_size * 0.42).max(36.0)),
-            Color32::BLACK,
-        );
-        ui.painter().text(
-            Pos2::new(die.center().x, die.max.y + 14.0),
-            egui::Align2::CENTER_TOP,
-            format!("d{sides}"),
-            egui::FontId::proportional(18.0),
-            GOLD,
-        );
-        x += gap;
-    }
-    ui.painter().text(
-        Pos2::new(rect.center().x, y + die_size / 2.0 + 42.0),
-        egui::Align2::CENTER_TOP,
-        format!("{} = {}", dice.expr, dice.total),
-        egui::FontId::proportional(36.0),
-        GOLD,
-    );
+    crate::dice3d::draw(ui, dice, now_ms());
 }
 
 fn draw_initiative(ui: &mut egui::Ui, player: &PlayerState) {

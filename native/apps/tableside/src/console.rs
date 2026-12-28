@@ -229,6 +229,7 @@ impl DmApp {
     }
 
     pub(super) fn sync_console(&mut self, ctx: &egui::Context) {
+        crate::dice3d::sync_preference(ctx, &self.console.prefs);
         let theme = self.console_theme();
         if theme::active() != theme {
             theme::apply_palette(ctx, &theme);
@@ -1931,6 +1932,11 @@ impl DmApp {
             .changed()
         {
             self.set_pref("showDiceToPlayers", json!(show_dice));
+        }
+        if let Some(preset) = crate::dice3d::picker(ui, &self.console.prefs) {
+            self.set_pref("diceLookPreset", json!(preset));
+            crate::dice3d::sync_preference(ui.ctx(), &self.console.prefs);
+            ui.ctx().request_repaint();
         }
         let mut hold = self.console.prefs["boxOfDoomHoldSec"]
             .as_f64()

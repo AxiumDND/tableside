@@ -1,6 +1,7 @@
 mod app;
 mod audio;
 mod crawl;
+mod dice3d;
 mod theme;
 mod tv;
 mod update;
