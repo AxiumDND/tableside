@@ -59,6 +59,7 @@ struct HostInner {
     player: PlayerState,
     mixer: MixerSnapshot,
     mixer_files: HashMap<String, PathBuf>,
+    mixer_updated: std::time::Instant,
     sessions: HashMap<String, Session>,
     shutdown: Option<oneshot::Sender<()>>,
     live_map: Option<LiveMap>,
@@ -107,6 +108,7 @@ impl HostHandle {
                 player: PlayerState::default(),
                 mixer: MixerSnapshot::default(),
                 mixer_files: HashMap::new(),
+                mixer_updated: std::time::Instant::now(),
                 sessions: HashMap::new(),
                 shutdown: None,
                 live_map: None,
@@ -146,6 +148,7 @@ impl HostHandle {
         let mut inner = self.inner.lock();
         inner.mixer = mixer;
         inner.mixer_files = files;
+        inner.mixer_updated = std::time::Instant::now();
     }
 
     pub fn player_state(&self) -> PlayerState {
@@ -328,6 +331,7 @@ fn router(handle: HostHandle) -> Router {
         .route("/api/seats", get(seats))
         .route("/api/table", get(table))
         .route("/api/asset/picture", get(picture))
+        .route("/api/asset/scene", get(scene_asset))
         .route("/api/asset/token/{id}", get(token_asset))
         .route("/api/asset/audio/{id}", get(audio_asset))
         .route("/api/token-move", post(token_move))
@@ -627,6 +631,34 @@ async fn picture(State(handle): State<HostHandle>, headers: HeaderMap) -> Respon
     serve_allowed(&handle, &headers, Allowed::Picture).await
 }
 
+async fn scene_asset(State(handle): State<HostHandle>, headers: HeaderMap) -> Response {
+    serve_allowed(&handle, &headers, Allowed::Scene).await
+}
+
+fn scene_image(player: &PlayerState) -> Option<&str> {
+    if let Some(crawl) = &player.crawl {
+        return crawl.logo_src.as_deref();
+    }
+    if player.legend.is_some() {
+        return None;
+    }
+    if let Some(phone) = &player.phone {
+        return phone.photo_src.as_deref();
+    }
+    if let Some(jump) = &player.hyperspace {
+        return if jump.arrived_at.is_some() {
+            jump.planet_src.as_deref()
+        } else {
+            jump.ship_src.as_deref()
+        };
+    }
+    None
+}
+
+fn scene_url(src: &str) -> String {
+    picture_url(src).replace("/api/asset/picture", "/api/asset/scene")
+}
+
 async fn token_asset(
     State(handle): State<HostHandle>,
     headers: HeaderMap,
@@ -645,6 +677,7 @@ async fn audio_asset(
 
 enum Allowed {
     Picture,
+    Scene,
     Token(String),
     Audio(String),
 }
@@ -660,6 +693,14 @@ async fn serve_allowed(handle: &HostHandle, headers: &HeaderMap, kind: Allowed) 
         }
         match kind {
             Allowed::Picture => picture_path(&inner),
+            Allowed::Scene => {
+                let folder = inner.campaign_folder.as_ref();
+                folder.and_then(|folder| {
+                    let src = scene_image(&inner.player)?;
+                    let rel = parse_tabledm_file(src)?;
+                    resolve_campaign_file(folder, &rel)
+                })
+            }
             Allowed::Token(id) => token_path(&inner, &id),
             Allowed::Audio(id) => inner.mixer_files.get(&id).cloned(),
         }
@@ -870,6 +911,51 @@ fn assigned_on_live_map(inner: &HostInner, account: &StoredAccount) -> Option<St
 }
 
 fn snapshot_for(inner: &HostInner, account: &StoredAccount) -> VttTableSnapshot {
+    let mut snapshot = base_snapshot_for(inner, account);
+    let player = &inner.player;
+    let image_url = scene_image(player).map(scene_url);
+    let mut scene = tableside_core::vtt::RemoteScene::default();
+    if let Some(legend) = &player.legend {
+        scene.kind = "legend".into();
+        scene.title = legend.title.clone();
+        scene.body = legend.body.clone();
+        scene.look = legend.look.clone();
+        scene.started_at = legend.started_at;
+    } else if player.crawl.is_some() {
+        // The crawl is carried in its own field.
+    } else if let Some(phone) = &player.phone {
+        scene.kind = "phone".into();
+        scene.title = phone.title.clone();
+        scene.answered = phone.answered;
+        scene.image_url = image_url;
+    } else if let Some(jump) = &player.hyperspace {
+        scene.kind = "hyperspace".into();
+        scene.title = jump.title.clone();
+        scene.started_at = jump.started_at;
+        scene.answered = jump.arrived_at.is_some();
+        scene.image_url = image_url;
+    } else if let Some(handout) = &player.handout {
+        scene.kind = "handout".into();
+        scene.title = handout.title.clone();
+        scene.handout = Some(handout.clone());
+    }
+    if !scene.kind.is_empty() {
+        snapshot.scene = Some(scene);
+    }
+    snapshot.hourglass = player.hourglass.clone();
+    let elapsed = inner.mixer_updated.elapsed().as_millis() as u64;
+    if !snapshot.mixer.music_paused {
+        if let Some(music) = snapshot.mixer.music.as_mut() {
+            music.position_ms = music.position_ms.saturating_add(elapsed);
+        }
+    }
+    if let Some(scene) = snapshot.mixer.scene.as_mut() {
+        scene.position_ms = scene.position_ms.saturating_add(elapsed);
+    }
+    snapshot
+}
+
+fn base_snapshot_for(inner: &HostInner, account: &StoredAccount) -> VttTableSnapshot {
     let assigned = assigned_on_live_map(inner, account);
     let mut snapshot = VttTableSnapshot {
         view: "idle".into(),
@@ -896,9 +982,12 @@ fn snapshot_for(inner: &HostInner, account: &StoredAccount) -> VttTableSnapshot 
             body: crawl.body.clone(),
             started_at: crawl.started_at,
             preface: crawl.preface.clone(),
+            logo_url: crawl.logo_src.as_deref().map(scene_url),
         }),
         mixer: inner.mixer.clone(),
         gallery: inner.player.gallery.clone(),
+        scene: None,
+        hourglass: None,
         app_version: APP_VERSION.into(),
         protocol_version: PROTOCOL_VERSION,
     };
@@ -1135,6 +1224,9 @@ pub fn mixer_track(id: &str, name: &str) -> MixerTrackRef {
         id: id.to_string(),
         name: name.to_string(),
         url: format!("/api/asset/audio/{}", urlencoding_id(id)),
+        generation: 0,
+        position_ms: 0,
+        started_at: 0,
     }
 }
 

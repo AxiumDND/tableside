@@ -14,7 +14,18 @@ pub fn extract_scenes(markdown: &str) -> Vec<SceneBlock> {
         let line = raw.trim().trim_start_matches('>').trim();
         if let Some(rest) = line.strip_prefix("[!") {
             if let Some(end) = rest.find(']') {
-                let kind = rest[..end].trim().trim_start_matches('/').to_ascii_lowercase();
+                let raw_kind = rest[..end]
+                    .trim()
+                    .trim_start_matches('/')
+                    .to_ascii_lowercase();
+                let kind = match raw_kind.as_str() {
+                    "tale" | "chronicle" => "legend".to_string(),
+                    "slides" | "sequence" => "gallery".to_string(),
+                    "clip" | "film" => "video".to_string(),
+                    "call" | "incoming" => "phone".to_string(),
+                    "jump" | "lightspeed" => "hyperspace".to_string(),
+                    _ => raw_kind,
+                };
                 let title = rest[end + 1..].trim().to_string();
                 if rest.starts_with('/') {
                     if let Some(block) = current.take() {
@@ -45,6 +56,10 @@ pub fn extract_scenes(markdown: &str) -> Vec<SceneBlock> {
             }
             if !line.is_empty() {
                 block.lines.push(line.to_string());
+            } else if block.kind == "legend"
+                && block.lines.last().map(|l| !l.is_empty()).unwrap_or(false)
+            {
+                block.lines.push(String::new());
             }
         }
     }
@@ -69,6 +84,11 @@ pub fn scene_body(block: &SceneBlock) -> String {
                 || lower.starts_with("preface:")
                 || lower.starts_with("music:")
                 || lower.starts_with("end:")
+                || lower.starts_with("theme:")
+                || lower.starts_with("end image:")
+                || lower.starts_with("finale:")
+                || lower.starts_with("legend music:")
+                || lower.starts_with("style:")
                 || line.starts_with("![["))
         })
         .cloned()

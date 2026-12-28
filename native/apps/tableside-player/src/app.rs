@@ -41,6 +41,8 @@ pub struct PlayerApp {
     update_status: Option<String>,
     launch_check_started: bool,
     update_from_button: bool,
+    view_key: String,
+    reset_mode: bool,
 }
 
 impl PlayerApp {
@@ -87,6 +89,8 @@ impl PlayerApp {
             update_status: None,
             launch_check_started: false,
             update_from_button: false,
+            view_key: String::new(),
+            reset_mode: false,
         };
         if std::env::var("TABLESIDE_DEMO_LOGIN").ok().as_deref() == Some("1") {
             match app.client.connect(&app.link) {
@@ -119,6 +123,29 @@ impl PlayerApp {
                     self.error = Some("Install the player client from the same release as the DM.".into());
                 }
                 self.audio.follow(&self.client, &snapshot.mixer);
+                let key = format!(
+                    "{}:{}",
+                    snapshot.view,
+                    snapshot.image_url.as_deref().unwrap_or("")
+                );
+                let map_key = if snapshot.view == "map" {
+                    key
+                } else {
+                    snapshot.view.clone()
+                };
+                if self.view_key != map_key {
+                    self.view_key = map_key;
+                    self.pan = Vec2::ZERO;
+                    self.zoom = 1.0;
+                    if snapshot.view == "map" {
+                        if let Some(camera) = &snapshot.camera {
+                            self.zoom = camera.zoom.clamp(0.4, 8.0);
+                        }
+                    }
+                }
+                if self.character.is_empty() {
+                    self.character = snapshot.character_name.clone();
+                }
                 self.snapshot = Some(snapshot);
                 self.error = None;
             }
@@ -147,17 +174,29 @@ impl eframe::App for PlayerApp {
             gtk::main_iteration_do(false);
         }
         self.poll();
+        self.audio.tick();
         self.poll_updates(false);
-        ctx.request_repaint_after(Duration::from_millis(200));
+        ctx.request_repaint_after(Duration::from_millis(if self.audio.fading() {
+            50
+        } else {
+            200
+        }));
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         egui::Panel::top("player-header").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.heading(format!("{PLAYER_APP_NAME}  {APP_VERSION}"));
-                if self.session_name.is_some() {
-                    ui.text_edit_singleline(&mut self.character);
+            ui.horizontal_wrapped(|ui| {
+                ui.heading(
+                    egui::RichText::new(format!("{PLAYER_APP_NAME}  {APP_VERSION}")).color(GOLD),
+                );
+                if let Some(name) = &self.session_name {
+                    ui.label(egui::RichText::new(name).strong());
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.character)
+                            .desired_width(140.0)
+                            .hint_text("Character name"),
+                    );
                     if ui.button("Set name").clicked() {
                         match self.client.rename(&self.character) {
                             Ok(session) => {
@@ -168,7 +207,25 @@ impl eframe::App for PlayerApp {
                         }
                     }
                 }
-                if ui.button(if self.show_beyond { "Hide Beyond" } else { "D&D Beyond" }).clicked() {
+                if self.session_name.is_some() && ui.button("Sign out").clicked() {
+                    let result = self.client.logout();
+                    self.session_name = None;
+                    self.snapshot = None;
+                    self.textures.clear();
+                    self.password.clear();
+                    self.confirm.clear();
+                    self.audio.reset();
+                    self.view_key.clear();
+                    self.error = result.err().map(|e| format!("Signed out on this PC. {e}"));
+                }
+                if ui
+                    .button(if self.show_beyond {
+                        "Hide Beyond"
+                    } else {
+                        "D&D Beyond"
+                    })
+                    .clicked()
+                {
                     self.show_beyond = !self.show_beyond;
                 }
                 if ui.button("Check for updates").clicked() {
@@ -183,6 +240,56 @@ impl eframe::App for PlayerApp {
             }
         });
         self.draw_update_prompt(ui);
+
+        if self.session_name.is_some() {
+            if let Some(snapshot) = self.snapshot.clone() {
+                egui::Panel::bottom("player-audio").show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        let mixer = &snapshot.mixer;
+                        let music = mixer.scene.as_ref().or(mixer.music.as_ref());
+                        let label = match music {
+                            Some(track) => format!(
+                                "Music: {}{}",
+                                tableside_core::audio::track_name(&track.name),
+                                if mixer.scene.is_none() && mixer.music_paused {
+                                    " (paused)"
+                                } else {
+                                    ""
+                                }
+                            ),
+                            None => "Music: —".into(),
+                        };
+                        ui.label(egui::RichText::new(label).color(GOLD));
+                        if let Some(ambience) = &mixer.ambience {
+                            ui.separator();
+                            ui.label(format!(
+                                "Ambience: {}",
+                                tableside_core::audio::track_name(&ambience.name)
+                            ));
+                        }
+                        if let Some(sfx) = mixer.sfx.last() {
+                            ui.separator();
+                            ui.label(format!("Sound: {}", sfx_name(&sfx.name)));
+                        }
+                        ui.separator();
+                        let mut volume = self.audio.volume;
+                        let mut muted = self.audio.muted;
+                        ui.spacing_mut().slider_width = 100.0;
+                        let mut changed = ui
+                            .add(egui::Slider::new(&mut volume, 0.0..=1.0).show_value(false))
+                            .on_hover_text("Your volume")
+                            .changed();
+                        if ui.button(if muted { "Unmute" } else { "Mute" }).clicked() {
+                            muted = !muted;
+                            changed = true;
+                        }
+                        if changed {
+                            self.audio.set_local(volume, muted);
+                        }
+                    });
+                });
+            }
+        }
 
         if self.show_beyond {
             egui::Panel::right("beyond")
@@ -316,7 +423,7 @@ impl PlayerApp {
     }
 
     fn draw_signin(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Join the table");
+        ui.heading(egui::RichText::new("Join the table").color(GOLD));
         ui.label("Paste the table link, then sign in with your Tableside username and password.");
         ui.text_edit_singleline(&mut self.link);
         if ui.button("Connect").clicked() {
@@ -340,12 +447,27 @@ impl PlayerApp {
         ui.add(egui::TextEdit::singleline(&mut self.confirm).password(true));
         ui.label("Character name");
         ui.text_edit_singleline(&mut self.character);
+        ui.checkbox(&mut self.reset_mode, "The DM reset my password");
         ui.horizontal(|ui| {
             if ui.button("Sign in").clicked() {
                 match self.client.login(&self.username, &self.password) {
                     Ok(session) => {
                         self.character = session.character_name.clone();
                         self.session_name = Some(session.character_name);
+                        self.error = None;
+                    }
+                    Err(error) => self.error = Some(error),
+                }
+            }
+            if self.reset_mode && ui.button("Set new password").clicked() {
+                match self
+                    .client
+                    .reset_password(&self.username, &self.password, &self.confirm)
+                {
+                    Ok(session) => {
+                        self.character = session.character_name.clone();
+                        self.session_name = Some(session.character_name);
+                        self.reset_mode = false;
                         self.error = None;
                     }
                     Err(error) => self.error = Some(error),
@@ -372,43 +494,180 @@ impl PlayerApp {
         };
         if snapshot.view == "crawl" {
             if let Some(crawl) = &snapshot.crawl {
+                let logo = crawl
+                    .logo_url
+                    .as_deref()
+                    .and_then(|url| self.texture(ctx, url));
                 draw_crawl(
                     ui,
                     &crawl.title,
                     &crawl.body,
                     crawl.preface.as_deref(),
                     crawl.started_at,
+                    logo,
                 );
+            }
+            return;
+        }
+        if let Some(scene) = snapshot.scene.clone() {
+            if scene.kind != "handout" {
+                self.draw_scene(ui, ctx, &scene);
+                return;
+            }
+        }
+        if snapshot.show_initiative && !snapshot.initiative.is_empty() && snapshot.view != "gallery"
+        {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    egui::RichText::new(format!("Round {}", snapshot.initiative_round.max(1)))
+                        .color(GOLD)
+                        .strong(),
+                );
+                for entry in &snapshot.initiative {
+                    let condition = entry.condition.as_deref().unwrap_or("");
+                    let lower = condition.to_lowercase();
+                    let down = matches!(lower.as_str(), "dead" | "unconscious" | "dying");
+                    let color = if entry.active {
+                        GOLD
+                    } else if down || matches!(lower.as_str(), "bloodied" | "wounded") {
+                        Color32::from_rgb(0xE0, 0x8A, 0x80)
+                    } else {
+                        Color32::from_rgb(0xE6, 0xEB, 0xF2)
+                    };
+                    egui::Frame::new()
+                        .fill(if entry.active {
+                            Color32::from_rgb(0x45, 0x40, 0x2B)
+                        } else {
+                            Color32::from_rgb(0x1C, 0x22, 0x2C)
+                        })
+                        .stroke(egui::Stroke::new(
+                            1.0,
+                            if entry.active {
+                                GOLD
+                            } else {
+                                Color32::from_rgb(0x34, 0x3C, 0x4A)
+                            },
+                        ))
+                        .corner_radius(4)
+                        .inner_margin(egui::Margin::symmetric(8, 3))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let mut name = egui::RichText::new(&entry.name).color(color);
+                                if entry.active {
+                                    name = name.strong();
+                                }
+                                if down {
+                                    name = name.strikethrough();
+                                }
+                                ui.label(name);
+                                if entry.active {
+                                    ui.label(egui::RichText::new("Turn").small().color(GOLD));
+                                }
+                                if !condition.is_empty() {
+                                    let mut chars = condition.chars();
+                                    let label = chars
+                                        .next()
+                                        .map(|c| {
+                                            c.to_uppercase().collect::<String>() + chars.as_str()
+                                        })
+                                        .unwrap_or_default();
+                                    ui.label(egui::RichText::new(label).small().color(color));
+                                }
+                            });
+                        });
+                }
+            });
+            ui.add_space(4.0);
+        }
+        if let Some(glass) = &snapshot.hourglass {
+            let secs = (glass.remaining_ms.max(0) + 999) / 1000;
+            ui.label(
+                egui::RichText::new(format!(
+                    "Time: {}:{:02}{}",
+                    secs / 60,
+                    secs % 60,
+                    if !glass.running && secs > 0 {
+                        " (paused)"
+                    } else {
+                        ""
+                    }
+                ))
+                .color(GOLD),
+            );
+        }
+        if let Some(handout) = snapshot.scene.as_ref().and_then(|s| s.handout.as_ref()) {
+            let has_image = snapshot.image_url.is_some();
+            let available = ui.available_rect_before_wrap();
+            let panel = if has_image {
+                Rect::from_min_max(
+                    Pos2::new(
+                        available.right() - available.width() * 0.42,
+                        available.top(),
+                    ),
+                    available.max,
+                )
+            } else {
+                available
+            };
+            let mut side = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(panel.shrink(12.0))
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            egui::ScrollArea::vertical()
+                .id_salt("player-handout")
+                .show(&mut side, |ui| {
+                    ui.label(egui::RichText::new(&handout.title).size(28.0).color(GOLD));
+                    if !handout.subtitle.is_empty() {
+                        ui.label(egui::RichText::new(&handout.subtitle).italics().weak());
+                    }
+                    ui.add_space(8.0);
+                    for (label, value) in &handout.facts {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.weak(format!("{label}:"));
+                            ui.label(value);
+                        });
+                    }
+                    ui.add_space(8.0);
+                    ui.label(egui::RichText::new(&handout.body).size(17.0));
+                });
+            if has_image {
+                if let Some(url) = &snapshot.image_url {
+                    if let Some(tex) = self.texture(ctx, url) {
+                        let left = Rect::from_min_max(
+                            available.min,
+                            Pos2::new(panel.left(), available.bottom()),
+                        );
+                        paint(ui, &tex, left.shrink(12.0));
+                    }
+                }
             }
             return;
         }
         if snapshot.view == "gallery" {
             if let Some(url) = snapshot.image_url.clone() {
+                let rect = ui.available_rect_before_wrap();
+                ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
                 if let Some(tex) = self.texture(ctx, &url) {
-                    let fitted = fit(ui.available_rect_before_wrap().shrink(12.0), tex.size_vec2());
-                    ui.painter().image(
-                        tex.id(),
-                        fitted,
-                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                        Color32::WHITE,
+                    paint(ui, &tex, rect.shrink(12.0));
+                }
+                let gallery = snapshot.gallery.as_ref();
+                let caption = match gallery {
+                    Some(g) if g.show_title && !g.title.is_empty() => Some(g.title.clone()),
+                    Some(_) => (!snapshot.title.is_empty()).then(|| snapshot.title.clone()),
+                    None => Some(snapshot.title.clone()),
+                };
+                if let Some(caption) = caption {
+                    ui.painter().text(
+                        Pos2::new(rect.center().x, rect.bottom() - 24.0),
+                        egui::Align2::CENTER_CENTER,
+                        caption,
+                        egui::FontId::proportional(20.0),
+                        GOLD,
                     );
                 }
             }
-            ui.label(&snapshot.title);
             return;
-        }
-        if snapshot.show_initiative {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(format!("Round {}", snapshot.initiative_round.max(1)));
-                for entry in &snapshot.initiative {
-                    let text = if entry.active {
-                        egui::RichText::new(&entry.name).strong().color(Color32::from_rgb(0xE0, 0xC3, 0x6A))
-                    } else {
-                        egui::RichText::new(&entry.name)
-                    };
-                    ui.label(text);
-                }
-            });
         }
         if snapshot.view == "idle" && snapshot.crawl.is_none() {
             ui.centered_and_justified(|ui| {
@@ -434,8 +693,20 @@ impl PlayerApp {
                 }
             }
         }
-        let mut fitted = fit(rect, tex.size_vec2() * self.zoom);
+        if snapshot.view == "map" {
+            if response.double_clicked() {
+                self.pan = Vec2::ZERO;
+                self.zoom = 1.0;
+            }
+        }
+        let bounds = if snapshot.view == "art" {
+            rect.shrink2(rect.size() * 0.04)
+        } else {
+            rect
+        };
+        let mut fitted = fit(bounds, tex.size_vec2() * self.zoom);
         fitted = fitted.translate(self.pan);
+        ui.set_clip_rect(rect.intersect(ui.clip_rect()));
         ui.painter().image(
             tex.id(),
             fitted,
@@ -505,13 +776,20 @@ impl PlayerApp {
                 }
                 ui.painter()
                     .circle_stroke(center, radius, egui::Stroke::new(2.0, Color32::WHITE));
-                ui.painter().text(
-                    center,
-                    egui::Align2::CENTER_CENTER,
-                    token.label.chars().next().unwrap_or('?'),
-                    egui::FontId::proportional(14.0),
-                    Color32::WHITE,
-                );
+                let has_portrait = token
+                    .image_url
+                    .as_ref()
+                    .map(|url| self.textures.contains_key(url))
+                    .unwrap_or(false);
+                if !has_portrait {
+                    ui.painter().text(
+                        center,
+                        egui::Align2::CENTER_CENTER,
+                        token.label.chars().next().unwrap_or('?'),
+                        egui::FontId::proportional(14.0),
+                        Color32::WHITE,
+                    );
+                }
                 ui.painter().text(
                     Pos2::new(center.x, center.y + radius + 2.0),
                     egui::Align2::CENTER_TOP,
@@ -533,21 +811,6 @@ impl PlayerApp {
                 }
             }
         }
-        if let Some(track) = &snapshot.mixer.music {
-            ui.label(format!("Music: {}", track.name));
-        }
-        if !snapshot.mixer.sfx.is_empty() {
-            ui.label(format!(
-                "Sound: {}",
-                snapshot
-                    .mixer
-                    .sfx
-                    .iter()
-                    .map(|track| track.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-        }
     }
 }
 
@@ -557,4 +820,166 @@ fn fit(bounds: Rect, size: Vec2) -> Rect {
     }
     let scale = (bounds.width() / size.x).min(bounds.height() / size.y);
     Rect::from_center_size(bounds.center(), size * scale)
+}
+
+const GOLD: Color32 = Color32::from_rgb(0xE6, 0xD3, 0x8A);
+
+fn sfx_name(path: &str) -> String {
+    match path {
+        tableside_core::audio::DICE_ONE => "Dice (one)".into(),
+        tableside_core::audio::DICE_TWO => "Dice (two)".into(),
+        tableside_core::audio::DICE_MANY => "Dice (handful)".into(),
+        tableside_core::audio::HOURGLASS_CHIME => "Hourglass".into(),
+        _ => tableside_core::audio::track_name(path),
+    }
+}
+
+fn paint(ui: &egui::Ui, tex: &egui::TextureHandle, bounds: Rect) {
+    ui.painter().image(
+        tex.id(),
+        fit(bounds, tex.resolution_vec2()),
+        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+        Color32::WHITE,
+    );
+}
+
+impl PlayerApp {
+    fn draw_scene(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        scene: &tableside_core::vtt::RemoteScene,
+    ) {
+        let rect = ui.available_rect_before_wrap();
+        let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+        painter.rect_filled(rect, 0.0, Color32::from_rgb(0x08, 0x08, 0x0C));
+        let texture = scene
+            .image_url
+            .as_deref()
+            .and_then(|url| self.texture(ctx, url));
+        match scene.kind.as_str() {
+            "legend" => {
+                let (night, title) = match scene.look.trim().to_ascii_lowercase().as_str() {
+                    "embers" => (
+                        Color32::from_rgb(0x2A, 0x14, 0x08),
+                        Color32::from_rgb(0xF0, 0xD9, 0xA0),
+                    ),
+                    "crimson" => (
+                        Color32::from_rgb(0x2C, 0x0C, 0x12),
+                        Color32::from_rgb(0xE8, 0xB4, 0xB4),
+                    ),
+                    "neon" => (
+                        Color32::from_rgb(0x0C, 0x16, 0x28),
+                        Color32::from_rgb(0x7E, 0xE0, 0xFF),
+                    ),
+                    _ => (Color32::from_rgb(0x2A, 0x1C, 0x12), GOLD),
+                };
+                painter.rect_filled(rect, 0.0, night);
+                let mut content = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(rect.shrink(28.0))
+                        .layout(egui::Layout::top_down(egui::Align::Center)),
+                );
+                content.set_clip_rect(rect.intersect(ui.clip_rect()));
+                egui::ScrollArea::vertical()
+                    .id_salt(("legend", scene.started_at))
+                    .show(&mut content, |ui| {
+                        ui.label(egui::RichText::new(&scene.title).size(32.0).color(title));
+                        ui.add_space(16.0);
+                        for paragraph in scene.body.split("\n\n") {
+                            ui.label(
+                                egui::RichText::new(paragraph.trim())
+                                    .size(20.0)
+                                    .color(Color32::from_rgb(0xF4, 0xE4, 0xB3)),
+                            );
+                            ui.add_space(10.0);
+                        }
+                    });
+            }
+            "phone" => {
+                let size = Vec2::new(
+                    (rect.width() * 0.4).clamp(180.0, 340.0).min(rect.width()),
+                    (rect.height() * 0.85).max(100.0),
+                );
+                let body = Rect::from_center_size(rect.center(), size);
+                painter.rect_filled(body, 30.0, Color32::from_rgb(0x16, 0x16, 0x1C));
+                painter.text(
+                    Pos2::new(body.center().x, body.top() + 48.0),
+                    egui::Align2::CENTER_CENTER,
+                    if scene.answered {
+                        "Connected"
+                    } else {
+                        "Incoming Call"
+                    },
+                    egui::FontId::proportional(16.0),
+                    Color32::from_rgb(0xB8, 0xC4, 0xD8),
+                );
+                let avatar = body.center() - Vec2::new(0.0, 24.0);
+                if let Some(tex) = &texture {
+                    paint(ui, tex, Rect::from_center_size(avatar, Vec2::splat(120.0)));
+                } else {
+                    painter.circle_filled(avatar, 60.0, Color32::from_rgb(0x2A, 0x34, 0x48));
+                    painter.text(
+                        avatar,
+                        egui::Align2::CENTER_CENTER,
+                        scene
+                            .title
+                            .chars()
+                            .next()
+                            .unwrap_or('?')
+                            .to_uppercase()
+                            .to_string(),
+                        egui::FontId::proportional(40.0),
+                        GOLD,
+                    );
+                }
+                painter.text(
+                    avatar + Vec2::new(0.0, 90.0),
+                    egui::Align2::CENTER_CENTER,
+                    if scene.title.is_empty() {
+                        "Unknown"
+                    } else {
+                        &scene.title
+                    },
+                    egui::FontId::proportional(24.0),
+                    Color32::WHITE,
+                );
+            }
+            "hyperspace" => {
+                let t = ctx.input(|i| i.time) as f32;
+                let center = rect.center();
+                let reach = rect.width().max(rect.height()).max(1.0);
+                for i in 0..140 {
+                    let angle = i as f32 / 140.0 * std::f32::consts::TAU + (i % 5) as f32 * 0.11;
+                    let speed = 0.22 + (i % 9) as f32 * 0.03;
+                    let dist = 8.0 + (t * 1000.0 * speed + i as f32 * 37.0) % reach;
+                    let dir = Vec2::new(angle.cos(), angle.sin());
+                    painter.line_segment(
+                        [
+                            center + dir * dist,
+                            center + dir * (dist + 22.0 + (i % 6) as f32 * 8.0),
+                        ],
+                        egui::Stroke::new(1.6, Color32::from_rgb(0xC8, 0xDC, 0xFF)),
+                    );
+                }
+                if let Some(tex) = &texture {
+                    let bounds = if scene.answered {
+                        rect
+                    } else {
+                        rect.shrink(rect.height() * 0.12)
+                    };
+                    paint(ui, tex, bounds);
+                }
+                painter.text(
+                    Pos2::new(center.x, rect.bottom() - 36.0),
+                    egui::Align2::CENTER_CENTER,
+                    &scene.title,
+                    egui::FontId::proportional(26.0),
+                    GOLD,
+                );
+                ctx.request_repaint();
+            }
+            _ => {}
+        }
+    }
 }

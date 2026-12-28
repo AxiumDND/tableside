@@ -120,6 +120,45 @@ impl TableClient {
         response.json().map_err(|e| e.to_string())
     }
 
+    pub fn logout(&self) -> Result<(), String> {
+        let mut inner = self.inner.lock();
+        let result = if let Some(http) = inner.http.as_ref() {
+            let mut req = http.post(format!("{}/api/logout", inner.origin));
+            if let Some(cookie) = &inner.cookie {
+                req = req.header("Cookie", cookie);
+            }
+            req.send().map(|_| ()).map_err(|e| e.to_string())
+        } else {
+            Ok(())
+        };
+        inner.cookie = None;
+        let _ = fs::remove_file(cookie_path());
+        // Recreate the HTTP client so its cookie store also forgets the session.
+        if let Ok(pem) = fs::read_to_string(cert_pem_path()) {
+            if let Ok(http) = client_with_cert(&pem) {
+                inner.http = Some(http);
+            }
+        }
+        result
+    }
+
+    pub fn reset_password(
+        &self,
+        username: &str,
+        password: &str,
+        confirm: &str,
+    ) -> Result<VttPlayerSession, String> {
+        self.post_session(
+            "/api/reset-password",
+            serde_json::json!({
+                "code": self.inner.lock().code,
+                "username": username,
+                "password": password,
+                "confirmPassword": confirm
+            }),
+        )
+    }
+
     pub fn table(&self) -> Result<VttTableSnapshot, String> {
         let inner = self.inner.lock();
         let http = inner.http.as_ref().ok_or("Connect to a table first.")?;

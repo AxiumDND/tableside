@@ -8,6 +8,7 @@ pub mod combat;
 pub mod crawl;
 pub mod dice;
 pub mod fog;
+pub mod handout;
 pub mod layout;
 pub mod lookup;
 pub mod map;

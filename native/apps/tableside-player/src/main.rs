@@ -1,7 +1,11 @@
 mod app;
 mod audio;
 mod beyond;
+#[path = "../../tableside/src/crawl.rs"]
 mod crawl;
+#[allow(dead_code)]
+#[path = "../../tableside/src/audio.rs"]
+mod mixer;
 mod net;
 mod update;
 

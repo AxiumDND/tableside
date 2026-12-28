@@ -95,6 +95,16 @@ pub struct MixerTrackRef {
     pub id: String,
     pub name: String,
     pub url: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub generation: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub position_ms: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub started_at: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -109,6 +119,16 @@ pub struct MixerSnapshot {
     pub sfx_volume: f32,
     pub master_volume: f32,
     pub master_muted: bool,
+    #[serde(default)]
+    pub music_paused: bool,
+    #[serde(default)]
+    pub music_loop: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene: Option<MixerTrackRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene_loop: Option<MixerTrackRef>,
+    #[serde(default)]
+    pub sfx_stop_generation: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -120,6 +140,8 @@ pub struct CrawlSnapshot {
     pub started_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preface: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -162,11 +184,35 @@ pub struct VttTableSnapshot {
     #[serde(default)]
     pub mixer: MixerSnapshot,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene: Option<RemoteScene>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gallery: Option<crate::player::PlayerGallery>,
     #[serde(default)]
     pub app_version: String,
     #[serde(default)]
     pub protocol_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hourglass: Option<crate::player::PlayerHourglass>,
+}
+
+/// Non-dice presentation shared with the downloadable player client.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteScene {
+    pub kind: String,
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub look: String,
+    #[serde(default)]
+    pub started_at: i64,
+    #[serde(default)]
+    pub image_url: Option<String>,
+    #[serde(default)]
+    pub answered: bool,
+    #[serde(default)]
+    pub handout: Option<crate::handout::PlayerHandout>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
