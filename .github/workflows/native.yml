@@ -30,6 +30,15 @@ jobs:
           cargo install cargo-packager --locked
           cargo build --release -p tableside -p tableside-player
           bash pack-linux.sh
+      - name: Verify signed Linux packages
+        shell: bash
+        run: |
+          shopt -s nullglob
+          signatures=(native/apps/tableside/dist/*.sig native/apps/tableside-player/dist/*.sig)
+          if [ "${#signatures[@]}" -gt 0 ]; then
+            version="$(node -p 'require("fs").readFileSync("native/apps/tableside/Packager.toml", "utf8").match(/^version\s*=\s*"([^"]+)"/m)[1]')"
+            node scripts/native-release.mjs collect "v$version" linux "$RUNNER_TEMP/verified-linux"
+          fi
       - name: Upload Linux packages
         uses: actions/upload-artifact@v6
         with:
@@ -66,6 +75,15 @@ jobs:
           fi
           (cd apps/tableside && cargo packager --release -f nsis)
           (cd apps/tableside-player && cargo packager --release -f nsis)
+      - name: Verify signed Windows packages
+        shell: bash
+        run: |
+          shopt -s nullglob
+          signatures=(native/apps/tableside/dist/*.sig native/apps/tableside-player/dist/*.sig)
+          if [ "${#signatures[@]}" -gt 0 ]; then
+            version="$(node -p 'require("fs").readFileSync("native/apps/tableside/Packager.toml", "utf8").match(/^version\s*=\s*"([^"]+)"/m)[1]')"
+            node scripts/native-release.mjs collect "v$version" windows "$RUNNER_TEMP/verified-windows"
+          fi
       - name: Upload Windows packages
         uses: actions/upload-artifact@v6
         with:
