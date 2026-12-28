@@ -60,3 +60,5 @@ The DM Windows installer uses `native/apps/tableside/installer/installer.nsi`, b
 The native DM console includes Help & settings, recent campaigns, file creation from templates, file import and organization, full-text campaign search, and system-specific Lookup with additional books. The keyboard shortcuts are listed under **Settings → Keyboard shortcuts**.
 
 The bundled templates and reference data in `native/crates/tableside-core/data/console.json` are generated from the original app with `node scripts/export-native-console.mjs`.
+
+The Improvise, NPC, and Links panels are available from the header and the right rail. Their data in `native/crates/tableside-core/data/dm-tools.json` is generated with `node scripts/export-native-dm-tools.mjs`.

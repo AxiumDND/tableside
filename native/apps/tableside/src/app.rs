@@ -55,6 +55,7 @@ enum RightPanel {
     Music,
     Lookup,
     Settings,
+    Tool(dm_tools::DmTool),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -153,6 +154,7 @@ pub struct DmApp {
     map_editor: map_editor::MapEditor,
     combat_ui: combat_panel::CombatUi,
     file_sync: file_sync::FileSync,
+    dm_tools: dm_tools::ToolsState,
 }
 
 impl DmApp {
@@ -235,6 +237,7 @@ impl DmApp {
             map_editor: map_editor::MapEditor::default(),
             combat_ui: combat_panel::CombatUi::default(),
             file_sync: file_sync::FileSync::default(),
+            dm_tools: dm_tools::ToolsState::default(),
         };
         app.restore_or_open_sample();
         app.tick_file_sync(&cc.egui_ctx);
@@ -979,6 +982,7 @@ impl eframe::App for DmApp {
                         }
                     }
                 }
+                self.draw_dm_tool_header(ui);
                 if ui.selectable_label(self.show_web, "Web sheet").clicked() {
                     self.show_web = !self.show_web;
                 }
@@ -1235,6 +1239,7 @@ if self.show_right {
                 RightPanel::Music => self.draw_music(ui),
                 RightPanel::Lookup => self.draw_lookup(ui),
                 RightPanel::Settings => self.draw_settings(ui),
+                RightPanel::Tool(tool) => self.draw_dm_tool(ui, tool),
             });
 }
 
@@ -1468,6 +1473,9 @@ impl DmApp {
 
 #[path = "console.rs"]
 mod console;
+
+#[path = "dm_tools.rs"]
+mod dm_tools;
 
 #[path = "combat_panel.rs"]
 mod combat_panel;

@@ -120,7 +120,7 @@ fn panel_name(right: RightPanel) -> &'static str {
     match right {
         RightPanel::Combat => "combat",
         RightPanel::Music => "music",
-        RightPanel::Lookup => "tools",
+        RightPanel::Lookup | RightPanel::Tool(_) => "tools",
         RightPanel::Settings => "help",
     }
 }
@@ -136,7 +136,12 @@ impl DmApp {
             Some(Value::String(panel)) => {
                 self.right = match panel.as_str() {
                     "music" => RightPanel::Music,
-                    "tools" | "lookup" => RightPanel::Lookup,
+                    "tools" | "lookup" => prefs["toolsTab"]
+                        .as_str()
+                        .and_then(dm_tools::DmTool::from_id)
+                        .filter(|_| panel == "tools")
+                        .map(RightPanel::Tool)
+                        .unwrap_or(RightPanel::Lookup),
                     "help" => RightPanel::Settings,
                     _ => RightPanel::Combat,
                 };
@@ -221,11 +226,11 @@ impl DmApp {
     }
 
     fn layout_snapshot(&self) -> (bool, bool, String) {
-        (
-            self.show_left,
-            self.show_right,
-            panel_name(self.right).to_string(),
-        )
+        let panel = match self.right {
+            RightPanel::Tool(tool) => format!("tools:{}", tool.id()),
+            right => panel_name(right).to_string(),
+        };
+        (self.show_left, self.show_right, panel)
     }
 
     pub(super) fn sync_console(&mut self, ctx: &egui::Context) {
@@ -246,25 +251,26 @@ impl DmApp {
                     changes.push(("showLeftSidebar", json!(layout.0)));
                 }
                 if previous.1 != layout.1 || previous.2 != layout.2 {
+                    let panel = panel_name(self.right);
                     changes.push((
                         "rightPanel",
-                        if layout.1 {
-                            json!(layout.2)
-                        } else {
-                            Value::Null
-                        },
+                        if layout.1 { json!(panel) } else { Value::Null },
                     ));
                     if layout.1 {
-                        changes.push(("lastRightPanel", json!(layout.2)));
+                        changes.push(("lastRightPanel", json!(panel)));
                     }
-                    if layout.1 && layout.2 == "tools" {
-                        changes.push(("toolsTab", json!("lookup")));
+                    if layout.1 && panel == "tools" {
+                        let tab = match self.right {
+                            RightPanel::Tool(tool) => tool.id(),
+                            _ => "lookup",
+                        };
+                        changes.push(("toolsTab", json!(tab)));
                     }
                 }
                 let result =
                     settings::patch_objects(&self.data_dir.join("settings.json"), &changes);
                 self.report_settings(result);
-                if layout.1 && layout.2 == "tools" {
+                if layout.1 && self.right == RightPanel::Lookup {
                     self.reload_books();
                 }
             }

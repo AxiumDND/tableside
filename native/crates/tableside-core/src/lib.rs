@@ -9,6 +9,7 @@ pub mod combat;
 pub mod combat_sheet;
 pub mod crawl;
 pub mod dice;
+pub mod dm_tools;
 pub mod files;
 pub mod fog;
 pub mod handout;
