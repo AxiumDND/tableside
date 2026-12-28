@@ -287,6 +287,32 @@ fn parse_until_closed(
             ShopMark::None => {}
         }
 
+        if statblock_layout(trimmed) {
+            let mut body = vec![line.text.trim().to_string()];
+            while *index < lines.len() {
+                let next = &lines[*index];
+                let t = next.trim();
+                if t.starts_with("```")
+                    || open_marker(t).is_some()
+                    || close_marker(t).is_some()
+                    || heading_line(t).is_some()
+                    || (!t.is_empty() && !statblock_line(next))
+                {
+                    break;
+                }
+                body.push(next.text.to_string());
+                *index += 1;
+            }
+            while body.last().is_some_and(|l| l.trim().is_empty()) {
+                body.pop();
+            }
+            blocks.push(Block::Code {
+                lang: "statblock".into(),
+                text: body.join("\n"),
+            });
+            continue;
+        }
+
         if trimmed.starts_with("```") {
             let lang = trimmed.trim_start_matches('`').trim().to_lowercase();
             let mut body = Vec::new();
@@ -750,6 +776,31 @@ pub(super) fn request_heading_jump(
         )
     });
     ctx.request_repaint();
+}
+
+fn statblock_layout(line: &str) -> bool {
+    let Some((key, value)) = line.split_once(':') else {
+        return false;
+    };
+    key.trim().eq_ignore_ascii_case("layout")
+        && matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "basic 5e layout" | "basic pf2e layout" | "basic v5 layout"
+        )
+}
+
+fn statblock_line(line: &str) -> bool {
+    let indented = line.starts_with(' ') || line.starts_with('\t');
+    let t = line.trim();
+    if indented {
+        return t.starts_with("- ") || t.starts_with("name:") || t.starts_with("desc:") || t.contains(':');
+    }
+    t.split_once(':').is_some_and(|(key, _)| {
+        !key.is_empty()
+            && key
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    })
 }
 
 fn heading_line(line: &str) -> Option<(usize, &str)> {
@@ -1960,6 +2011,21 @@ mod tests {
             other => panic!("expected scene, got {other:?}"),
         }
         assert!(matches!(&blocks[3], Block::Callout { kind, .. } if kind == "readaloud"));
+    }
+
+    #[test]
+    fn formats_unfenced_statblocks_and_keeps_following_prose() {
+        let text = "# Wolf\n\nlayout: Basic 5e Layout\nname: Wolf\nac: 12\nhp: 11\nstats: [14, 15, 12, 3, 12, 6]\nactions:\n  - name: Bite\n    desc: \"+4 to hit\"\n\n*Swap for the ridge lookouts.*\n";
+        let blocks = parse(&strip_comments(text));
+        match blocks.iter().find(|b| matches!(b, Block::Code { lang, .. } if lang == "statblock")) {
+            Some(Block::Code { text, .. }) => {
+                assert!(text.starts_with("layout: Basic 5e Layout"));
+                assert!(text.contains("name: Bite"));
+                assert!(!text.contains("ridge lookouts"));
+            }
+            other => panic!("expected unfenced statblock, got {other:?}"),
+        }
+        assert!(blocks.iter().any(|b| matches!(b, Block::Line(line) if line.contains("ridge lookouts"))));
     }
 
     #[test]

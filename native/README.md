@@ -27,6 +27,8 @@ The built-in audio decoder also plays WebM Vorbis and Opus audio, Ogg Opus, and 
 
 Open a Party, NPC, or Bestiary note to add, update, or remove its D&D Beyond character or monster link. **Show web sheet** opens the saved page in the DM web-sheet pane, and **Show note** returns to the note.
 
+In D&D campaigns, **New shop** saves the chosen shop type and generates stock and services. Opening crawls, campfire chronicles, galleries, videos, phone calls, and hyperspace jumps have forms for choosing callers, importing media, and reordering slides. Older Party and NPCs folders keep their JSON character files, root Equipment or Magic Items folders are used as Gear, and notes show unfenced `layout: Basic 5e Layout` statblocks.
+
 ## Develop
 
 ```bash

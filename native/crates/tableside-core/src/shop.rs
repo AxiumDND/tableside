@@ -838,6 +838,7 @@ fn generate(
 ) -> Option<String> {
     let shop = shops(markdown).into_iter().nth(index)?;
     let scope = &markdown[shop.scope.clone()];
+    let cat = catalog(kind);
     let mut random_int = |min: usize, max: usize| -> usize {
         if max <= min {
             min

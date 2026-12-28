@@ -1490,14 +1490,16 @@ mod tests {
     #[test]
     fn creates_dnd_shops_with_selected_type_stock_and_services() {
         let (dir, mut campaign) = campaign();
-        let options = |name, art| NewNote {
-            folder: "Places",
-            name,
-            template: "shop",
-            art,
-            map_kind: "",
-            hide_bundled: true,
-        };
+        fn options<'a>(name: &'a str, art: ArtChoice) -> NewNote<'a> {
+            NewNote {
+                folder: "Places",
+                name,
+                template: "shop",
+                art,
+                map_kind: "",
+                hide_bundled: true,
+            }
+        }
         let other = create_note(&campaign, options("Other system", ArtChoice::None)).unwrap();
         let other = fs::read_to_string(dir.path().join(other)).unwrap();
         assert!(other.contains("## Wares"));
