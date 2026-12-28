@@ -1082,7 +1082,7 @@ fn draw_initiative(ui: &mut egui::Ui, player: &PlayerState) {
             tags.push(condition.to_uppercase());
         }
         let tag_color = if down || hurt {
-            crate::theme::BLOOD
+            Color32::from_rgb(0xE0, 0x5B, 0x55)
         } else {
             GOLD
         };

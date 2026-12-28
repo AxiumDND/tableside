@@ -1,12 +1,12 @@
 name = "Tableside"
 product-name = "Tableside"
 identifier = "com.tableside.dm"
-version = "1.9.0"
+version = "1.9.1"
 authors = ["Tableside"]
 description = "Tableside DM console, local player TV, and house host"
 homepage = "https://github.com/AxiumDND/tableside"
 license-file = "../../../LICENSE"
-icons = ["../../resources/icon.png"]
+icons = ["../../resources/icon.png", "../../resources/icon.ico"]
 out-dir = "dist"
 binaries-dir = "../../target/release"
 before-packaging-command = "cargo build --release -p tableside --manifest-path ../../Cargo.toml"
@@ -43,4 +43,5 @@ target = "stock-art"
 depends = ["libwebkit2gtk-4.1-0", "libgtk-3-0", "libasound2t64 | libasound2", "ffmpeg"]
 
 [nsis]
+installer-icon = "../../resources/icon.ico"
 template = "installer/installer.nsi"

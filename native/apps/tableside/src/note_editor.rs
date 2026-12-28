@@ -885,7 +885,7 @@ fn sheet_editor(
             .rsplit('/')
             .next()
             .unwrap_or(portrait);
-        ui.label(egui::RichText::new(name).small().color(theme::MUTED));
+        ui.label(egui::RichText::new(name).small().color(theme::muted()));
     }
 
     ui.add_space(4.0);
@@ -1025,7 +1025,7 @@ fn bonus_editor(ui: &mut egui::Ui, body: &str) -> Option<String> {
                             egui::RichText::new(
                                 "This section uses custom formatting. Edit it in the block's Markdown below.",
                             )
-                            .color(theme::MUTED),
+                            .color(theme::muted()),
                         );
                         return;
                     };
@@ -1125,7 +1125,7 @@ fn treasure_editor(ui: &mut egui::Ui, body: &str) -> Option<String> {
     let mut changed = false;
     for (name, value) in &mut sections {
         ui.push_id(("treasure", name.clone()), |ui| {
-            ui.label(egui::RichText::new(name.as_str()).color(GOLD));
+            ui.label(egui::RichText::new(name.as_str()).color(theme::gold()));
             let id = ui.make_persistent_id("treasure-value");
             let mut text = value.clone();
             if ui.memory(|m| m.has_focus(id)) {
@@ -1267,14 +1267,14 @@ fn statblock_editor(ui: &mut egui::Ui, body: &str) -> Option<String> {
                 .enumerate()
             {
                 cols[i].vertical_centered(|ui| {
-                    ui.label(egui::RichText::new(*name).color(theme::MUTED));
+                    ui.label(egui::RichText::new(*name).color(theme::muted()));
                     stats_changed |= ui
                         .add(egui::DragValue::new(&mut stats[i]).range(0..=99))
                         .changed();
                     ui.label(
                         egui::RichText::new(format!("{:+}", (stats[i] - 10).div_euclid(2)))
                             .small()
-                            .color(theme::MUTED),
+                            .color(theme::muted()),
                     );
                 });
             }
@@ -1312,7 +1312,7 @@ fn statblock_editor(ui: &mut egui::Ui, body: &str) -> Option<String> {
                     egui::RichText::new(
                         "This section uses custom formatting. Edit it in the block's Markdown below.",
                     )
-                    .color(theme::MUTED),
+                    .color(theme::muted()),
                 );
                 return;
             };
@@ -1605,7 +1605,7 @@ impl DmApp {
                 ui.label(
                     egui::RichText::new("Unsaved changes")
                         .small()
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                 );
             }
         });
@@ -1793,7 +1793,7 @@ impl DmApp {
                                 egui::RichText::new(
                                     "Select a block to edit it, or add a new block.",
                                 )
-                                .color(theme::MUTED),
+                                .color(theme::muted()),
                             );
                             return;
                         };
@@ -1815,7 +1815,7 @@ impl DmApp {
                         });
                         if self.editor.confirm_delete {
                             ui.horizontal_wrapped(|ui| {
-                                ui.colored_label(theme::BLOOD, "Delete this block?");
+                                ui.colored_label(theme::blood(), "Delete this block?");
                                 if ui.small_button("Yes, delete").clicked() {
                                     action = Some((index, Action::Delete));
                                     self.editor.confirm_delete = false;

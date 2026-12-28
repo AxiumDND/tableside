@@ -6,6 +6,7 @@ pub mod beyond;
 pub mod books;
 pub mod campaign;
 pub mod combat;
+pub mod combat_sheet;
 pub mod crawl;
 pub mod dice;
 pub mod files;

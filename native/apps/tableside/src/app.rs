@@ -15,7 +15,6 @@ use tableside_core::campaign::{
 };
 use tableside_core::combat::{Combatant, CombatantKind};
 use tableside_core::crawl::extract_crawl;
-use tableside_core::dice::roll_expr;
 use tableside_core::fog::{decode_fog, encode_fog, fog_size_of, paint_fog_disk, DEFAULT_FOG_SIZE};
 use tableside_core::layout::SystemId;
 use tableside_core::layout::{is_image_ext, is_note_ext};
@@ -64,6 +63,7 @@ enum MapTool {
     FogCover,
     FogClear,
     Token,
+    Pin,
 }
 
 pub struct TextureCache {
@@ -150,6 +150,8 @@ pub struct DmApp {
     console: console::ConsoleState,
     audio_ui: music::AudioUi,
     display_ui: display::DisplayUi,
+    map_editor: map_editor::MapEditor,
+    combat_ui: combat_panel::CombatUi,
 }
 
 impl DmApp {
@@ -229,6 +231,8 @@ impl DmApp {
             console: console::ConsoleState::default(),
             audio_ui: music::AudioUi::default(),
             display_ui: display::DisplayUi::default(),
+            map_editor: map_editor::MapEditor::default(),
+            combat_ui: combat_panel::CombatUi::default(),
         };
         app.restore_or_open_sample();
         app.init_console(&cc.egui_ctx);
@@ -244,7 +248,10 @@ impl DmApp {
                     if campaign.combat.combatants.iter().any(|c| c.name == pc.name) {
                         continue;
                     }
-                    campaign.combat.combatants.push(tableside_core::combat::Combatant {
+                    campaign
+                        .combat
+                        .combatants
+                        .push(tableside_core::combat::Combatant {
                         id: pc.id.clone(),
                         name: pc.name.clone(),
                         kind: tableside_core::combat::CombatantKind::Pc,
@@ -258,6 +265,7 @@ impl DmApp {
                         notes: None,
                         source_id: Some(pc.relative_path),
                         conditions: Vec::new(),
+                            ..Default::default()
                     });
                 }
                 campaign.combat.start();
@@ -297,7 +305,9 @@ impl DmApp {
                 Err(error) => app.status = format!("Could not share: {error}"),
             }
         }
-        if let Ok(image) = image::load_from_memory(include_bytes!("../../../resources/header-icon.png")) {
+        if let Ok(image) =
+            image::load_from_memory(include_bytes!("../../../resources/icon.png"))
+        {
             let rgba = image.to_rgba8();
             let size = [rgba.width() as usize, rgba.height() as usize];
             app.header_icon = Some(cc.egui_ctx.load_texture(
@@ -347,6 +357,7 @@ impl DmApp {
     }
 
     fn open_folder(&mut self, folder: PathBuf) {
+        self.save_map_changes();
         match load_campaign(&folder) {
             Ok(campaign) => {
                 let switching = self
@@ -407,7 +418,11 @@ impl DmApp {
     }
 
     fn open_file(&mut self, relative: &str) {
-        let Some(campaign) = &self.campaign else { return };
+        self.save_map_changes();
+        self.map_editor.reset();
+        let Some(campaign) = &self.campaign else {
+            return;
+        };
         if !self.navigating_history && self.open_path.as_deref() != Some(relative) {
             if !self.note_history.is_empty() {
                 self.note_history.truncate(self.history_index + 1);
@@ -416,7 +431,11 @@ impl DmApp {
             self.history_index = self.note_history.len() - 1;
         }
         self.open_path = Some(relative.to_string());
-        if let Some(folder) = self.campaign.as_ref().map(|campaign| campaign.folder.clone()) {
+        if let Some(folder) = self
+            .campaign
+            .as_ref()
+            .map(|campaign| campaign.folder.clone())
+        {
             remember_open_campaign(&self.data_dir, &folder, Some(relative));
         }
         self.editing = false;
@@ -491,25 +510,26 @@ impl DmApp {
     }
 
     fn publish_shown_map(&mut self) {
-        let (Some(campaign), Some(path), Some(data)) =
-            (self.campaign.clone(), self.shown_map.clone(), self.live_map())
-        else {
+        let (Some(campaign), Some(path), Some(data)) = (
+            self.campaign.as_ref(),
+            self.shown_map.clone(),
+            self.live_map(),
+        ) else {
             return;
         };
         if self.open_path.as_deref() != Some(path.as_str()) {
             return;
         }
-        let Some(mut state) = show_map_data(&campaign, &path, &data, (1.0, 0.5, 0.5)) else {
+        let Some(state) = show_map_data(campaign, &path, &data, self.map_editor.camera()) else {
             return;
         };
         let mut player = self.player.lock();
-        state.initiative = player.initiative.clone();
-        state.show_initiative = player.show_initiative;
-        state.initiative_round = player.initiative_round;
-        state.hourglass = player.hourglass.clone();
-        state.image_pad_pct = player.image_pad_pct;
-        state.campaign_title = campaign.name.clone();
-        *player = state;
+        if player.map_view.is_none() {
+            return;
+        }
+        player.image_src = state.image_src;
+        player.image_title = state.image_title;
+        player.map_view = state.map_view;
         drop(player);
         self.host.set_live_map(path, data);
         self.host.set_player_state(self.player.lock().clone());
@@ -519,13 +539,24 @@ impl DmApp {
         if self.open_path.as_deref() != Some("Maps/Pale Well Caves.md") {
             self.open_file("Maps/Pale Well Caves.md");
         }
-        if self.map_data.as_ref().map(|data| data.tokens.is_empty()).unwrap_or(false) {
+        if self
+            .map_data
+            .as_ref()
+            .map(|data| data.tokens.is_empty())
+            .unwrap_or(false)
+        {
             self.place_demo_tokens();
         }
         if self.fog_cells.is_empty() {
             self.fog_cells = decode_fog("", DEFAULT_FOG_SIZE);
         }
-        for (x, y) in [(0.22, 0.28), (0.34, 0.36), (0.70, 0.30), (0.78, 0.48), (0.62, 0.22)] {
+        for (x, y) in [
+            (0.22, 0.28),
+            (0.34, 0.36),
+            (0.70, 0.30),
+            (0.78, 0.48),
+            (0.62, 0.22),
+        ] {
             paint_fog_disk(&mut self.fog_cells, x, y, 0.10, 1);
         }
         self.note_dirty = true;
@@ -538,12 +569,22 @@ impl DmApp {
     }
 
     fn place_demo_tokens(&mut self) {
-        let Some(campaign) = self.campaign.clone() else { return };
-        let Some(data) = self.map_data.as_mut() else { return };
+        let Some(campaign) = self.campaign.clone() else {
+            return;
+        };
+        let Some(data) = self.map_data.as_mut() else {
+            return;
+        };
         if !data.tokens.is_empty() {
             return;
         }
-        let spots = [(0.46, 0.84), (0.52, 0.78), (0.44, 0.70), (0.54, 0.62), (0.48, 0.40)];
+        let spots = [
+            (0.46, 0.84),
+            (0.52, 0.78),
+            (0.44, 0.70),
+            (0.54, 0.62),
+            (0.48, 0.40),
+        ];
         for (index, character) in campaign.party.iter().take(spots.len()).enumerate() {
             data.tokens.push(tableside_core::map::MapToken {
                 id: format!("tok-{}", index + 1),
@@ -560,9 +601,13 @@ impl DmApp {
     }
 
     fn show_to_players(&mut self) {
-        let Some(campaign) = self.campaign.clone() else { return };
+        let Some(campaign) = self.campaign.clone() else {
+            return;
+        };
         if let (Some(path), Some(data)) = (self.open_path.clone(), self.live_map()) {
-            if let Some(mut state) = show_map_data(&campaign, &path, &data, (1.0, 0.5, 0.5)) {
+            if let Some(mut state) =
+                show_map_data(&campaign, &path, &data, self.map_editor.camera())
+            {
                 let mut player = self.player.lock();
                 state.initiative = player.initiative.clone();
                 state.show_initiative = player.show_initiative;
@@ -650,7 +695,9 @@ impl DmApp {
                     UpdateCheck::Available(offer) => {
                         let dismissed = update::dismissed_version();
                         self.status = update::check_message(&UpdateCheck::Available(offer.clone()));
-                        if self.update_from_button || dismissed.as_deref() != Some(offer.version.as_str()) {
+                        if self.update_from_button
+                            || dismissed.as_deref() != Some(offer.version.as_str())
+                        {
                             self.pending_update = Some(offer);
                             self.update_prompt = true;
                         }
@@ -709,6 +756,22 @@ impl DmApp {
             });
     }
 
+    fn sync_remote_map_moves(&mut self) {
+        let moves = self.host.take_remote_moves();
+        for (path, id, x, y) in moves {
+            if self.open_path.as_deref() == Some(path.as_str()) && !self.editing {
+                if let Some(token) = self
+                    .map_data
+                    .as_mut()
+                    .and_then(|m| m.tokens.iter_mut().find(|t| t.id == id))
+                {
+                    token.x = x;
+                    token.y = y;
+                }
+            }
+        }
+    }
+
     fn persist_combat(&mut self) {
         if let Some(campaign) = &self.campaign {
             let _ = save_combat(&campaign.folder, &campaign.combat);
@@ -750,6 +813,10 @@ impl eframe::App for DmApp {
         self.handle_console_shortcuts(ctx);
         self.handle_dropped_files(ctx);
         self.tick_audio(ctx);
+        if ctx.input(|i| i.viewport().close_requested()) {
+            self.save_map_changes();
+        }
+        self.sync_remote_map_moves();
         self.poll_updates();
         self.tick_display();
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
@@ -774,6 +841,15 @@ impl eframe::App for DmApp {
                 tv = tv.with_monitor(monitor);
             }
             tv = tv.with_fullscreen(fullscreen);
+            static TV_ICON: std::sync::OnceLock<Option<Arc<egui::IconData>>> =
+                std::sync::OnceLock::new();
+            if let Some(icon) = TV_ICON.get_or_init(|| {
+                eframe::icon_data::from_png_bytes(include_bytes!("../../../resources/icon.png"))
+                    .ok()
+                    .map(Arc::new)
+            }) {
+                tv = tv.with_icon(icon.clone());
+            }
             let mut close = false;
             let mut toggle_fullscreen = false;
             ctx.show_viewport_immediate(
@@ -846,7 +922,10 @@ impl eframe::App for DmApp {
                     self.mode = TableMode::Vtt;
                 }
                 ui.separator();
-                let campaign_name = self.campaign.as_ref().map(|c| c.name.clone())
+                    let campaign_name = self
+                        .campaign
+                        .as_ref()
+                        .map(|c| c.name.clone())
                     .unwrap_or_else(|| "No campaign".into());
                 ui.label(egui::RichText::new(campaign_name).family(theme::bold()));
                 self.draw_campaign_menu(ui);
@@ -897,16 +976,36 @@ impl eframe::App for DmApp {
                     ui.separator();
                     for folder in ["Sessions", "Party", "NPCs", "Maps", "Bestiary", "Places"] {
                         let prefix = format!("{folder}/");
-                        let files: Vec<&String> = campaign.files.iter()
-                            .filter(|f| f.starts_with(&prefix) && (f.ends_with(".md") || f.ends_with(".markdown")))
+                            let files: Vec<&String> = campaign
+                                .files
+                                .iter()
+                                .filter(|f| {
+                                    f.starts_with(&prefix)
+                                        && (f.ends_with(".md") || f.ends_with(".markdown"))
+                                })
                             .collect();
                         if files.is_empty() {
                             continue;
                         }
                         ui.menu_button(folder, |ui| {
-                            egui::ScrollArea::vertical().max_height(400.0).show(ui, |ui| {
+                                if folder == "Maps" && ui.button("New map…").clicked() {
+                                    ui.ctx().data_mut(|d| {
+                                        d.insert_temp(egui::Id::unique("create-new-map"), true)
+                                    });
+                                    ui.close();
+                                }
+                                egui::ScrollArea::vertical()
+                                    .max_height(400.0)
+                                    .show(ui, |ui| {
                                 for file in files {
-                                    if ui.selectable_label(self.open_path.as_deref() == Some(file.as_str()), display_file_name(file)).clicked() {
+                                            if ui
+                                                .selectable_label(
+                                                    self.open_path.as_deref()
+                                                        == Some(file.as_str()),
+                                                    display_file_name(file),
+                                                )
+                                                .clicked()
+                                            {
                                         open = Some(file.clone());
                                         ui.close();
                                     }
@@ -918,6 +1017,12 @@ impl eframe::App for DmApp {
                 if let Some(file) = open {
                     self.open_file(&file);
                 }
+                    if ctx
+                        .data_mut(|d| d.remove_temp::<bool>(egui::Id::unique("create-new-map")))
+                        .unwrap_or(false)
+                    {
+                        self.open_new_map(None);
+                    }
             });
             if self.mode == TableMode::Vtt {
                 let status = self.host.status();
@@ -934,13 +1039,18 @@ impl eframe::App for DmApp {
                 ui.label(status.setup_note);
             }
             if !self.status.is_empty()
-                && !matches!(self.status.as_str(), "Campaign open." | "Opened the last campaign from this PC.")
+                    && !matches!(
+                        self.status.as_str(),
+                        "Campaign open." | "Opened the last campaign from this PC."
+                    )
             {
                 ui.label(egui::RichText::new(&self.status).small().color(theme::muted()));
             }
         });
         self.draw_update_prompt(&ctx);
         self.draw_console_dialogs(&ctx);
+        self.draw_new_map(&ctx);
+        self.draw_dice_log(&ctx);
 
 if self.show_left {
         egui::Panel::left("files")
@@ -964,7 +1074,9 @@ if self.show_left {
                 let folder = self.campaign.as_ref().map(|c| c.folder.clone());
                 let painter = ui.painter().with_clip_rect(preview);
                 painter.rect_filled(preview, 4.0, Color32::BLACK);
-                if let (Some(folder), Some(src)) = (folder.as_deref(), state.image_src.as_deref()) {
+                    if let (Some(folder), Some(src)) =
+                        (folder.as_deref(), state.image_src.as_deref())
+                    {
                     if let Some(rel) = tableside_core::paths::parse_tabledm_file(src) {
                         if let Some(tex) = self.textures.get(ui.ctx(), &folder.join(rel)) {
                             painter.image(
@@ -1060,7 +1172,7 @@ if self.show_left {
                 }
                 ui.separator();
                 self.draw_files_header(ui);
-                let dice_height = 195.0 + 22.0 * self.dice_log.iter().take(5).count() as f32;
+                let dice_height = self.dice_panel_height();
                 let tree_height = (ui.available_height() - dice_height).max(80.0);
                 egui::ScrollArea::vertical()
                     .id_salt("tree")
@@ -1070,25 +1182,7 @@ if self.show_left {
                     self.draw_file_tree(ui);
                 });
                 ui.separator();
-                theme::heading(ui, "Dice", 18.0);
-                ui.horizontal_wrapped(|ui| {
-                    for expr in ["1d4", "1d6", "1d8", "1d10", "1d12", "1d20", "1d100"] {
-                        if ui.button(expr).clicked() {
-                            self.roll(expr, true);
-                        }
-                    }
-                });
-                ui.horizontal(|ui| {
-                    let input_width = (ui.available_width() - 65.0).max(60.0);
-                    ui.add(egui::TextEdit::singleline(&mut self.dice_expr).desired_width(input_width));
-                    if ui.button("Roll").clicked() {
-                        let expr = self.dice_expr.clone();
-                        self.roll(&expr, true);
-                    }
-                });
-                for line in self.dice_log.iter().take(5) {
-                    ui.label(line);
-                }
+                    self.draw_dice_tray(ui);
             });
 }
 
@@ -1121,7 +1215,11 @@ if self.show_right {
                 });
                 self.web.ensure(frame, false);
                 let rect = ui.available_rect_before_wrap();
-                ui.add(egui::EmbeddedView::new(egui::Id::new("dm-web")).above().size(rect.size()));
+                    ui.add(
+                        egui::EmbeddedView::new(egui::Id::new("dm-web"))
+                            .above()
+                            .size(rect.size()),
+                    );
                 self.web.place(Some(rect), ctx.pixels_per_point());
                 return;
             } else {
@@ -1147,7 +1245,8 @@ if self.show_right {
                     self.editor = note_editor::EditorState::default();
                     self.editing = true;
                 }
-                if extract_crawl(&self.note_text).is_some() && ui.button("Play crawl").clicked() {
+                    if extract_crawl(&self.note_text).is_some() && ui.button("Play crawl").clicked()
+                    {
                     self.play_crawl();
                 }
                 let scenes = extract_scenes(&self.note_text);
@@ -1199,7 +1298,9 @@ if self.show_right {
                         self.start_hourglass(300_000);
                         ui.close();
                     }
-                    if self.player.lock().hourglass.is_some() && ui.button("Stop hourglass").clicked() {
+                        if self.player.lock().hourglass.is_some()
+                            && ui.button("Stop hourglass").clicked()
+                        {
                         self.hourglass_until = None;
                         self.player.lock().hourglass = None;
                         self.host.set_player_state(self.player.lock().clone());
@@ -1224,11 +1325,17 @@ if self.show_right {
                         .unwrap_or_default(),
                 );
                 if image_file {
+                        if ui.button("Create map from image").clicked() {
+                            self.open_new_map(Some(image.clone()));
+                        }
                     if let Some(campaign) = &self.campaign {
-                        if let Some(tex) = self.textures.get(ui.ctx(), &campaign.folder.join(&image)) {
+                            if let Some(tex) =
+                                self.textures.get(ui.ctx(), &campaign.folder.join(&image))
+                            {
                             let size = tex.resolution_vec2();
                             let available = ui.available_size();
-                            let scale = (available.x / size.x).min(available.y / size.y).min(1.0);
+                                let scale =
+                                    (available.x / size.x).min(available.y / size.y).min(1.0);
                             ui.image((tex.id(), size * scale));
                         }
                     }
@@ -1259,7 +1366,9 @@ if self.show_right {
                 }
             } else {
                 let mut follow = None;
-                egui::ScrollArea::vertical().id_salt(("reading", &path)).show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt(("reading", &path))
+                        .show(ui, |ui| {
                     follow = draw_markdown(
                         ui,
                         &self.note_text,
@@ -1282,7 +1391,10 @@ if self.show_right {
                     let status = self.host.status();
                     for seat in status.seats {
                         ui.horizontal(|ui| {
-                            ui.label(format!("{} · {} · {}", seat.username, seat.character_name, seat.token_label));
+                            ui.label(format!(
+                                "{} · {} · {}",
+                                seat.username, seat.character_name, seat.token_label
+                            ));
                             if ui.small_button("Kick").clicked() {
                                 self.host.kick(&seat.id);
                             }
@@ -1296,7 +1408,8 @@ if self.show_right {
                         if let Some(map) = &self.map_data {
                             ui.horizontal(|ui| {
                                 for token in &map.tokens {
-                                    if ui.small_button(format!("Assign {}", token.label)).clicked() {
+                                    if ui.small_button(format!("Assign {}", token.label)).clicked()
+                                    {
                                         self.host.assign_token(&seat.id, Some(token.id.clone()));
                                     }
                                 }
@@ -1309,302 +1422,15 @@ if self.show_right {
 }
 
 impl DmApp {
-    fn draw_map_editor(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.map_tool, MapTool::Pan, "Pan");
-            ui.selectable_value(&mut self.map_tool, MapTool::FogCover, "Fog");
-            ui.selectable_value(&mut self.map_tool, MapTool::FogClear, "Clear fog");
-            ui.selectable_value(&mut self.map_tool, MapTool::Token, "Token");
-            if ui.button("Save map").clicked() {
-                self.save_note();
-            }
-        });
-        let Some(campaign) = self.campaign.clone() else { return };
-        let Some(path) = self.open_path.clone() else { return };
-        let Some(map) = self.map_data.clone() else { return };
-        let Some(image) = resolve_map_image(&campaign, &path, &map.image) else {
-            ui.label("Map image is missing.");
-            return;
-        };
-        let Some(tex) = self.textures.get(ui.ctx(), &campaign.folder.join(&image)) else {
-            ui.label("Could not load the map image.");
-            return;
-        };
-        let available = ui.available_size();
-        let (rect, response) = ui.allocate_exact_size(available, Sense::click_and_drag());
-        let fitted = fit(rect, tex.size_vec2());
-        ui.painter().image(
-            tex.id(),
-            fitted,
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            Color32::WHITE,
-        );
-        if matches!(self.map_tool, MapTool::FogCover | MapTool::FogClear)
-            && (response.dragged() || response.clicked())
-        {
-            if let Some(pos) = response.interact_pointer_pos() {
-                if fitted.contains(pos) {
-                    let x = (pos.x - fitted.min.x) / fitted.width();
-                    let y = (pos.y - fitted.min.y) / fitted.height();
-                    if self.fog_cells.is_empty() {
-                        self.fog_cells = decode_fog("", DEFAULT_FOG_SIZE);
-                    }
-                    let value = if self.map_tool == MapTool::FogCover { 1 } else { 0 };
-                    paint_fog_disk(&mut self.fog_cells, x, y, 0.04, value);
-                    self.note_dirty = true;
-                    self.publish_shown_map();
-                }
-            }
-        }
-        let size = if self.fog_cells.is_empty() {
-            map.fog_size
-        } else {
-            tableside_core::fog::fog_size_of(&self.fog_cells)
-        };
-        let cells = if self.fog_cells.is_empty() {
-            decode_fog(&map.fog, size)
-        } else {
-            self.fog_cells.clone()
-        };
-        let cw = fitted.width() / size as f32;
-        let ch = fitted.height() / size as f32;
-        for y in 0..size {
-            for x in 0..size {
-                if cells.get((y * size + x) as usize).copied().unwrap_or(0) != 0 {
-                    let cell = Rect::from_min_size(
-                        Pos2::new(fitted.min.x + x as f32 * cw, fitted.min.y + y as f32 * ch),
-                        Vec2::new(cw + 0.4, ch + 0.4),
-                    );
-                    ui.painter()
-                        .rect_filled(cell, 0.0, Color32::from_black_alpha(160));
-                }
-            }
-        }
-        for pin in &map.pins {
-            let center = Pos2::new(
-                fitted.min.x + pin.x * fitted.width(),
-                fitted.min.y + pin.y * fitted.height(),
-            );
-            ui.painter().circle_filled(center, 8.0, gold());
-            ui.painter().text(
-                center + Vec2::new(10.0, 0.0),
-                egui::Align2::LEFT_CENTER,
-                &pin.label,
-                egui::FontId::proportional(14.0),
-                gold(),
-            );
-        }
-        let mut tokens = map.tokens.clone();
-        for token in &mut tokens {
-            let center = Pos2::new(
-                fitted.min.x + token.x * fitted.width(),
-                fitted.min.y + token.y * fitted.height(),
-            );
-            let color = match token.kind {
-                tableside_core::map::TokenKind::Pc => Color32::from_rgb(0x4C, 0x8B, 0xF5),
-                tableside_core::map::TokenKind::Monster => Color32::from_rgb(0xC4, 0x4B, 0x3A),
-                tableside_core::map::TokenKind::Npc => Color32::from_rgb(0xC9, 0xA2, 0x27),
-            };
-            ui.painter().circle_filled(center, 16.0, color);
-            ui.painter()
-                .circle_stroke(center, 16.0, egui::Stroke::new(2.0, Color32::WHITE));
-            ui.painter().text(
-                center,
-                egui::Align2::CENTER_CENTER,
-                token.label.chars().next().unwrap_or('?'),
-                egui::FontId::proportional(14.0),
-                Color32::WHITE,
-            );
-            ui.painter().text(
-                center + Vec2::new(0.0, 18.0),
-                egui::Align2::CENTER_TOP,
-                &token.label,
-                egui::FontId::proportional(12.0),
-                Color32::WHITE,
-            );
-            if self.map_tool == MapTool::Token && response.dragged() {
-                if let Some(pos) = response.interact_pointer_pos() {
-                    if (pos - center).length() < 18.0 && fitted.contains(pos) {
-                        token.x = ((pos.x - fitted.min.x) / fitted.width()).clamp(0.0, 1.0);
-                        token.y = ((pos.y - fitted.min.y) / fitted.height()).clamp(0.0, 1.0);
-                    }
-                }
-            }
-        }
-        let moved = self
-            .map_data
-            .as_ref()
-            .map(|data| data.tokens != tokens)
-            .unwrap_or(false);
-        if let Some(data) = self.map_data.as_mut() {
-            data.tokens = tokens;
-        }
-        if moved || self.note_dirty {
-            self.publish_shown_map();
-        }
-        ui.horizontal_wrapped(|ui| {
-            for character in campaign.party.iter().chain(campaign.npcs.iter()).chain(campaign.bestiary.iter()) {
-                if ui.button(format!("Add {}", character.name)).clicked() {
-                    if let Some(data) = self.map_data.as_mut() {
-                        data.tokens.push(tableside_core::map::MapToken {
-                            id: format!("tok-{}", data.tokens.len() + 1),
-                            kind: match character.kind {
-                                CombatantKind::Pc => tableside_core::map::TokenKind::Pc,
-                                CombatantKind::Npc => tableside_core::map::TokenKind::Npc,
-                                CombatantKind::Monster => tableside_core::map::TokenKind::Monster,
-                            },
-                            source: character.relative_path.clone(),
-                            x: 0.5,
-                            y: 0.5,
-                            space: tableside_core::map::CreatureSpace::Medium,
-                            label: character.name.clone(),
-                            image: String::new(),
-                            combatant_id: None,
-                        });
-                    }
-                }
-            }
-        });
-    }
-
-    fn draw_combat(&mut self, ui: &mut egui::Ui) {
-        theme::heading(ui, "Combat", 20.0);
-        let mut start = false;
-        let mut next = false;
-        let mut prev = false;
-        let mut end = false;
-        let mut add_party = false;
-        let mut show = false;
-        let mut dirty = false;
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Add all players").clicked() {
-                add_party = true;
-            }
-            if ui.button("Start combat").clicked() {
-                start = true;
-            }
-            if ui.button("Roll NPCs").clicked() {
-                if let Some(campaign) = self.campaign.as_mut() {
-                    for row in &mut campaign.combat.combatants {
-                        if row.kind != CombatantKind::Pc {
-                            row.initiative = roll_expr("1d20").total;
-                        }
-                    }
-                    campaign.combat.sort();
-                }
-                self.persist_combat();
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Previous turn").clicked() {
-                prev = true;
-            }
-            if ui.button("Next turn").clicked() {
-                next = true;
-            }
-            if ui.button("End combat").clicked() {
-                end = true;
-            }
-        });
-        if ui.button("Show to players").clicked() {
-            show = true;
-        }
-        if let Some(campaign) = self.campaign.as_mut() {
-            if add_party {
-                for pc in campaign.party.clone() {
-                    if campaign.combat.combatants.iter().any(|c| c.name == pc.name) {
-                        continue;
-                    }
-                    campaign.combat.combatants.push(Combatant {
-                        id: pc.id.clone(),
-                        name: pc.name.clone(),
-                        kind: CombatantKind::Pc,
-                        initiative: 10,
-                        hp: pc.hp,
-                        max_hp: pc.max_hp,
-                        ac: pc.ac,
-                        willpower: None,
-                        max_willpower: None,
-                        hunger: None,
-                        notes: None,
-                        source_id: Some(pc.relative_path),
-                        conditions: Vec::new(),
-                    });
-                }
-            }
-            if start {
-                for row in &mut campaign.combat.combatants {
-                    if row.kind != CombatantKind::Pc && row.initiative == 0 {
-                        row.initiative = roll_expr("1d20").total;
-                    }
-                }
-                campaign.combat.start();
-                campaign.combat.show_order_to_players = true;
-            }
-            if next {
-                campaign.combat.next_turn();
-            }
-            if prev {
-                campaign.combat.previous_turn();
-            }
-            if end {
-                campaign.combat = Default::default();
-            }
-            if show {
-                campaign.combat.show_order_to_players = !campaign.combat.show_order_to_players;
-            }
-            dirty = add_party || start || next || prev || end || show;
-            ui.separator();
-            ui.label(egui::RichText::new(format!("Round {}", campaign.combat.round)).color(gold()));
-            let ids: Vec<String> = campaign.combat.combatants.iter().map(|c| c.id.clone()).collect();
-            if ids.is_empty() {
-                ui.label(egui::RichText::new("No combatants yet. Add the players to begin.").color(theme::muted()));
-            }
-            egui::ScrollArea::vertical().id_salt("combat-list").show(ui, |ui| {
-                for id in ids {
-                    let active = campaign.combat.active_id.as_deref() == Some(id.as_str());
-                    if let Some(row) = campaign.combat.combatants.iter_mut().find(|c| c.id == id) {
-                        egui::Frame::new()
-                            .fill(theme::raised())
-                            .stroke(egui::Stroke::new(1.0, if active { gold() } else { theme::line() }))
-                            .corner_radius(5)
-                            .inner_margin(8)
-                            .show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new(&row.name).family(theme::bold())
-                                        .color(if active { gold() } else { ink() }));
-                                    ui.label(egui::RichText::new(format!("AC {}", row.ac)).small().color(theme::muted()));
-                                });
-                                ui.horizontal_wrapped(|ui| {
-                                    dirty |= ui
-                                        .add(egui::DragValue::new(&mut row.initiative).prefix("Init "))
-                                        .changed();
-                                    dirty |= ui.add(egui::DragValue::new(&mut row.hp).prefix("HP ")).changed();
-                                    ui.label(format!("/ {}", row.max_hp));
-                                });
-                                let fraction = if row.max_hp > 0 {
-                                    (row.hp as f32 / row.max_hp as f32).clamp(0.0, 1.0)
-                                } else {
-                                    0.0
-                                };
-                                ui.add(egui::ProgressBar::new(fraction).desired_height(4.0)
-                                    .fill(if fraction > 0.5 { theme::moss() } else { theme::blood() }));
-                            });
-                    }
-                }
-            });
-        }
-        if dirty {
-            self.persist_combat();
-        }
-    }
-
 }
 
 #[path = "console.rs"]
 mod console;
 
+#[path = "combat_panel.rs"]
+mod combat_panel;
+#[path = "map_editor.rs"]
+mod map_editor;
 #[path = "markdown.rs"]
 mod markdown;
 #[path = "note_editor.rs"]

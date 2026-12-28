@@ -561,6 +561,8 @@ impl DmApp {
         } else {
             format!("{} {}", record.name, same + 1)
         };
+        let stat_block = tableside_core::combat_sheet::combatant_from_monster(record.data.clone())
+            .and_then(|c| c.stat_block);
         campaign.combat.combatants.push(Combatant {
             id,
             name: name.clone(),
@@ -575,6 +577,8 @@ impl DmApp {
             notes: None,
             source_id: None,
             conditions: Vec::new(),
+            stat_block,
+            ..Default::default()
         });
         self.persist_combat();
         self.status = format!("Added {name} to combat.");

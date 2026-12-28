@@ -2047,9 +2047,8 @@ impl DmApp {
                     self.open_file(&path);
                     self.navigating_history = false;
                 }
-            } else if self.show_file_search
-                && (typing || !self.file_query.is_empty() || self.show_file_search)
-            {
+            } else if self.show_file_search {
+                self.map_editor.cancel();
                 let search_focused =
                     ctx.memory(|m| m.has_focus(egui::Id::unique("campaign-file-search")));
                 if search_focused || !typing {
@@ -2060,6 +2059,8 @@ impl DmApp {
                         self.show_file_search = false;
                     }
                 }
+            } else {
+                self.map_editor.cancel();
             }
             return;
         }

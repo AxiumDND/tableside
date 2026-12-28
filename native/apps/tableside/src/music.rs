@@ -158,7 +158,7 @@ fn section(ui: &mut egui::Ui, title: &str, can_add: bool) -> bool {
             egui::RichText::new(title.to_uppercase())
                 .small()
                 .family(theme::bold())
-                .color(theme::MUTED),
+                .color(theme::muted()),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             add = ui
@@ -179,7 +179,7 @@ fn clock(ui: &mut egui::Ui, clock: Option<(f64, f64)>) {
     ui.add(
         egui::ProgressBar::new(fraction)
             .desired_height(4.0)
-            .fill(GOLD),
+            .fill(theme::gold()),
     );
     ui.label(
         egui::RichText::new(format!(
@@ -192,7 +192,7 @@ fn clock(ui: &mut egui::Ui, clock: Option<(f64, f64)>) {
             }
         ))
         .small()
-        .color(theme::MUTED),
+        .color(theme::muted()),
     );
 }
 
@@ -969,7 +969,7 @@ impl DmApp {
                 egui::Label::new(
                     egui::RichText::new(label.to_uppercase())
                         .small()
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                 ),
             );
             let muted = self.audio_ui.muted[index];
@@ -979,7 +979,7 @@ impl DmApp {
                 .changed();
             ui.label(egui::RichText::new(format!("{}%", (*volume * 100.0).round() as i32)).small());
             let text = if muted {
-                egui::RichText::new("Muted").small().color(GOLD)
+                egui::RichText::new("Muted").small().color(theme::gold())
             } else {
                 egui::RichText::new("Mute").small()
             };
@@ -1046,8 +1046,8 @@ impl DmApp {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 egui::Frame::new()
-                    .fill(theme::RAISED)
-                    .stroke(egui::Stroke::new(1.0, theme::LINE))
+                    .fill(theme::raised())
+                    .stroke(egui::Stroke::new(1.0, theme::line()))
                     .corner_radius(4)
                     .inner_margin(8)
                     .show(ui, |ui| {
@@ -1055,7 +1055,7 @@ impl DmApp {
                         ui.label(
                             egui::RichText::new("NOW PLAYING")
                                 .small()
-                                .color(theme::MUTED),
+                                .color(theme::muted()),
                         );
                         let scene_music = self
                             .audio_ui
@@ -1115,18 +1115,18 @@ impl DmApp {
                             ui.label(
                                 egui::RichText::new(format!("Sound: {name}"))
                                     .small()
-                                    .color(theme::MUTED),
+                                    .color(theme::muted()),
                             );
                         }
                         if let Some(error) = &self.mixer.error {
-                            ui.colored_label(GOLD, error);
+                            ui.colored_label(theme::gold(), error);
                         }
                     });
 
                 if self.audio_lib.skipped > 0 {
                     let n = self.audio_lib.skipped;
                     ui.colored_label(
-                        GOLD,
+                        theme::gold(),
                         format!(
                             "{n} audio {} outside Audio/Music, Audio/Ambience, or Audio/Sfx — move into those folders.",
                             if n == 1 { "file sits" } else { "files sit" }
@@ -1138,7 +1138,7 @@ impl DmApp {
                 ui.label(
                     egui::RichText::new("OUTPUT")
                         .small()
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                 );
                 ui.horizontal(|ui| {
                     let selected = if self.audio_ui.output.is_empty() {
@@ -1193,7 +1193,7 @@ impl DmApp {
                         egui::RichText::new(
                             "Drop tracks in Audio/Music/Combat, Creepy, or General — or Add audio…",
                         )
-                        .color(theme::MUTED),
+                        .color(theme::muted()),
                     );
                 }
                 ui.horizontal_wrapped(|ui| {
@@ -1204,18 +1204,18 @@ impl DmApp {
                         let mut button = egui::Button::new(if playing {
                             egui::RichText::new(&playlist.name)
                                 .family(theme::bold())
-                                .color(GOLD)
+                                .color(theme::gold())
                         } else if selected {
-                            egui::RichText::new(&playlist.name).color(GOLD)
+                            egui::RichText::new(&playlist.name).color(theme::gold())
                         } else {
                             egui::RichText::new(&playlist.name)
                         });
                         if playing {
                             button = button
                                 .fill(Color32::from_rgb(0x45, 0x40, 0x2B))
-                                .stroke(egui::Stroke::new(1.0, GOLD));
+                                .stroke(egui::Stroke::new(1.0, theme::gold()));
                         } else if selected {
-                            button = button.stroke(egui::Stroke::new(1.0, GOLD));
+                            button = button.stroke(egui::Stroke::new(1.0, theme::gold()));
                         }
                         if ui.add(button).clicked() {
                             self.audio_ui.music_pick = Some(playlist.id.clone());
@@ -1393,7 +1393,7 @@ impl DmApp {
                     ui.label(
                         egui::RichText::new(group.name.to_uppercase())
                             .small()
-                            .color(theme::MUTED),
+                            .color(theme::muted()),
                     );
                     ui.horizontal_wrapped(|ui| {
                         for track in group.tracks {

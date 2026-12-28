@@ -24,7 +24,7 @@ fn image_name(rel: &str) -> String {
         .to_string()
 }
 
-fn dice_sound(count: usize) -> &'static str {
+pub(super) fn dice_sound(count: usize) -> &'static str {
     match count {
         0 | 1 => DICE_ONE,
         2 => DICE_TWO,
@@ -494,34 +494,6 @@ impl DmApp {
         self.publish_player();
         self.show_tv = true;
         self.status = "Handout shown to players.".into();
-    }
-
-    pub(super) fn roll(&mut self, expr: &str, show: bool) {
-        let show = show
-            && self.console.prefs["showDiceToPlayers"]
-                .as_bool()
-                .unwrap_or(true);
-        let result = roll_expr(expr);
-        self.dice_log.insert(
-            0,
-            format!("{} → {} {}", result.expr, result.total, result.detail),
-        );
-        // Dice remain on the DM console and local TV.
-        self.trigger_sfx(dice_sound(result.faces.len()), false);
-        if show {
-            {
-                let mut player = self.player.lock();
-                player.dice = Some(DiceThrow {
-                    expr: result.expr,
-                    total: result.total,
-                    detail: result.detail,
-                    faces: result.faces,
-                    started_at: now_ms(),
-                });
-            }
-            self.publish_player();
-            self.show_tv = true;
-        }
     }
 
     pub(super) fn tick_display(&mut self) {
