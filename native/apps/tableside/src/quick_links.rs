@@ -243,6 +243,7 @@ impl DmApp {
             self.note_text = next;
             // Undo history refers to the previous calendar and must not restore it.
             self.editor = note_editor::EditorState::default();
+            self.record_note_disk();
         }
         if existing.is_none() {
             self.reload_campaign();
