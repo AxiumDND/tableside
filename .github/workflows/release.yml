@@ -9,9 +9,34 @@ permissions:
   contents: write
 
 jobs:
+  # Tags before v1.9.0 publish the Electron app. v1.9.0 and later publish
+  # the native DM and player client.
+  release-type:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      kind: ${{ steps.kind.outputs.kind }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - id: kind
+        name: Select release packages
+        run: |
+          kind="$(node scripts/native-release.mjs kind "$GITHUB_REF_NAME")"
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+      - name: Require signing for native releases
+        if: steps.kind.outputs.kind == 'native'
+        env:
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY }}
+        run: node scripts/native-release.mjs preflight "$GITHUB_REF_NAME"
+
   # Same Ubuntu gate as pull requests (build.yml `checks`). xvfb e2e is Linux-only,
   # so installer jobs wait on this instead of trying to run e2e on windows-latest.
   checks:
+    needs: release-type
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -31,7 +56,8 @@ jobs:
       - run: xvfb-run -a npm run test:e2e
 
   windows:
-    needs: checks
+    needs: [checks, release-type]
+    if: needs.release-type.outputs.kind == 'electron'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
@@ -56,7 +82,8 @@ jobs:
           if-no-files-found: error
 
   linux:
-    needs: checks
+    needs: [checks, release-type]
+    if: needs.release-type.outputs.kind == 'electron'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -99,6 +126,141 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           files: release-assets/*
+          generate_release_notes: true
+          draft: false
+          prerelease: true
+          make_latest: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  native-windows:
+    needs: [checks, release-type]
+    if: needs.release-type.outputs.kind == 'native'
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Require signing
+        shell: bash
+        env:
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY }}
+        run: node scripts/native-release.mjs preflight "$GITHUB_REF_NAME"
+      - name: Install NSIS
+        run: choco install nsis -y
+      - name: Test and build native apps
+        working-directory: native
+        run: |
+          cargo test --workspace
+          cargo install cargo-packager --locked
+          cargo build --release -p tableside -p tableside-player
+      - name: Package and sign Windows apps
+        working-directory: native
+        shell: bash
+        env:
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CARGO_PACKAGER_SIGN_PRIVATE_KEY:-}" ]; then
+            echo "CARGO_PACKAGER_SIGN_PRIVATE_KEY is required to publish a native release"
+            exit 1
+          fi
+          rm -rf apps/tableside/dist apps/tableside-player/dist
+          (cd apps/tableside && cargo packager --release -f nsis)
+          (cd apps/tableside-player && cargo packager --release -f nsis)
+      - name: Verify and collect signed packages
+        run: node scripts/native-release.mjs collect "$GITHUB_REF_NAME" windows release-assets
+      - name: Upload signed Windows packages
+        uses: actions/upload-artifact@v6
+        with:
+          name: tableside-native-windows
+          path: release-assets/
+          if-no-files-found: error
+
+  native-linux:
+    needs: [checks, release-type]
+    if: needs.release-type.outputs.kind == 'native'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Require signing
+        shell: bash
+        env:
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY }}
+        run: node scripts/native-release.mjs preflight "$GITHUB_REF_NAME"
+      - name: Install native libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libasound2-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libfuse2 ffmpeg
+      - name: Test and build native apps
+        working-directory: native
+        run: |
+          cargo test --workspace
+          cargo install cargo-packager --locked
+          cargo build --release -p tableside -p tableside-player
+      - name: Package and sign Linux apps
+        working-directory: native
+        shell: bash
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CARGO_PACKAGER_SIGN_PRIVATE_KEY:-}" ]; then
+            echo "CARGO_PACKAGER_SIGN_PRIVATE_KEY is required to publish a native release"
+            exit 1
+          fi
+          rm -rf apps/tableside/dist apps/tableside-player/dist
+          bash pack-linux.sh
+      - name: Verify and collect signed packages
+        run: node scripts/native-release.mjs collect "$GITHUB_REF_NAME" linux release-assets
+      - name: Upload signed Linux packages
+        uses: actions/upload-artifact@v6
+        with:
+          name: tableside-native-linux
+          path: release-assets/
+          if-no-files-found: error
+
+  publish-native:
+    needs: [release-type, native-windows, native-linux]
+    if: needs.release-type.outputs.kind == 'native'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Download Windows artifacts
+        uses: actions/download-artifact@v6
+        with:
+          name: tableside-native-windows
+          path: release-assets
+      - name: Download Linux artifacts
+        uses: actions/download-artifact@v6
+        with:
+          name: tableside-native-linux
+          path: release-assets
+      - name: Verify all release signatures
+        run: node scripts/native-release.mjs verify "$GITHUB_REF_NAME" release-assets
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: release-assets/*
+          fail_on_unmatched_files: true
           generate_release_notes: true
           draft: false
           prerelease: true

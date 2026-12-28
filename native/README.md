@@ -30,7 +30,7 @@ User data stays in `%APPDATA%\Tableside` and `~/.config/Tableside`. The player c
 
 Local TV video playback uses `ffmpeg` on the DM PC. Packages are built with `cargo packager` from `native/apps/tableside` and `native/apps/tableside-player`. On Linux, `bash native/pack-linux.sh` builds the `.deb` and AppImage packages. Windows builds NSIS installers. Electron stays the installed table app until a cutover release.
 
-The updater embeds the public key in `native/updater.pub`. Signed updates need `CARGO_PACKAGER_SIGN_PRIVATE_KEY` and `CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD` in GitHub Actions secrets. If those secrets are absent, packaging skips signing. The DM app and the player client both check GitHub Latest for a newer native release of the same version. If a newer signed package is listed, each app asks before installing. Nothing downloads until Install. An unsigned update is refused. The private key is not stored in the repository.
+The updater embeds the public key in `native/updater.pub`. Signed updates need `CARGO_PACKAGER_SIGN_PRIVATE_KEY` and `CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD` in GitHub Actions secrets. Local and pull-request packaging skips signing if the private key is absent. Tagged releases from `v1.9.0` onward require signing and fail if any package or signature is missing or does not match the embedded public key. The DM app and the player client both check GitHub Latest for a newer native release of the same version. If a newer signed package is listed, each app asks before installing. Nothing downloads until Install. An unsigned update is refused. The private key is not stored in the repository.
 
 ## Contracts kept
 
