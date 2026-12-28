@@ -87,7 +87,8 @@ impl PlayerApp {
         visuals.selection.stroke = egui::Stroke::new(1.0, Color32::from_rgb(0xE6, 0xD3, 0x8A));
         visuals.widgets.inactive.bg_fill = Color32::from_rgb(0x1C, 0x22, 0x2C);
         visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(0x1C, 0x22, 0x2C);
-        visuals.widgets.inactive.bg_stroke = egui::Stroke::new(1.0, Color32::from_rgb(0x34, 0x3C, 0x4A));
+        visuals.widgets.inactive.bg_stroke =
+            egui::Stroke::new(1.0, Color32::from_rgb(0x34, 0x3C, 0x4A));
         cc.egui_ctx.set_visuals(visuals);
         #[cfg(target_os = "linux")]
         {
@@ -153,7 +154,8 @@ impl PlayerApp {
                 if snapshot.protocol_version != 0
                     && snapshot.protocol_version != tableside_core::version::PROTOCOL_VERSION
                 {
-                    self.error = Some("Install the player client from the same release as the DM.".into());
+                    self.error =
+                        Some("Install the player client from the same release as the DM.".into());
                 }
                 self.audio.follow(&self.client, &snapshot.mixer);
                 let image = snapshot.image_url.as_deref().unwrap_or("");
@@ -200,8 +202,9 @@ impl PlayerApp {
                         _ => Some((
                             fade.started_at,
                             Instant::now(),
-                            fade.elapsed_ms
-                                .unwrap_or_else(|| unix_ms().saturating_sub(fade.started_at).max(0)),
+                            fade.elapsed_ms.unwrap_or_else(|| {
+                                unix_ms().saturating_sub(fade.started_at).max(0)
+                            }),
                         )),
                     },
                     None => None,
@@ -406,13 +409,19 @@ impl eframe::App for PlayerApp {
                             self.beyond.go("https://www.dndbeyond.com/characters");
                         }
                     });
-                    ui.label("Sign in on Beyond’s own page. Tableside never asks for that password.");
+                    ui.label(
+                        "Sign in on Beyond’s own page. Tableside never asks for that password.",
+                    );
                     if let Some(error) = &self.beyond.error {
                         ui.colored_label(Color32::LIGHT_RED, error);
                     }
                     self.beyond.ensure(frame);
                     let rect = ui.available_rect_before_wrap();
-                    ui.add(egui::EmbeddedView::new(egui::Id::new("player-beyond")).above().size(rect.size()));
+                    ui.add(
+                        egui::EmbeddedView::new(egui::Id::new("player-beyond"))
+                            .above()
+                            .size(rect.size()),
+                    );
                     self.beyond.place(Some(rect));
                 });
         } else {
@@ -478,7 +487,9 @@ impl PlayerApp {
         match check {
             UpdateCheck::Available(offer) => {
                 let dismissed = update::dismissed_version();
-                self.update_status = Some(update::check_message(&UpdateCheck::Available(offer.clone())));
+                self.update_status = Some(update::check_message(&UpdateCheck::Available(
+                    offer.clone(),
+                )));
                 if from_button || dismissed.as_deref() != Some(offer.version.as_str()) {
                     self.pending_update = Some(offer);
                     self.update_prompt = true;
@@ -545,7 +556,10 @@ impl PlayerApp {
             }
         }
         if let Some(fingerprint) = &self.fingerprint {
-            ui.label(format!("House certificate {}", &fingerprint[..fingerprint.len().min(16)]));
+            ui.label(format!(
+                "House certificate {}",
+                &fingerprint[..fingerprint.len().min(16)]
+            ));
         }
         ui.separator();
         ui.label("Username");
@@ -583,8 +597,12 @@ impl PlayerApp {
                 }
             }
             if ui.button("Create seat").clicked() {
-                match self.client.register(&self.username, &self.password, &self.confirm, &self.character)
-                {
+                match self.client.register(
+                    &self.username,
+                    &self.password,
+                    &self.confirm,
+                    &self.character,
+                ) {
                     Ok(session) => {
                         self.character = session.character_name.clone();
                         self.session_name = Some(session.character_name);
@@ -850,7 +868,9 @@ impl PlayerApp {
             });
             return;
         }
-        let Some(url) = snapshot.image_url.clone() else { return };
+        let Some(url) = snapshot.image_url.clone() else {
+            return;
+        };
         let Some(tex) = self.texture(ctx, &url) else {
             ui.label("Loading the table picture…");
             return;
@@ -873,6 +893,7 @@ impl PlayerApp {
             if response.dragged() && self.map_drag == Some(MapDrag::Pan) {
                 let size = fit(rect, tex.resolution_vec2()).size() * self.zoom;
                 self.center -= response.drag_delta() / size;
+                self.center = clamp_map_center(rect, tex.resolution_vec2(), self.zoom, self.center);
             }
             if response.hovered() {
                 let scroll = ui.input(|i| i.smooth_scroll_delta.y);
@@ -889,6 +910,8 @@ impl PlayerApp {
                         );
                     }
                     self.zoom = next_zoom;
+                    self.center =
+                        clamp_map_center(rect, tex.resolution_vec2(), self.zoom, self.center);
                 }
             }
         }
@@ -957,13 +980,7 @@ impl PlayerApp {
                 };
                 if let Some(url) = &token.image_url {
                     if let Some(portrait) = self.texture(ctx, url) {
-                        let token_rect = Rect::from_center_size(center, Vec2::splat(radius * 2.0));
-                        ui.painter().image(
-                            portrait.id(),
-                            token_rect,
-                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                            Color32::WHITE,
-                        );
+                        paint_circle_image(ui.painter(), &portrait, center, radius);
                     } else {
                         ui.painter().circle_filled(center, radius, color);
                     }
@@ -1096,9 +1113,64 @@ fn fit(bounds: Rect, size: Vec2) -> Rect {
     Rect::from_center_size(bounds.center(), size * scale)
 }
 
+fn clamp_axis(center: f32, visible: f32) -> f32 {
+    let value = if center.is_finite() { center } else { 0.5 };
+    if visible >= 1.0 {
+        0.5
+    } else {
+        let half = visible / 2.0;
+        value.clamp(half, 1.0 - half)
+    }
+}
+
+fn clamp_map_center(bounds: Rect, image: Vec2, zoom: f32, center: Vec2) -> Vec2 {
+    let size = fit(bounds, image).size() * zoom;
+    let vis_w = if size.x > 0.0 {
+        bounds.width() / size.x
+    } else {
+        1.0
+    };
+    let vis_h = if size.y > 0.0 {
+        bounds.height() / size.y
+    } else {
+        1.0
+    };
+    Vec2::new(clamp_axis(center.x, vis_w), clamp_axis(center.y, vis_h))
+}
+
 fn centered_map(bounds: Rect, image: Vec2, zoom: f32, center: Vec2) -> Rect {
+    let center = clamp_map_center(bounds, image, zoom, center);
     let size = fit(bounds, image).size() * zoom;
     Rect::from_min_size(bounds.center() - center * size, size)
+}
+
+fn paint_circle_image(
+    painter: &egui::Painter,
+    tex: &egui::TextureHandle,
+    center: Pos2,
+    radius: f32,
+) {
+    let size = tex.resolution_vec2();
+    let side = size.x.min(size.y).max(1.0);
+    let half = Vec2::new(side / size.x.max(1.0), side / size.y.max(1.0)) * 0.5;
+    let mut mesh = egui::Mesh::with_texture(tex.id());
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: center,
+        uv: Pos2::new(0.5, 0.5),
+        color: Color32::WHITE,
+    });
+    const N: u32 = 40;
+    for i in 0..N {
+        let a = i as f32 / N as f32 * std::f32::consts::TAU;
+        let d = Vec2::new(a.cos(), a.sin());
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: center + d * radius,
+            uv: Pos2::new(0.5 + d.x * half.x, 0.5 + d.y * half.y),
+            color: Color32::WHITE,
+        });
+        mesh.add_triangle(0, i + 1, (i + 1) % N + 1);
+    }
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 fn zoom_center(
@@ -1310,5 +1382,23 @@ mod camera_tests {
         let a = (pointer - before.min) / before.size();
         let b = (pointer - after.min) / after.size();
         assert!((a - b).length() < 0.001);
+    }
+
+    #[test]
+    fn pan_keeps_the_map_inside_the_pane() {
+        let bounds = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let image = Vec2::new(1600.0, 1200.0);
+        let fitted = centered_map(bounds, image, 1.0, Vec2::new(-2.0, 3.0));
+        assert!((fitted.min.x - bounds.min.x).abs() < 0.01);
+        assert!((fitted.min.y - bounds.min.y).abs() < 0.01);
+        assert!((fitted.max.x - bounds.max.x).abs() < 0.01);
+        assert!((fitted.max.y - bounds.max.y).abs() < 0.01);
+
+        let zoomed = centered_map(bounds, image, 2.0, Vec2::new(-1.0, 4.0));
+        assert!(zoomed.min.x <= bounds.min.x + 0.01);
+        assert!(zoomed.min.y <= bounds.min.y + 0.01);
+        assert!(zoomed.max.x >= bounds.max.x - 0.01);
+        assert!(zoomed.max.y >= bounds.max.y - 0.01);
+        assert!(zoomed.min.x >= bounds.min.x - zoomed.width());
     }
 }

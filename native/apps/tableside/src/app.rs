@@ -1454,24 +1454,26 @@ if self.show_right {
                     self.show_web = false;
                 }
                 let crawls = tableside_core::crawl::extract_crawls(&self.note_text);
-                if crawls.len() == 1 {
-                    if ui.button("Play crawl").clicked() {
-                        self.play_crawl();
-                    }
-                } else if crawls.len() > 1 {
-                    ui.menu_button("Play crawl", |ui| {
-                        for (index, (crawl, _)) in crawls.iter().enumerate() {
-                            let label = if crawl.title.is_empty() {
-                                format!("Crawl {}", index + 1)
-                            } else {
-                                crawl.title.clone()
-                            };
-                            if ui.push_id(("play-crawl", index), |ui| ui.button(label)).inner.clicked() {
-                                self.play_crawl_at(index);
-                                ui.close();
-                            }
+                if self.console_theme() == "scifi" {
+                    if crawls.len() == 1 {
+                        if ui.button("Play crawl").clicked() {
+                            self.play_crawl();
                         }
-                    });
+                    } else if crawls.len() > 1 {
+                        ui.menu_button("Play crawl", |ui| {
+                            for (index, (crawl, _)) in crawls.iter().enumerate() {
+                                let label = if crawl.title.is_empty() {
+                                    format!("Crawl {}", index + 1)
+                                } else {
+                                    crawl.title.clone()
+                                };
+                                if ui.push_id(("play-crawl", index), |ui| ui.button(label)).inner.clicked() {
+                                    self.play_crawl_at(index);
+                                    ui.close();
+                                }
+                            }
+                        });
+                    }
                 }
                 let scenes = extract_scenes(&self.note_text);
                 for kind in ["legend", "gallery", "video", "phone", "hyperspace"] {

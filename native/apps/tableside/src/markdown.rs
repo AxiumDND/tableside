@@ -2,10 +2,10 @@ use super::*;
 
 #[path = "markdown_cards.rs"]
 mod cards;
-#[path = "markdown_inline.rs"]
-mod inline_edit;
 #[path = "markdown_combat.rs"]
 pub(super) mod combat_rolls;
+#[path = "markdown_inline.rs"]
+mod inline_edit;
 use crate::theme::{blood, line, moss, muted, raised};
 pub(super) use inline_edit::{InlineEditor, InlineSegment};
 
@@ -328,8 +328,8 @@ fn parse_until_closed(
                 &mut blocks,
                 start_index,
                 Block::Code {
-                lang,
-                text: body.join("\n"),
+                    lang,
+                    text: body.join("\n"),
                 },
             );
             continue;
@@ -389,10 +389,10 @@ fn parse_until_closed(
                     &mut blocks,
                     start_index,
                     Block::Callout {
-                    kind,
-                    title,
-                    body: parse_source(&body),
-                    source,
+                        kind,
+                        title,
+                        body: parse_source(&body),
+                        source,
                     },
                 );
                 continue;
@@ -410,10 +410,10 @@ fn parse_until_closed(
                 &mut blocks,
                 start_index,
                 Block::Callout {
-                kind: "quote".into(),
-                title: String::new(),
-                body: parse_source(&body),
-                source: None,
+                    kind: "quote".into(),
+                    title: String::new(),
+                    body: parse_source(&body),
+                    source: None,
                 },
             );
             continue;
@@ -793,7 +793,10 @@ fn statblock_line(line: &str) -> bool {
     let indented = line.starts_with(' ') || line.starts_with('\t');
     let t = line.trim();
     if indented {
-        return t.starts_with("- ") || t.starts_with("name:") || t.starts_with("desc:") || t.contains(':');
+        return t.starts_with("- ")
+            || t.starts_with("name:")
+            || t.starts_with("desc:")
+            || t.contains(':');
     }
     t.split_once(':').is_some_and(|(key, _)| {
         !key.is_empty()
@@ -811,6 +814,89 @@ fn heading_line(line: &str) -> Option<(usize, &str)> {
     } else {
         None
     }
+}
+
+fn block_heading(block: &Block) -> Option<(usize, String)> {
+    match block {
+        Block::Line(line) => {
+            heading_line(line.trim()).map(|(level, title)| (level, title.to_string()))
+        }
+        Block::Editable { body, .. } => body.iter().find_map(block_heading),
+        _ => None,
+    }
+}
+
+fn block_plain_line(block: &Block) -> Option<&str> {
+    match block {
+        Block::Line(line) => Some(line.as_str()),
+        Block::Editable { body, .. } => {
+            let mut found = None;
+            for inner in body {
+                if matches!(inner, Block::At(_)) {
+                    continue;
+                }
+                if found.is_some() {
+                    return None;
+                }
+                found = block_plain_line(inner);
+            }
+            found
+        }
+        _ => None,
+    }
+}
+
+fn append_block_markdown(block: &Block, out: &mut String) {
+    match block {
+        Block::Line(line) => {
+            out.push_str(line);
+            out.push('\n');
+        }
+        Block::At(_) => {}
+        Block::Editable { body, .. } => {
+            for inner in body {
+                append_block_markdown(inner, out);
+            }
+        }
+        Block::Callout {
+            kind, title, body, ..
+        } => {
+            out.push_str("[!");
+            out.push_str(kind);
+            if !title.is_empty() {
+                out.push(' ');
+                out.push_str(title);
+            }
+            out.push('\n');
+            for inner in body {
+                append_block_markdown(inner, out);
+            }
+            out.push_str("[!/");
+            out.push_str(kind);
+            out.push_str("]\n");
+        }
+        Block::Code { lang, text } => {
+            out.push_str("```");
+            out.push_str(lang);
+            out.push('\n');
+            out.push_str(text);
+            out.push_str("\n```\n");
+        }
+        Block::Shop(_) => {}
+    }
+}
+
+fn starts_legacy_combat(block: &Block) -> Option<String> {
+    let Block::Line(line) = block else {
+        return None;
+    };
+    let (level, title) = heading_line(line.trim())?;
+    (level <= 2 && tableside_core::combat_sheet::is_combat_heading(title))
+        .then(|| title.to_string())
+}
+
+fn next_section_heading(block: &Block) -> bool {
+    block_heading(block).is_some_and(|(level, _)| level <= 2)
 }
 
 fn standalone_image(line: &str) -> Option<String> {
@@ -941,7 +1027,9 @@ impl Renderer<'_, '_, '_> {
                     Some(Link::HtmlImage(target)) => {
                         let found = self.campaign.is_some_and(|c| {
                             tableside_core::remote_images::register(&target)
-                                .or_else(|| tableside_core::wiki::resolve_image(c, self.note_path, &target))
+                                .or_else(|| {
+                                    tableside_core::wiki::resolve_image(c, self.note_path, &target)
+                                })
                                 .or_else(|| resolve_map_image(c, self.note_path, &target))
                                 .or_else(|| resolve_campaign_media(c, &target))
                                 .is_some()
@@ -1593,49 +1681,9 @@ impl Renderer<'_, '_, '_> {
                         self.blocks(ui, body, kind == "readaloud");
                     }
                     if kind == "combat" && self.campaign.is_some() {
-                        let body_text = source
-                            .map(|c| c.body(self.source))
-                            .unwrap_or_default();
-                        if let Some(campaign) = self.campaign {
-                            let missing = tableside_core::combat_sheet::missing_combatant_sheets(
-                                campaign, &body_text,
-                            );
-                            if !missing.is_empty() {
-                                ui.add_space(3.0);
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "Missing sheets: {} — create them under Party / NPCs / Bestiary or fix the wikilink names.",
-                                        missing
-                                            .iter()
-                                            .map(|name| format!("[[{name}]]"))
-                                            .collect::<Vec<_>>()
-                                            .join(" · ")
-                                    ))
-                                    .small()
-                                    .color(blood()),
-                                );
-                            }
-                        }
-                        if let Some(encounter) = source.and_then(|c| {
-                            tableside_core::combat_sheet::encounter_from_block(
-                                &c.title,
-                                &c.body(self.source),
-                            )
-                        }) {
-                            ui.add_space(3.0);
-                            if ui
-                                .small_button("Add to initiative")
-                                .on_hover_text(
-                                    "Load this encounter into combat. Anyone already listed is skipped.",
-                                )
-                                .clicked()
-                            {
-                                combat_rolls::queue(
-                                    ui.ctx(),
-                                    combat_rolls::NoteAction::Encounter(encounter),
-                                );
-                            }
-                        }
+                        let body_text = source.map(|c| c.body(self.source)).unwrap_or_default();
+                        let title = source.map(|c| c.title.as_str()).unwrap_or(title);
+                        self.combat_note_actions(ui, title, &body_text);
                     }
                 }
             });
@@ -1690,6 +1738,118 @@ impl Renderer<'_, '_, '_> {
         }
     }
 
+    fn combat_note_actions(&self, ui: &mut egui::Ui, title: &str, body_text: &str) {
+        let Some(campaign) = self.campaign else {
+            return;
+        };
+        let missing = tableside_core::combat_sheet::missing_combatant_sheets(campaign, body_text);
+        if !missing.is_empty() {
+            ui.add_space(3.0);
+            ui.label(
+                egui::RichText::new(format!(
+                    "Missing sheets: {} — create them under Party / NPCs / Bestiary or fix the wikilink names.",
+                    missing
+                        .iter()
+                        .map(|name| format!("[[{name}]]"))
+                        .collect::<Vec<_>>()
+                        .join(" · ")
+                ))
+                .small()
+                .color(blood()),
+            );
+        }
+        if let Some(encounter) =
+            tableside_core::combat_sheet::encounter_from_block(title, body_text)
+        {
+            ui.add_space(3.0);
+            if ui
+                .small_button("Add to initiative")
+                .on_hover_text("Load this encounter into combat. Anyone already listed is skipped.")
+                .clicked()
+            {
+                combat_rolls::queue(ui.ctx(), combat_rolls::NoteAction::Encounter(encounter));
+            }
+        }
+    }
+
+    fn legacy_combat_section(
+        &mut self,
+        ui: &mut egui::Ui,
+        heading: &str,
+        section: &[Block],
+        italic: bool,
+    ) {
+        let mut card: Vec<Block> = Vec::new();
+        let mut rest_at = section.len();
+        let mut saw_roster = false;
+        for (index, block) in section.iter().enumerate() {
+            if matches!(block, Block::At(_)) {
+                if rest_at == section.len() {
+                    card.push(block.clone());
+                }
+                continue;
+            }
+            if let Some(line) = block_plain_line(block) {
+                if line.trim().is_empty() {
+                    if rest_at == section.len() {
+                        card.push(block.clone());
+                    }
+                    continue;
+                }
+                if tableside_core::combat_sheet::is_combatants_roster_line(line) {
+                    card.push(block.clone());
+                    saw_roster = true;
+                    continue;
+                }
+            }
+            rest_at = index;
+            break;
+        }
+        let rest = &section[rest_at..];
+        let mut body = String::new();
+        for block in section {
+            append_block_markdown(block, &mut body);
+        }
+        ui.add_space(8.0);
+        self.scroll_to_heading(ui, heading);
+        self.counter += 1;
+        let id = (self.note_path.to_string(), self.counter);
+        ui.push_id(id, |ui| {
+            theme::card(Color32::from_rgb(0xD9, 0x9A, 0x55)).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        egui::RichText::new("COMBAT")
+                            .family(theme::bold())
+                            .size(12.0)
+                            .color(Color32::from_rgb(0xD9, 0x9A, 0x55)),
+                    );
+                    if !heading.is_empty() {
+                        self.rich(
+                            ui,
+                            heading,
+                            TextStyle {
+                                size: 18.0,
+                                color: gold(),
+                                display: true,
+                                ..Default::default()
+                            },
+                        );
+                    }
+                });
+                ui.add_space(3.0);
+                if saw_roster || !card.is_empty() {
+                    self.blocks(ui, &card, italic);
+                }
+                self.combat_note_actions(ui, heading, &body);
+            });
+        });
+        ui.add_space(8.0);
+        if !rest.is_empty() {
+            self.blocks(ui, rest, italic);
+        }
+    }
+
     fn blocks(&mut self, ui: &mut egui::Ui, blocks: &[Block], italic: bool) {
         let style = TextStyle {
             italic,
@@ -1697,6 +1857,15 @@ impl Renderer<'_, '_, '_> {
         };
         let mut i = 0;
         while i < blocks.len() {
+            if let Some(heading) = starts_legacy_combat(&blocks[i]) {
+                let mut end = i + 1;
+                while end < blocks.len() && !next_section_heading(&blocks[end]) {
+                    end += 1;
+                }
+                self.legacy_combat_section(ui, &heading, &blocks[i + 1..end], italic);
+                i = end;
+                continue;
+            }
             let block = &blocks[i];
             i += 1;
             match block {
@@ -2069,13 +2238,7 @@ fn draw_internal<'a, 'b, 'c>(
         }
         renderer.blocks(ui, &blocks, false);
         if let Some(campaign) = campaign {
-            super::note_portrait::draw_picker(
-                ui,
-                campaign,
-                note_path,
-                markdown,
-                renderer.textures,
-            );
+            super::note_portrait::draw_picker(ui, campaign, note_path, markdown, renderer.textures);
         }
     });
     ui.data_mut(|d| {
@@ -2127,7 +2290,10 @@ mod tests {
     fn formats_unfenced_statblocks_and_keeps_following_prose() {
         let text = "# Wolf\n\nlayout: Basic 5e Layout\nname: Wolf\nac: 12\nhp: 11\nstats: [14, 15, 12, 3, 12, 6]\nactions:\n  - name: Bite\n    desc: \"+4 to hit\"\n\n*Swap for the ridge lookouts.*\n";
         let blocks = parse(&strip_comments(text));
-        match blocks.iter().find(|b| matches!(b, Block::Code { lang, .. } if lang == "statblock")) {
+        match blocks
+            .iter()
+            .find(|b| matches!(b, Block::Code { lang, .. } if lang == "statblock"))
+        {
             Some(Block::Code { text, .. }) => {
                 assert!(text.starts_with("layout: Basic 5e Layout"));
                 assert!(text.contains("name: Bite"));
@@ -2135,7 +2301,9 @@ mod tests {
             }
             other => panic!("expected unfenced statblock, got {other:?}"),
         }
-        assert!(blocks.iter().any(|b| matches!(b, Block::Line(line) if line.contains("ridge lookouts"))));
+        assert!(blocks
+            .iter()
+            .any(|b| matches!(b, Block::Line(line) if line.contains("ridge lookouts"))));
     }
 
     #[test]
@@ -2522,7 +2690,10 @@ mod tests {
                 ("1d20+1", "Cultist · Initiative"),
                 ("1d20+2", "Cultist · Deception"),
                 ("1d20+3", "Cultist · Ritual Sickle · To hit"),
-                ("1d4+1", "Cultist · Ritual Sickle · Critical Damage (Slashing)"),
+                (
+                    "1d4+1",
+                    "Cultist · Ritual Sickle · Critical Damage (Slashing)"
+                ),
             ]
         );
         assert_eq!(rolls[5].mode, DiceMode::Crit);
@@ -2582,7 +2753,10 @@ mod tests {
         assert!(sheet.has("Ash") || sheet.labels.iter().any(|(l, _)| l.contains("Ash")));
         assert!(sheet.has("Add to combat"), "{:?}", sheet.labels);
         assert!(
-            sheet.labels.iter().any(|(l, _)| l.starts_with("Initiative")),
+            sheet
+                .labels
+                .iter()
+                .any(|(l, _)| l.starts_with("Initiative")),
             "{:?}",
             sheet.labels
         );
@@ -2606,11 +2780,49 @@ mod tests {
             false,
         );
         assert!(
-            t.labels.iter().any(|(l, _)| l.contains("Missing sheets:") && l.contains("[[No Such Beast]]")),
+            t.labels
+                .iter()
+                .any(|(l, _)| l.contains("Missing sheets:") && l.contains("[[No Such Beast]]")),
             "{:?}",
             t.labels
         );
         assert!(t.has("Add to initiative"));
+    }
+
+    #[test]
+    fn legacy_combat_headings_show_initiative_and_missing_sheets() {
+        use combat_rolls::{take_actions, NoteAction};
+
+        let mut t = UiTest::new(
+            "Sessions/Test.md",
+            "## Night combat\n**Combatants:** [[Cultist]] · [[No Such Beast]]\n\nKeep moving.\n\n## ⚔️ Ambush\n**Combatants:** [[Wolf]]\n",
+            false,
+        );
+        assert!(t.has("Add to initiative"), "{:?}", t.labels);
+        assert!(
+            t.labels
+                .iter()
+                .any(|(l, _)| l.contains("Missing sheets:") && l.contains("[[No Such Beast]]")),
+            "{:?}",
+            t.labels
+        );
+        assert!(
+            t.labels.iter().any(|(l, _)| l.contains("Keep moving.")),
+            "{:?}",
+            t.labels
+        );
+        t.click("Add to initiative", 0);
+        t.click("Add to initiative", 1);
+        let actions = take_actions(&t.ctx);
+        assert_eq!(actions.len(), 2);
+        assert!(matches!(
+            &actions[0],
+            NoteAction::Encounter(e) if e.title == "Night combat" && e.members == vec![("Cultist".to_string(), 1), ("No Such Beast".to_string(), 1)]
+        ));
+        assert!(matches!(
+            &actions[1],
+            NoteAction::Encounter(e) if e.title == "⚔️ Ambush" && e.members == vec![("Wolf".to_string(), 1)]
+        ));
     }
 
     #[test]
@@ -2623,6 +2835,10 @@ mod tests {
             .iter()
             .find(|(l, _)| l.contains("They woke here"))
             .map(|(_, p)| *p);
-        assert!(woke.is_some(), "{:?}", t.labels.iter().map(|(l, _)| l).collect::<Vec<_>>());
+        assert!(
+            woke.is_some(),
+            "{:?}",
+            t.labels.iter().map(|(l, _)| l).collect::<Vec<_>>()
+        );
     }
 }

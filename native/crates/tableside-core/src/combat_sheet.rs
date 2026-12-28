@@ -542,6 +542,11 @@ fn roster_line(line: &str) -> Option<&str> {
         .map(|m| m.as_str())
 }
 
+/// A roster line such as `**Combatants:** [[Wolf]] · party`.
+pub fn is_combatants_roster_line(line: &str) -> bool {
+    roster_line(line).is_some()
+}
+
 fn parse_encounter(title: &str, body: &str) -> Option<Encounter> {
     if title.to_lowercase().contains("no combat") {
         return None;

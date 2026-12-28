@@ -38,6 +38,35 @@ fn local_texture(
     textures.get(ui.ctx(), &folder.join(rel))
 }
 
+fn paint_circle_image(
+    painter: &egui::Painter,
+    tex: &egui::TextureHandle,
+    center: Pos2,
+    radius: f32,
+) {
+    let size = tex.resolution_vec2();
+    let side = size.x.min(size.y).max(1.0);
+    let half = Vec2::new(side / size.x.max(1.0), side / size.y.max(1.0)) * 0.5;
+    let mut mesh = egui::Mesh::with_texture(tex.id());
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: center,
+        uv: Pos2::new(0.5, 0.5),
+        color: Color32::WHITE,
+    });
+    const N: u32 = 40;
+    for i in 0..N {
+        let a = i as f32 / N as f32 * std::f32::consts::TAU;
+        let d = Vec2::new(a.cos(), a.sin());
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: center + d * radius,
+            uv: Pos2::new(0.5 + d.x * half.x, 0.5 + d.y * half.y),
+            color: Color32::WHITE,
+        });
+        mesh.add_triangle(0, i + 1, (i + 1) % N + 1);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
 fn paint_image(ui: &egui::Ui, tex: &egui::TextureHandle, bounds: Rect, alpha: f32) {
     ui.painter().image(
         tex.id(),
@@ -369,7 +398,7 @@ pub fn draw_tv(
         } else {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(
-                    (15_000 - elapsed).max(1) as u64,
+                    (15_000 - elapsed).max(1) as u64
                 ));
         }
     } else {
@@ -389,7 +418,7 @@ pub fn draw_tv(
         if preview_layer(ui.ctx()).is_some() {
             crate::calendar_light::draw_on_layer(ui.ctx(), rect, mark, ui.layer_id());
         } else {
-        crate::calendar_light::draw(ui.ctx(), rect, mark);
+            crate::calendar_light::draw(ui.ctx(), rect, mark);
         }
     }
 }
@@ -414,7 +443,7 @@ fn draw_fading_dice(
     } else {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(
-                (15_000 - elapsed).max(1) as u64,
+                (15_000 - elapsed).max(1) as u64
             ));
     }
 }
@@ -541,19 +570,9 @@ fn draw_map(
             fitted.min.y + token.y * fitted.height(),
         );
         let radius = (token.size * fitted.width() * 0.5).max(14.0);
-        let portrait = token
-            .image_src
-            .as_deref()
-            .and_then(parse_tabledm_file)
-            .and_then(|rel| textures.get(ui.ctx(), &folder.join(rel)));
+        let portrait = local_texture(ui, Some(folder), token.image_src.as_deref(), textures);
         if let Some(portrait) = portrait {
-            let token_rect = Rect::from_center_size(center, Vec2::splat(radius * 2.0));
-            ui.painter().image(
-                portrait.id(),
-                token_rect,
-                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                Color32::WHITE,
-            );
+            paint_circle_image(ui.painter(), &portrait, center, radius);
         } else {
             let color = match token.kind.as_str() {
                 "pc" => Color32::from_rgb(0x4C, 0x8B, 0xF5),
@@ -935,19 +954,9 @@ fn draw_phone(
         Color32::from_rgb(0xB8, 0xC4, 0xD8),
     );
     let avatar = Pos2::new(screen.center().x, screen.center().y - 24.0);
-    let photo = phone
-        .photo_src
-        .as_deref()
-        .and_then(parse_tabledm_file)
-        .and_then(|rel| campaign_folder.and_then(|folder| textures.get(ui.ctx(), &folder.join(rel))));
+    let photo = local_texture(ui, campaign_folder, phone.photo_src.as_deref(), textures);
     if let Some(tex) = photo {
-        let photo_rect = Rect::from_center_size(avatar, Vec2::splat(128.0));
-        ui.painter().image(
-            tex.id(),
-            photo_rect,
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            Color32::WHITE,
-        );
+        paint_circle_image(ui.painter(), &tex, avatar, 64.0);
         ui.painter()
             .circle_stroke(avatar, 66.0, egui::Stroke::new(3.0, GOLD));
     } else {
@@ -1000,8 +1009,11 @@ fn draw_phone(
 
 fn draw_box(ui: &mut egui::Ui, doom: &tableside_core::player::PlayerBoxOfDoom) {
     let rect = ui.max_rect();
-    ui.painter()
-        .rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(0x0C, 0x08, 0x08, 190));
+    ui.painter().rect_filled(
+        rect,
+        0.0,
+        Color32::from_rgba_unmultiplied(0x0C, 0x08, 0x08, 190),
+    );
     ui.painter().text(
         Pos2::new(rect.center().x, rect.min.y + 56.0),
         egui::Align2::CENTER_CENTER,
@@ -1098,11 +1110,17 @@ fn draw_hourglass(ui: &mut egui::Ui, glass: &tableside_core::player::PlayerHourg
     );
     let glass_h = (rect.height() * 0.52).clamp(220.0, 420.0);
     let glass_w = glass_h * 0.55;
-    let origin = Pos2::new(rect.center().x - glass_w / 2.0, rect.center().y - glass_h / 2.0 - 8.0);
+    let origin = Pos2::new(
+        rect.center().x - glass_w / 2.0,
+        rect.center().y - glass_h / 2.0 - 8.0,
+    );
     let wood = Color32::from_rgb(0x3A, 0x26, 0x12);
     let brass = Color32::from_rgb(0xC4, 0xA0, 0x5A);
     ui.painter().rect_filled(
-        Rect::from_min_size(origin + Vec2::new(-8.0, 0.0), Vec2::new(glass_w + 16.0, 16.0)),
+        Rect::from_min_size(
+            origin + Vec2::new(-8.0, 0.0),
+            Vec2::new(glass_w + 16.0, 16.0),
+        ),
         4.0,
         wood,
     );
@@ -1146,8 +1164,14 @@ fn draw_hourglass(ui: &mut egui::Ui, glass: &tableside_core::player::PlayerHourg
     let upper_fill = neck_y - (neck_y - top) * progress;
     ui.painter().add(egui::Shape::convex_polygon(
         vec![
-            Pos2::new(left + (neck_l - left) * ((upper_fill - top) / (neck_y - top)).clamp(0.0, 1.0), upper_fill),
-            Pos2::new(right - (right - neck_r) * ((upper_fill - top) / (neck_y - top)).clamp(0.0, 1.0), upper_fill),
+            Pos2::new(
+                left + (neck_l - left) * ((upper_fill - top) / (neck_y - top)).clamp(0.0, 1.0),
+                upper_fill,
+            ),
+            Pos2::new(
+                right - (right - neck_r) * ((upper_fill - top) / (neck_y - top)).clamp(0.0, 1.0),
+                upper_fill,
+            ),
             Pos2::new(neck_r, neck_y),
             Pos2::new(neck_l, neck_y),
         ],
@@ -1435,7 +1459,7 @@ mod preview_tests {
             label: "Box of Doom".into(),
             started_at: now_ms(),
             second_d20: None,
-            });
+        });
         player.calendar_mark = Some(tableside_core::calendar::PlayerCalendarMark::Night);
 
         for hourglass in [false, true] {
@@ -1491,6 +1515,21 @@ mod tests {
             .collect()
     }
 
+    fn circle_meshes(output: &egui::FullOutput) -> usize {
+        fn count(shape: &egui::Shape) -> usize {
+            match shape {
+                egui::Shape::Mesh(mesh) if mesh.vertices.len() >= 40 => 1,
+                egui::Shape::Vec(shapes) => shapes.iter().map(count).sum(),
+                _ => 0,
+            }
+        }
+        output
+            .shapes
+            .iter()
+            .map(|clipped| count(&clipped.shape))
+            .sum()
+    }
+
     #[test]
     fn legend_hides_dm_title_and_renders_plain_text() {
         let ctx = egui::Context::default();
@@ -1528,18 +1567,19 @@ mod tests {
         let image = egui::ColorImage::filled([4, 4], Color32::WHITE);
         let texture = ctx.load_texture("map", image, Default::default());
         let mut textures = TextureCache::new();
-        let token = |label: &str, image_src: Option<String>| tableside_core::player::PlayerMapToken {
-            id: label.into(),
-            x: 0.5,
-            y: 0.5,
-            size: 0.1,
-            label: label.into(),
-            kind: "npc".into(),
-            image_src,
-            overlay_tags: Vec::new(),
-            combatant_id: None,
-            source_token: None,
-        };
+        let token =
+            |label: &str, image_src: Option<String>| tableside_core::player::PlayerMapToken {
+                id: label.into(),
+                x: 0.5,
+                y: 0.5,
+                size: 0.1,
+                label: label.into(),
+                kind: "npc".into(),
+                image_src,
+                overlay_tags: Vec::new(),
+                combatant_id: None,
+                source_token: None,
+            };
         let map = tableside_core::player::PlayerMapView {
             zoom: 1.0,
             center_x: 0.5,
@@ -1575,6 +1615,116 @@ mod tests {
         assert!(found.iter().any(|t| t == "LI"));
         assert!(found.iter().any(|t| t == "MA"));
         assert!(!found.iter().any(|t| t == "L" || t == "M"));
+    }
+
+    #[test]
+    fn token_portraits_are_clipped_to_circles() {
+        let ctx = egui::Context::default();
+        let folder =
+            std::env::temp_dir().join(format!("tableside-tv-circle-test-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        image::RgbaImage::from_pixel(8, 4, image::Rgba([255, 0, 0, 255]))
+            .save(folder.join("portrait.png"))
+            .unwrap();
+        let image = egui::ColorImage::filled([8, 8], Color32::WHITE);
+        let texture = ctx.load_texture("map", image, Default::default());
+        let mut textures = TextureCache::new();
+        let map = tableside_core::player::PlayerMapView {
+            zoom: 1.0,
+            center_x: 0.5,
+            center_y: 0.5,
+            fog: String::new(),
+            fog_size: tableside_core::fog::DEFAULT_FOG_SIZE,
+            tokens: vec![tableside_core::player::PlayerMapToken {
+                id: "bren".into(),
+                x: 0.5,
+                y: 0.5,
+                size: 0.1,
+                label: "Bren".into(),
+                kind: "npc".into(),
+                image_src: Some(tableside_core::paths::tabledm_file_url("portrait.png")),
+                overlay_tags: Vec::new(),
+                combatant_id: None,
+                source_token: None,
+            }],
+            pins: Vec::new(),
+        };
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0));
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            },
+            |ui| draw_map(ui, &texture, &map, &folder, &mut textures),
+        );
+        let circles = circle_meshes(&output);
+        output.textures_delta.clear();
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(circles >= 1, "token portrait should be a circular mesh");
+    }
+
+    #[test]
+    fn phone_photos_are_circular_and_load_remote_urls() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let folder =
+            std::env::temp_dir().join(format!("tableside-tv-phone-test-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut textures = TextureCache::new();
+        let local = tableside_core::player::PlayerPhone {
+            title: "Mara".into(),
+            photo_src: Some(tableside_core::paths::tabledm_file_url("caller.png")),
+            answered: false,
+        };
+        image::RgbaImage::from_pixel(6, 6, image::Rgba([20, 80, 180, 255]))
+            .save(folder.join("caller.png"))
+            .unwrap();
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0));
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            },
+            |ui| draw_phone(ui, &local, Some(&folder), &mut textures),
+        );
+        let local_circles = circle_meshes(&output);
+        output.textures_delta.clear();
+        assert!(local_circles >= 1, "local caller photo should be circular");
+
+        let url = "https://example.invalid/caller.png";
+        let key = tableside_core::remote_images::register(url).unwrap();
+        let id = key.rsplit('/').next().unwrap();
+        let cache = std::env::temp_dir()
+            .join(format!("tableside-remote-images-{}", std::process::id()))
+            .join(format!("{id}.img"));
+        std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
+        let mut png = Vec::new();
+        image::RgbaImage::from_pixel(6, 6, image::Rgba([180, 80, 20, 255]))
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        std::fs::write(&cache, png).unwrap();
+        let remote = tableside_core::player::PlayerPhone {
+            title: "Remote".into(),
+            photo_src: Some(url.into()),
+            answered: false,
+        };
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                ..Default::default()
+            },
+            |ui| draw_phone(ui, &remote, Some(&folder), &mut textures),
+        );
+        let found = texts(&output);
+        let remote_circles = circle_meshes(&output);
+        output.textures_delta.clear();
+        let _ = std::fs::remove_dir_all(&folder);
+        let _ = std::fs::remove_file(&cache);
+        assert!(
+            remote_circles >= 1,
+            "remote caller photo should load and clip to a circle: {found:?}"
+        );
+        assert!(!found.iter().any(|t| t == "R"));
     }
 
     #[test]

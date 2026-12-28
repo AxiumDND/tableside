@@ -351,20 +351,43 @@ impl DmApp {
                     .as_deref()
                     .or_else(|| (!scene.title.is_empty()).then_some(scene.title.as_str()))
                     .and_then(|name| resolve_note_link(campaign, name));
-                let direct = embeds.iter().find(|name| !is_audio_path(name));
-                let photo_src = direct.and_then(|name| image(name)).or_else(|| {
-                    let note = npc_note.as_ref()?;
-                    let text = read_note(&campaign.folder, note).ok()?;
-                    let hide = theme::hide_bundled();
-                    if hide && tableside_core::files::has_bundled_portrait(&text) {
-                        return None;
+                let mut photo_refs = embeds.clone();
+                for line in &scene.lines {
+                    let mut rest = line.as_str();
+                    while let Some(start) = rest.find("![") {
+                        rest = &rest[start + 2..];
+                        if let Some(mid) = rest.find("](") {
+                            let after = &rest[mid + 2..];
+                            if let Some(end) = after.find(')') {
+                                photo_refs
+                                    .push(after[..end].trim_matches(['<', '>']).trim().to_string());
+                                rest = &after[end + 1..];
+                            } else {
+                                break;
+                            }
+                        } else {
+                            break;
+                        }
                     }
-                    tableside_core::artwork::portrait_for_note(campaign, note, &text, hide)
-                        .or_else(|| {
-                            tableside_core::artwork::explicit_image(campaign, note, &text)
-                        })
-                        .map(|rel| tabledm_file_url(&rel))
-                });
+                }
+                let direct = photo_refs.iter().find(|name| !is_audio_path(name));
+                let photo_src = direct
+                    .and_then(|name| {
+                        resolve_scene_image(campaign, path, name).map(|rel| tabledm_file_url(&rel))
+                    })
+                    .or_else(|| {
+                        let note = npc_note.as_ref()?;
+                        let text = read_note(&campaign.folder, note).ok()?;
+                        let hide = theme::hide_bundled();
+                        if hide && tableside_core::files::has_bundled_portrait(&text) {
+                            return None;
+                        }
+                        tableside_core::artwork::portrait_for_note(campaign, note, &text, hide)
+                            .or_else(|| {
+                                tableside_core::artwork::explicit_image(campaign, note, &text)
+                            })
+                            .map(|rel| tabledm_file_url(&rel))
+                    });
                 let title = if !scene.title.is_empty() {
                     scene.title.clone()
                 } else if let Some(npc) = npc {
@@ -425,14 +448,14 @@ impl DmApp {
                     } else {
                         scene.title.clone()
                     },
-                    ship_src: ship
-                        .as_deref()
-                        .and_then(image)
-                        .or_else(|| tableside_core::artwork::default_hyperspace(false).map(|p| tabledm_file_url(&p))),
-                    planet_src: planet
-                        .as_deref()
-                        .and_then(image)
-                        .or_else(|| tableside_core::artwork::default_hyperspace(true).map(|p| tabledm_file_url(&p))),
+                    ship_src: ship.as_deref().and_then(image).or_else(|| {
+                        tableside_core::artwork::default_hyperspace(false)
+                            .map(|p| tabledm_file_url(&p))
+                    }),
+                    planet_src: planet.as_deref().and_then(image).or_else(|| {
+                        tableside_core::artwork::default_hyperspace(true)
+                            .map(|p| tabledm_file_url(&p))
+                    }),
                     started_at: now,
                     arrived_at: None,
                 });
@@ -629,7 +652,11 @@ impl DmApp {
         if advance {
             self.advance_gallery(1);
         }
-        if chime && self.console.prefs["hourglassSound"].as_bool().unwrap_or(true) {
+        if chime
+            && self.console.prefs["hourglassSound"]
+                .as_bool()
+                .unwrap_or(true)
+        {
             self.trigger_sfx(HOURGLASS_CHIME, true);
         }
         if changed {
@@ -645,7 +672,11 @@ impl DmApp {
             if ui
                 .add_enabled(
                     !stopping,
-                    egui::Button::new(if stopping { "Stopping…" } else { "Stop scene" }),
+                    egui::Button::new(if stopping {
+                        "Stopping…"
+                    } else {
+                        "Stop scene"
+                    }),
                 )
                 .clicked()
             {

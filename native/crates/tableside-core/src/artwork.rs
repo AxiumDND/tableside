@@ -162,7 +162,7 @@ pub fn explicit_image(campaign: &Campaign, path: &str, markdown: &str) -> Option
                 .trim_start_matches('!')
                 .trim_start_matches("[[")
                 .trim_end_matches("]]");
-            if let Some(found) = resolve_image(campaign, path, value) {
+            if let Some(found) = resolve_art_ref(campaign, path, value) {
                 return Some(found);
             }
         }
@@ -173,12 +173,16 @@ pub fn explicit_image(campaign: &Campaign, path: &str, markdown: &str) -> Option
         r#"(?i)<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>"#,
     ] {
         for c in re(pattern).captures_iter(&text) {
-            if let Some(found) = resolve_image(campaign, path, &c[1]) {
+            if let Some(found) = resolve_art_ref(campaign, path, &c[1]) {
                 return Some(found);
             }
         }
     }
     None
+}
+
+fn resolve_art_ref(campaign: &Campaign, path: &str, reference: &str) -> Option<String> {
+    crate::remote_images::register(reference).or_else(|| resolve_image(campaign, path, reference))
 }
 
 pub fn spell_school(markdown: &str) -> Option<String> {
@@ -323,6 +327,16 @@ mod tests {
         assert_eq!(
             resolve_bundled(dir.path().join("Art/Mara.png").to_str().unwrap()),
             None
+        );
+        let remote = explicit_image(
+            &campaign,
+            "NPCs/Mara.md",
+            "# Mara\n\n![portrait](https://example.com/mara.png)\n",
+        )
+        .unwrap();
+        assert_eq!(
+            crate::remote_images::url_for_path(std::path::Path::new(&remote)).as_deref(),
+            Some("https://example.com/mara.png")
         );
     }
 }
