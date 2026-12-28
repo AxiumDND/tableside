@@ -15,6 +15,7 @@ pub struct VideoPlayer {
     width: usize,
     height: usize,
     pub error: Option<String>,
+    ended: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl VideoPlayer {
@@ -27,10 +28,16 @@ impl VideoPlayer {
             width: 1280,
             height: 720,
             error: None,
+            ended: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
 
+    pub fn finished(&self) -> bool {
+        self.ended.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     pub fn stop(&mut self) {
+        self.ended = Arc::new(std::sync::atomic::AtomicBool::new(false));
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             let _ = child.wait();
@@ -70,15 +77,7 @@ impl VideoPlayer {
             "scale={width}:{height}:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2"
         );
         let mut child = match Command::new("ffmpeg")
-            .args([
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-re",
-                "-stream_loop",
-                "-1",
-                "-i",
-            ])
+            .args(["-hide_banner", "-loglevel", "error", "-re", "-i"])
             .arg(&self.path)
             .args([
                 "-an",
@@ -112,11 +111,13 @@ impl VideoPlayer {
             });
         }
         let latest = self.latest.clone();
+        let ended = self.ended.clone();
         let frame_len = self.width * self.height * 4;
         thread::spawn(move || {
             let mut buf = vec![0u8; frame_len];
             loop {
                 if stdout.read_exact(&mut buf).is_err() {
+                    ended.store(true, std::sync::atomic::Ordering::SeqCst);
                     break;
                 }
                 *latest.lock() = Some(buf.clone());

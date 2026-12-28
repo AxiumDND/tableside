@@ -28,7 +28,7 @@ use tableside_core::player::{
     DiceThrow, PlayerBoxOfDoom, PlayerCrawl, PlayerGallery, PlayerGallerySlide, PlayerHourglass,
     PlayerHyperspace, PlayerLegend, PlayerPhone, PlayerState, PlayerVideo,
 };
-use tableside_core::scenes::{extract_scenes, scene_body, scene_field, scene_images};
+use tableside_core::scenes::{extract_scenes, scene_body, scene_images};
 use tableside_core::settings::{
     read_electron_settings, remember_open_campaign, restored_campaign_folder, restored_note_path,
 };
@@ -148,6 +148,8 @@ pub struct DmApp {
     launch_check_started: bool,
     update_from_button: bool,
     console: console::ConsoleState,
+    audio_ui: music::AudioUi,
+    display_ui: display::DisplayUi,
 }
 
 impl DmApp {
@@ -225,6 +227,8 @@ impl DmApp {
             launch_check_started: false,
             update_from_button: false,
             console: console::ConsoleState::default(),
+            audio_ui: music::AudioUi::default(),
+            display_ui: display::DisplayUi::default(),
         };
         app.restore_or_open_sample();
         app.init_console(&cc.egui_ctx);
@@ -349,9 +353,24 @@ impl DmApp {
                     .campaign
                     .as_ref()
                     .is_some_and(|c| c.folder != campaign.folder);
+                self.reset_campaign_audio();
+                self.audio_ui.combat_active = campaign.combat.active_id.is_some();
                 self.audio_lib = scan_audio(&campaign.folder);
                 self.load_audio_prefs(&campaign.folder);
-                self.player.lock().campaign_title = campaign.name.clone();
+                {
+                    let mut player = self.player.lock();
+                    player.campaign_title = campaign.name.clone();
+                    player.apply_combat(&campaign.combat, campaign.system);
+                    let settings = fs::read_to_string(self.data_dir.join("settings.json"))
+                        .ok()
+                        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+                    player.image_pad_pct = settings
+                        .as_ref()
+                        .and_then(|v| v.get("playerImagePadPct"))
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v.clamp(0.0, 20.0) as f32);
+                    self.host.set_player_state(player.clone());
+                }
                 self.host.set_campaign(Some(campaign.folder.clone()));
                 let folder = campaign.folder.clone();
                 let first = first_note(&campaign);
@@ -488,6 +507,7 @@ impl DmApp {
         state.show_initiative = player.show_initiative;
         state.initiative_round = player.initiative_round;
         state.hourglass = player.hourglass.clone();
+        state.image_pad_pct = player.image_pad_pct;
         state.campaign_title = campaign.name.clone();
         *player = state;
         drop(player);
@@ -515,42 +535,6 @@ impl DmApp {
             self.publish_shown_map();
         }
         self.show_tv = true;
-    }
-
-    fn play_demo_audio(&mut self) {
-        let Some(campaign) = self.campaign.clone() else { return };
-        if let Some(track) = self
-            .audio_lib
-            .music
-            .iter()
-            .flat_map(|playlist| playlist.tracks.iter())
-            .next()
-            .cloned()
-        {
-            self.mixer.play_music(
-                &campaign.folder.join(&track.relative_path),
-                self.volumes.0 * self.volumes.1,
-            );
-            self.music_playing = Some(track.relative_path);
-        }
-        if let Some(track) = self
-            .audio_lib
-            .sfx
-            .iter()
-            .flat_map(|playlist| playlist.tracks.iter())
-            .next()
-            .cloned()
-        {
-            self.mixer.play_sfx(
-                &campaign.folder.join(&track.relative_path),
-                self.volumes.0 * self.volumes.3,
-            );
-            self.sfx_seq += 1;
-            self.live_sfx
-                .push((format!("sfx-{}", self.sfx_seq), track.relative_path));
-        }
-        self.publish_mixer();
-        self.right = RightPanel::Music;
     }
 
     fn place_demo_tokens(&mut self) {
@@ -584,6 +568,7 @@ impl DmApp {
                 state.show_initiative = player.show_initiative;
                 state.initiative_round = player.initiative_round;
                 state.hourglass = player.hourglass.clone();
+                state.image_pad_pct = player.image_pad_pct;
                 *player = state;
                 drop(player);
                 self.shown_map = Some(path.clone());
@@ -614,208 +599,9 @@ impl DmApp {
                 .into();
             player.map_view = None;
             player.crawl = None;
+            player.dice = None;
             player.clear_scenes();
             self.shown_map = None;
-            self.host.set_player_state(player.clone());
-            self.show_tv = true;
-        }
-    }
-
-    fn play_crawl(&mut self) {
-        let Some(block) = extract_crawl(&self.note_text) else { return };
-        let mut player = self.player.lock();
-        player.clear_scenes();
-        player.crawl = Some(PlayerCrawl {
-            title: block.title,
-            body: block.body,
-            started_at: now_ms(),
-            preface: block.preface,
-        });
-        self.host.set_player_state(player.clone());
-        self.show_tv = true;
-    }
-
-    fn start_hourglass(&mut self, duration_ms: i64) {
-        let mut player = self.player.lock();
-        player.hourglass = Some(PlayerHourglass {
-            duration_ms,
-            remaining_ms: duration_ms,
-            running: true,
-        });
-        drop(player);
-        self.hourglass_until = Some(now_ms() + duration_ms);
-        self.host.set_player_state(self.player.lock().clone());
-        self.show_tv = true;
-    }
-
-    fn roll_box_of_doom(&mut self) {
-        let d20 = (rand::random::<u8>() % 20 + 1) as i32;
-        let total = d20;
-        let mut player = self.player.lock();
-        player.clear_scenes();
-        player.box_of_doom = Some(PlayerBoxOfDoom {
-            dc: 15,
-            modifier: 0,
-            d20: Some(d20),
-            total: Some(total),
-            success: Some(total >= 15),
-            label: "Box of Doom".into(),
-        });
-        drop(player);
-        self.host.set_player_state(self.player.lock().clone());
-        self.show_tv = true;
-    }
-
-    fn show_demo_phone(&mut self) {
-        let photo = self.campaign.as_ref().and_then(|campaign| {
-            campaign
-                .files
-                .iter()
-                .find(|file| file.ends_with("Bren Oak.webp"))
-                .cloned()
-                .map(|rel| tabledm_file_url(&rel))
-        });
-        let mut player = self.player.lock();
-        player.crawl = None;
-        player.clear_scenes();
-        player.phone = Some(PlayerPhone {
-            title: "Bren Oak".into(),
-            photo_src: photo,
-        });
-        drop(player);
-        self.host.set_player_state(self.player.lock().clone());
-        self.show_tv = true;
-    }
-
-    fn play_scene(&mut self, kind: &str) {
-        let Some(campaign) = self.campaign.clone() else { return };
-        let Some(path) = self.open_path.clone() else { return };
-        let Some(scene) = extract_scenes(&self.note_text)
-            .into_iter()
-            .find(|scene| scene.kind == kind)
-        else {
-            if kind == "phone" {
-                self.show_demo_phone();
-            }
-            return;
-        };
-        let mut player = self.player.lock();
-        player.crawl = None;
-        player.clear_scenes();
-        match kind {
-            "legend" => {
-                player.legend = Some(PlayerLegend {
-                    title: scene.title.clone(),
-                    body: scene_body(&scene),
-                    look: scene_field(&scene, "look").unwrap_or_else(|| "mist".into()),
-                    started_at: now_ms(),
-                });
-            }
-            "gallery" => {
-                let slides = scene_images(&scene)
-                    .into_iter()
-                    .filter_map(|name| {
-                        resolve_map_image(&campaign, &path, &name).map(|rel| PlayerGallerySlide {
-                            label: Path::new(&rel)
-                                .file_stem()
-                                .and_then(|s| s.to_str())
-                                .unwrap_or(&name)
-                                .to_string(),
-                            src: tabledm_file_url(&rel),
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                if let Some(first) = slides.first() {
-                    player.image_src = Some(first.src.clone());
-                    player.image_title = first.label.clone();
-                    player.map_view = None;
-                }
-                player.gallery = Some(PlayerGallery {
-                    title: scene.title.clone(),
-                    slides,
-                    index: 0,
-                });
-            }
-            "video" => {
-                player.video = Some(PlayerVideo {
-                    title: if scene.title.is_empty() {
-                        "Video".into()
-                    } else {
-                        scene.title.clone()
-                    },
-                    src: scene_images(&scene)
-                        .into_iter()
-                        .next()
-                        .and_then(|name| resolve_campaign_media(&campaign, &name))
-                        .unwrap_or_default(),
-                });
-            }
-            "phone" => {
-                let photo = scene_images(&scene).into_iter().find(|name| {
-                    !name.to_ascii_lowercase().ends_with(".mp3")
-                        && !name.to_ascii_lowercase().ends_with(".ogg")
-                        && !name.to_ascii_lowercase().ends_with(".wav")
-                });
-                player.phone = Some(PlayerPhone {
-                    title: if scene.title.is_empty() {
-                        scene_body(&scene)
-                    } else {
-                        scene.title.clone()
-                    },
-                    photo_src: photo.and_then(|name| {
-                        resolve_map_image(&campaign, &path, &name).map(|rel| tabledm_file_url(&rel))
-                    }),
-                });
-            }
-            "hyperspace" => {
-                player.hyperspace = Some(PlayerHyperspace {
-                    title: if scene.title.is_empty() {
-                        "Hyperspace".into()
-                    } else {
-                        scene.title.clone()
-                    },
-                });
-            }
-            _ => {}
-        }
-        drop(player);
-        self.host.set_player_state(self.player.lock().clone());
-        self.show_tv = true;
-    }
-
-    fn advance_gallery(&mut self, delta: isize) {
-        let mut player = self.player.lock();
-        let Some(gallery) = player.gallery.as_mut() else { return };
-        if gallery.slides.is_empty() {
-            return;
-        }
-        let len = gallery.slides.len() as isize;
-        gallery.index = (gallery.index as isize + delta).rem_euclid(len) as usize;
-        let slide = gallery.slides.get(gallery.index).cloned();
-        if let Some(slide) = slide {
-            player.image_src = Some(slide.src);
-            player.image_title = slide.label;
-        }
-        drop(player);
-        self.host.set_player_state(self.player.lock().clone());
-    }
-
-    fn roll(&mut self, expr: &str, show: bool) {
-        let show = show
-            && self.console.prefs["showDiceToPlayers"]
-                .as_bool()
-                .unwrap_or(true);
-        let result = roll_expr(expr);
-        self.dice_log.insert(0, format!("{} → {} {}", result.expr, result.total, result.detail));
-        if show {
-            let mut player = self.player.lock();
-            player.dice = Some(DiceThrow {
-                expr: result.expr,
-                total: result.total,
-                detail: result.detail,
-                faces: result.faces,
-                started_at: now_ms(),
-            });
             self.host.set_player_state(player.clone());
             self.show_tv = true;
         }
@@ -833,87 +619,6 @@ impl DmApp {
         self.navigating_history = true;
         self.open_file(&path);
         self.navigating_history = false;
-    }
-
-    fn load_audio_prefs(&mut self, folder: &Path) {
-        let Ok(raw) = fs::read_to_string(folder.join("audio.json")) else {
-            return;
-        };
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
-            return;
-        };
-        let number = |key: &str, fallback: f32| {
-            value.get(key).and_then(|item| item.as_f64()).map(|item| item as f32).unwrap_or(fallback)
-        };
-        self.volumes = (
-            number("masterVolume", self.volumes.0),
-            number("musicVolume", self.volumes.1),
-            number("ambienceVolume", self.volumes.2),
-            number("sfxVolume", self.volumes.3),
-        );
-        self.music_loop = value.get("loopPlaylist").and_then(|item| item.as_bool()).unwrap_or(true);
-    }
-
-    fn save_audio_prefs(&self) {
-        let Some(campaign) = &self.campaign else { return };
-        let path = campaign.folder.join("audio.json");
-        let mut value = fs::read_to_string(&path)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-            .unwrap_or_else(|| serde_json::json!({}));
-        if let Some(object) = value.as_object_mut() {
-            object.insert("masterVolume".into(), serde_json::json!(self.volumes.0));
-            object.insert("musicVolume".into(), serde_json::json!(self.volumes.1));
-            object.insert("ambienceVolume".into(), serde_json::json!(self.volumes.2));
-            object.insert("sfxVolume".into(), serde_json::json!(self.volumes.3));
-            object.insert("loopPlaylist".into(), serde_json::json!(self.music_loop));
-        }
-        let _ = fs::write(path, serde_json::to_vec_pretty(&value).unwrap_or_default());
-    }
-
-    fn play_playlist_track(&mut self, playlist_id: &str, index: usize) {
-        let Some(campaign) = self.campaign.clone() else { return };
-        let Some(playlist) = self.audio_lib.music.iter().find(|playlist| playlist.id == playlist_id) else {
-            return;
-        };
-        let Some(track) = playlist.tracks.get(index).cloned() else { return };
-        self.mixer.play_music(
-            &campaign.folder.join(&track.relative_path),
-            self.volumes.0 * self.volumes.1,
-        );
-        self.music_playing = Some(track.relative_path);
-        self.music_playlist = Some(playlist_id.to_string());
-        self.music_index = index;
-        self.publish_mixer();
-        self.save_audio_prefs();
-    }
-
-    fn advance_finished_music(&mut self) {
-        if self.music_playlist.is_none() || self.mixer.music_paused() || !self.mixer.music_finished() {
-            return;
-        }
-        let Some(playlist_id) = self.music_playlist.clone() else { return };
-        let len = self
-            .audio_lib
-            .music
-            .iter()
-            .find(|playlist| playlist.id == playlist_id)
-            .map(|playlist| playlist.tracks.len())
-            .unwrap_or(0);
-        if len == 0 {
-            return;
-        }
-        let next = self.music_index + 1;
-        if next < len {
-            self.play_playlist_track(&playlist_id, next);
-        } else if self.music_loop {
-            self.play_playlist_track(&playlist_id, 0);
-        } else {
-            self.mixer.stop_music();
-            self.music_playing = None;
-            self.music_playlist = None;
-            self.publish_mixer();
-        }
     }
 
     fn start_update_check(&mut self, from_button: bool) {
@@ -1012,35 +717,6 @@ impl DmApp {
             self.host.set_player_state(player.clone());
         }
     }
-
-    fn publish_mixer(&mut self) {
-        let mut files = HashMap::new();
-        let mut mixer = MixerSnapshot {
-            music_volume: self.volumes.1,
-            ambience_volume: self.volumes.2,
-            sfx_volume: self.volumes.3,
-            master_volume: self.volumes.0,
-            master_muted: false,
-            ..Default::default()
-        };
-        if let (Some(campaign), Some(path)) = (&self.campaign, &self.music_playing) {
-            let id = mixer_file_id("music", path);
-            files.insert(id.clone(), campaign.folder.join(path));
-            mixer.music = Some(tableside_host::mixer_track(&id, path));
-        }
-        if let (Some(campaign), Some(path)) = (&self.campaign, &self.ambience_playing) {
-            let id = mixer_file_id("ambience", path);
-            files.insert(id.clone(), campaign.folder.join(path));
-            mixer.ambience = Some(tableside_host::mixer_track(&id, path));
-        }
-        if let Some(campaign) = &self.campaign {
-            for (id, path) in &self.live_sfx {
-                files.insert(id.clone(), campaign.folder.join(path));
-                mixer.sfx.push(tableside_host::mixer_track(id, path));
-            }
-        }
-        self.host.set_mixer(mixer, files);
-    }
 }
 
 impl eframe::App for DmApp {
@@ -1073,18 +749,9 @@ impl eframe::App for DmApp {
         }
         self.handle_console_shortcuts(ctx);
         self.handle_dropped_files(ctx);
-        self.advance_finished_music();
+        self.tick_audio(ctx);
         self.poll_updates();
-        if let Some(until) = self.hourglass_until {
-            let remaining = (until - now_ms()).max(0);
-            let mut player = self.player.lock();
-            if let Some(glass) = player.hourglass.as_mut() {
-                glass.remaining_ms = remaining;
-                glass.running = remaining > 0;
-            }
-            drop(player);
-            self.host.set_player_state(self.player.lock().clone());
-        }
+        self.tick_display();
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
     }
 
@@ -1097,21 +764,61 @@ impl eframe::App for DmApp {
             let mut tv = egui::ViewportBuilder::default()
                 .with_title("Tableside — Players")
                 .with_inner_size([1280.0, 720.0]);
+            let fullscreen = self.display_ui.fullscreen.unwrap_or(self.monitors > 1);
             if self.monitors > 1 {
-                tv = tv.with_monitor(1).with_fullscreen(true);
+                let monitor = self
+                    .display_ui
+                    .monitor
+                    .filter(|m| *m < self.monitors)
+                    .unwrap_or(1);
+                tv = tv.with_monitor(monitor);
             }
+            tv = tv.with_fullscreen(fullscreen);
+            let mut close = false;
+            let mut toggle_fullscreen = false;
             ctx.show_viewport_immediate(
                 egui::ViewportId::from_hash_of("tableside-tv"),
                 tv,
                 |ui, _class| {
-                    if ui.input(|i| i.viewport().close_requested()) {
-                        // handled after
-                    }
+                    close = ui.input(|i| i.viewport().close_requested());
+                    toggle_fullscreen = ui.input(|i| {
+                        i.key_pressed(egui::Key::F11)
+                            || (fullscreen && i.key_pressed(egui::Key::Escape))
+                    });
                     let state = player.lock().clone();
                     self.restore_tv_style(ui);
-                    draw_tv(ui, &state, folder.as_deref(), &mut self.tv_textures, &mut self.video);
+                    draw_tv(
+                        ui,
+                        &state,
+                        folder.as_deref(),
+                        &mut self.tv_textures,
+                        &mut self.video,
+                    );
+                    if fullscreen {
+                        let idle = ui.input(|i| {
+                            let id = egui::Id::unique("tableside-tv-pointer");
+                            let now = i.time;
+                            let moved = i.pointer.delta() != Vec2::ZERO;
+                            ui.ctx().data_mut(|d| {
+                                if moved {
+                                    d.insert_temp(id, now);
+                                }
+                                let last = d.get_temp::<f64>(id).unwrap_or(now);
+                                now - last > 2.0
+                            })
+                        });
+                        if idle {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+                        }
+                    }
                 },
             );
+            if close {
+                self.show_tv = false;
+            }
+            if toggle_fullscreen {
+                self.display_ui.fullscreen = Some(!fullscreen);
+            }
         }
 
         egui::Panel::top("header")
@@ -1183,11 +890,7 @@ impl eframe::App for DmApp {
                     self.show_to_players();
                 }
                 if ui.button("Clear").clicked() {
-                    let mut player = self.player.lock();
-                    player.clear_picture();
-                    self.shown_map = None;
-                    self.hourglass_until = None;
-                    self.host.set_player_state(player.clone());
+                    self.clear_display();
                 }
                 let mut open = None;
                 if let Some(campaign) = &self.campaign {
@@ -1291,6 +994,8 @@ if self.show_left {
                     "Hourglass".into()
                 } else if let Some(dice) = &state.dice {
                     format!("{} = {}", dice.expr, dice.total)
+                } else if let Some(handout) = &state.handout {
+                    handout.title.clone()
                 } else if !state.image_title.is_empty() {
                     state.image_title.clone()
                 } else {
@@ -1303,9 +1008,46 @@ if self.show_left {
                     egui::FontId::proportional(16.0),
                     theme::TV_GOLD,
                 );
-                if ui.button(if self.show_tv { "Hide player TV" } else { "Show player TV" }).clicked() {
-                    self.show_tv = !self.show_tv;
-                }
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .button(if self.show_tv {
+                            "Hide player TV"
+                        } else {
+                            "Show player TV"
+                        })
+                        .clicked()
+                    {
+                        self.show_tv = !self.show_tv;
+                    }
+                    if self.show_tv {
+                        let fullscreen =
+                            self.display_ui.fullscreen.unwrap_or(self.monitors > 1);
+                        if ui
+                            .button(if fullscreen { "Windowed" } else { "Fullscreen" })
+                            .clicked()
+                        {
+                            self.display_ui.fullscreen = Some(!fullscreen);
+                        }
+                    }
+                    if self.monitors > 1 {
+                        ui.menu_button("Display", |ui| {
+                            for monitor in 0..self.monitors {
+                                let selected = self.display_ui.monitor.unwrap_or(1) == monitor;
+                                if ui
+                                    .selectable_label(
+                                        selected,
+                                        format!("Monitor {}", monitor + 1),
+                                    )
+                                    .clicked()
+                                {
+                                    self.display_ui.monitor = Some(monitor);
+                                    self.show_tv = true;
+                                    ui.close();
+                                }
+                            }
+                        });
+                    }
+                });
                 } else {
                     ui.horizontal(|ui| {
                         if ui.small_button("Show player preview").clicked() {
@@ -1410,12 +1152,36 @@ if self.show_right {
                 }
                 let scenes = extract_scenes(&self.note_text);
                 for kind in ["legend", "gallery", "video", "phone", "hyperspace"] {
-                    if scenes.iter().any(|scene| scene.kind == kind)
-                        && ui.button(format!("Show {kind}")).clicked()
-                    {
-                        self.play_scene(kind);
+                    let matching: Vec<_> = scenes
+                        .iter()
+                        .filter(|scene| scene.kind == kind)
+                        .cloned()
+                        .collect();
+                    if matching.len() == 1 {
+                        if ui.button(format!("Show {kind}")).clicked() {
+                            self.play_scene(kind);
+                        }
+                    } else if matching.len() > 1 {
+                        ui.menu_button(format!("Show {kind}"), |ui| {
+                            for (index, scene) in matching.into_iter().enumerate() {
+                                let label = if scene.title.is_empty() {
+                                    format!("{} {}", kind, index + 1)
+                                } else {
+                                    scene.title.clone()
+                                };
+                                if ui.button(label).clicked() {
+                                    if let (Some(campaign), Some(path)) =
+                                        (self.campaign.clone(), self.open_path.clone())
+                                    {
+                                        self.play_scene_block(&campaign, &path, scene);
+                                    }
+                                    ui.close();
+                                }
+                            }
+                        });
                     }
                 }
+                self.draw_display_controls(ui);
                 if self.player.lock().gallery.is_some() {
                     if ui.button("Prev slide").clicked() {
                         self.advance_gallery(-1);
@@ -1834,109 +1600,6 @@ impl DmApp {
         }
     }
 
-    fn draw_music(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Music");
-        let before = self.volumes;
-        ui.add(egui::Slider::new(&mut self.volumes.0, 0.0..=1.0).text("Master"));
-        ui.add(egui::Slider::new(&mut self.volumes.1, 0.0..=1.0).text("Music"));
-        ui.add(egui::Slider::new(&mut self.volumes.2, 0.0..=1.0).text("Ambience"));
-        ui.add(egui::Slider::new(&mut self.volumes.3, 0.0..=1.0).text("Sfx"));
-        if before != self.volumes {
-            self.mixer
-                .set_volumes(self.volumes.0, self.volumes.1, self.volumes.2);
-            self.publish_mixer();
-            self.save_audio_prefs();
-        }
-        ui.horizontal(|ui| {
-            if ui.button(if self.mixer.music_paused() { "Play" } else { "Pause" }).clicked() {
-                if self.mixer.music_paused() {
-                    self.mixer.resume_music();
-                } else {
-                    self.mixer.pause_music();
-                }
-            }
-            if ui.button("Skip").clicked() {
-                if let Some(playlist_id) = self.music_playlist.clone() {
-                    let len = self
-                        .audio_lib
-                        .music
-                        .iter()
-                        .find(|playlist| playlist.id == playlist_id)
-                        .map(|playlist| playlist.tracks.len())
-                        .unwrap_or(0);
-                    let next = self.music_index + 1;
-                    if next < len {
-                        self.play_playlist_track(&playlist_id, next);
-                    } else if self.music_loop && len > 0 {
-                        self.play_playlist_track(&playlist_id, 0);
-                    } else {
-                        self.mixer.stop_music();
-                        self.music_playing = None;
-                        self.music_playlist = None;
-                        self.publish_mixer();
-                    }
-                }
-            }
-            ui.checkbox(&mut self.music_loop, "Loop");
-        });
-        if let Some(path) = &self.music_playing {
-            ui.label(format!("Now playing {path}"));
-        }
-        if ui.button("Stop all").clicked() {
-            self.mixer.stop_all();
-            self.music_playing = None;
-            self.music_playlist = None;
-            self.ambience_playing = None;
-            self.live_sfx.clear();
-            self.publish_mixer();
-        }
-        let Some(campaign) = self.campaign.clone() else { return };
-        ui.label("Music moods");
-        for playlist in self.audio_lib.music.clone() {
-            ui.collapsing(&playlist.name, |ui| {
-                if ui.button(format!("Play {}", playlist.name)).clicked() {
-                    self.play_playlist_track(&playlist.id, 0);
-                }
-                for (index, track) in playlist.tracks.iter().enumerate() {
-                    if ui.button(&track.name).clicked() {
-                        self.play_playlist_track(&playlist.id, index);
-                    }
-                }
-            });
-        }
-        ui.label("Ambience");
-        for playlist in self.audio_lib.ambience.clone() {
-            for track in playlist.tracks {
-                if ui.button(&track.name).clicked() {
-                    self.mixer.play_ambience(
-                        &campaign.folder.join(&track.relative_path),
-                        self.volumes.0 * self.volumes.2,
-                    );
-                    self.ambience_playing = Some(track.relative_path);
-                    self.publish_mixer();
-                }
-            }
-        }
-        ui.label("Soundboard");
-        for playlist in self.audio_lib.sfx.clone() {
-            for track in playlist.tracks {
-                if ui.button(&track.name).clicked() {
-                    self.mixer
-                        .play_sfx(&campaign.folder.join(&track.relative_path), self.volumes.0 * self.volumes.3);
-                    self.sfx_seq += 1;
-                    let id = format!("sfx-{}", self.sfx_seq);
-                    self.live_sfx.push((id, track.relative_path.clone()));
-                    if self.live_sfx.len() > 4 {
-                        self.live_sfx.remove(0);
-                    }
-                    self.publish_mixer();
-                }
-            }
-        }
-        if self.audio_lib.music.is_empty() && self.audio_lib.ambience.is_empty() && self.audio_lib.sfx.is_empty() {
-            ui.label("Drop audio files into Audio/Music, Audio/Ambience, or Audio/Sfx.");
-        }
-    }
 }
 
 #[path = "console.rs"]
@@ -2043,3 +1706,9 @@ fn monitor_count() -> usize {
     #[allow(unreachable_code)]
     1
 }
+
+#[path = "music.rs"]
+mod music;
+
+#[path = "display.rs"]
+pub(crate) mod display;

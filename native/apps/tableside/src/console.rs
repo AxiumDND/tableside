@@ -1,7 +1,6 @@
 //! DM console settings, campaign management, files, search, and shortcuts.
 
 use std::collections::HashSet;
-use std::time::Instant;
 
 use serde_json::{json, Value};
 use tableside_core::files::{self, ArtChoice, FileSearchHit, NewNote};
@@ -77,7 +76,6 @@ pub(super) struct ConsoleState {
     lookup: lookup_panel::LookupState,
     last_layout: Option<(bool, bool, String)>,
     last_mode: Option<bool>,
-    box_started: Option<Instant>,
     pub(super) art_textures: HashMap<PathBuf, Option<egui::TextureHandle>>,
     classic_style: Option<Arc<egui::Style>>,
 }
@@ -102,7 +100,6 @@ impl Default for ConsoleState {
             lookup: Default::default(),
             last_layout: None,
             last_mode: None,
-            box_started: None,
             art_textures: HashMap::new(),
             classic_style: None,
         }
@@ -293,20 +290,6 @@ impl DmApp {
                 player.image_pad_pct = padding;
                 self.host.set_player_state(player.clone());
             }
-            if player.box_of_doom.is_some() {
-                let started = *self.console.box_started.get_or_insert_with(Instant::now);
-                let hold = self.console.prefs["boxOfDoomHoldSec"]
-                    .as_f64()
-                    .unwrap_or(15.0)
-                    .clamp(3.0, 120.0);
-                if started.elapsed().as_secs_f64() >= hold + 2.45 {
-                    player.box_of_doom = None;
-                    self.console.box_started = None;
-                    self.host.set_player_state(player.clone());
-                }
-            } else {
-                self.console.box_started = None;
-            }
         }
     }
 
@@ -451,6 +434,8 @@ impl DmApp {
         if !self.preserve_unsaved() {
             return;
         }
+        self.reset_campaign_audio();
+        self.publish_mixer();
         self.campaign = None;
         self.clear_open_file();
         self.note_history.clear();
@@ -477,6 +462,9 @@ impl DmApp {
             image_pad_pct: padding,
             ..Default::default()
         };
+        if let Some(campaign) = &self.campaign {
+            player.apply_combat(&campaign.combat, campaign.system);
+        }
         self.shown_map = None;
         self.hourglass_until = None;
         self.host.set_player_state(player.clone());
@@ -1969,37 +1957,6 @@ impl DmApp {
             .request_repaint_after(std::time::Duration::from_millis(100));
     }
 
-    fn show_handout(&mut self, include_secrets: bool) {
-        let Some(path) = self.open_path.clone() else {
-            return;
-        };
-        let Some((title, body)) =
-            tableside_core::handout::build(&path, &self.note_text, include_secrets)
-        else {
-            self.status =
-                "Open a gear, spell, place, or faction note to show its details to players.".into();
-            return;
-        };
-        let look = match self.console_theme().as_str() {
-            "scifi" | "cyberpunk" | "matrix" => "neon",
-            "vampire" => "crimson",
-            _ => "mist",
-        };
-        let mut player = self.player.lock();
-        player.clear_scenes();
-        player.crawl = None;
-        player.legend = Some(PlayerLegend {
-            title,
-            body,
-            look: look.into(),
-            started_at: now_ms(),
-        });
-        self.host.set_player_state(player.clone());
-        drop(player);
-        self.show_tv = true;
-        self.status = "Details shown to players.".into();
-    }
-
     pub(super) fn handle_console_shortcuts(&mut self, ctx: &egui::Context) {
         use egui::Key;
         if ctx.viewport_id() != egui::ViewportId::ROOT {
@@ -2141,12 +2098,7 @@ impl DmApp {
             self.show_handout(modifiers.shift);
         }
         if pressed(Key::X) {
-            let mut player = self.player.lock();
-            player.clear_picture();
-            player.hourglass = None;
-            self.shown_map = None;
-            self.hourglass_until = None;
-            self.host.set_player_state(player.clone());
+            self.clear_display();
         }
         if pressed(Key::T) {
             let has_combat = self
