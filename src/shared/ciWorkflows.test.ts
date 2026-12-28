@@ -81,6 +81,19 @@ describe('CI workflows', () => {
     expect(promote.indexOf('gh release edit')).toBeGreaterThan(promote.indexOf('native-release.mjs verify'))
   })
 
+  it('uses bash for every Windows release step that reads bash environment variables', () => {
+    const yaml = workflow('release.yml')
+    for (const id of ['windows', 'native-windows']) {
+      const job = jobBody(yaml, id)
+      const steps = job.split(/\n(?= {6}- )/)
+      for (const step of steps) {
+        if (/\$[A-Z_][A-Z0-9_]*/.test(step)) {
+          expect(step, step).toMatch(/shell: bash/)
+        }
+      }
+    }
+  })
+
   it('promotes a chosen tag to GitHub Latest', () => {
     const yaml = workflow('promote-release.yml')
     expect(yaml).toMatch(/workflow_dispatch/)

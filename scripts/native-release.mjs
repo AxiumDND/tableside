@@ -162,6 +162,9 @@ export async function collectPackages({
   input,
   publicKeyPath,
 }) {
+  if (releaseKind(tag ?? "") !== "native") {
+    throw new Error(`Expected a native release tag, got ${tag ?? "(missing)"}`);
+  }
   const version = tag.replace(/^v/, "");
   const publicKey = readFileSync(
     publicKeyPath ?? join(root, "native/updater.pub"),
