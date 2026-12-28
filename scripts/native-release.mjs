@@ -185,6 +185,51 @@ export async function collectPackages({
   return packages.map((pkg) => pkg.name);
 }
 
+const LEGACY_MANIFESTS = ["latest.yml", "latest-linux.yml"];
+
+function legacyManifests(root = ROOT) {
+  return LEGACY_MANIFESTS.map((name) => ({
+    name,
+    source: join(root, ".github", "legacy-electron", name),
+  }));
+}
+
+async function addLegacyManifests(output) {
+  for (const { name, source } of legacyManifests()) {
+    const text = readFileSync(source, "utf8");
+    const paths = [...text.matchAll(/^(?:path: | {2}- url: )(.+)$/gm)].map(
+      (match) => match[1].trim(),
+    );
+    if (!/^version: 1\.8\.44$/m.test(text) || paths.length === 0) {
+      throw new Error(`Invalid compatibility manifest: ${name}`);
+    }
+    for (const path of new Set(paths)) {
+      const match = /^\.\.\/v1\.8\.44\/(Tableside-[A-Za-z0-9.-]+)$/.exec(path);
+      if (!match) throw new Error(`Unexpected compatibility download: ${path}`);
+      const url = `https://github.com/AxiumDND/tableside/releases/download/v1.8.44/${match[1]}`;
+      const response = await fetch(url, { method: "HEAD", redirect: "follow" });
+      if (!response.ok) {
+        throw new Error(
+          `Compatibility download returned ${response.status}: ${url}`,
+        );
+      }
+    }
+  }
+  mkdirSync(output, { recursive: true });
+  for (const { name, source } of legacyManifests()) {
+    copyFileSync(source, join(output, name));
+  }
+}
+
+function verifyLegacyManifests(input) {
+  for (const { name, source } of legacyManifests()) {
+    const actual = readFileSync(join(input, name));
+    if (!actual.equals(readFileSync(source))) {
+      throw new Error(`Compatibility manifest does not match: ${name}`);
+    }
+  }
+}
+
 async function main() {
   const [command, ...args] = process.argv.slice(2);
   if (command === "kind") {
@@ -216,9 +261,15 @@ async function main() {
       publicKeyPath,
     });
     console.log(`Verified signatures for:\n${names.join("\n")}`);
+  } else if (command === "legacy") {
+    await addLegacyManifests(resolve(args[0]));
+    console.log("Added compatibility manifests for Electron v1.8.44");
+  } else if (command === "verify-legacy") {
+    verifyLegacyManifests(resolve(args[0]));
+    console.log("Verified compatibility manifests for Electron v1.8.44");
   } else {
     throw new Error(
-      "Usage: native-release.mjs kind|preflight|collect|verify ...",
+      "Usage: native-release.mjs kind|preflight|collect|verify|legacy|verify-legacy ...",
     );
   }
 }

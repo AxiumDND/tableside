@@ -256,6 +256,8 @@ jobs:
           path: release-assets
       - name: Verify all release signatures
         run: node scripts/native-release.mjs verify "$GITHUB_REF_NAME" release-assets
+      - name: Add compatibility manifests for older Electron versions
+        run: node scripts/native-release.mjs legacy release-assets
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:

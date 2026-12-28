@@ -38,5 +38,6 @@ jobs:
             mkdir -p "$RUNNER_TEMP/release-assets"
             gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release-assets"
             node scripts/native-release.mjs verify "$TAG" "$RUNNER_TEMP/release-assets" "$RUNNER_TEMP/updater.pub"
+            node scripts/native-release.mjs verify-legacy "$RUNNER_TEMP/release-assets"
           fi
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest
