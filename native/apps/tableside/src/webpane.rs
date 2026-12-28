@@ -111,6 +111,7 @@ impl WebPane {
         }
         self.url = url.to_string();
         if let Some(view) = &self.view {
+            self.error = None;
             let _ = view.load_url(url);
         }
     }

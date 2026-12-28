@@ -476,14 +476,7 @@ impl DmApp {
             self.note_history.push(relative.to_string());
             self.history_index = self.note_history.len() - 1;
         }
-        if self.show_web
-            && self.open_path.as_deref() != Some(relative)
-            && self
-                .current_web_sheet()
-                .is_some_and(|url| url == self.web.url)
-        {
-            self.show_web = false;
-        }
+        let leaving_note = self.open_path.as_deref() != Some(relative);
         self.open_path = Some(relative.to_string());
         if let Some(folder) = self
             .campaign
@@ -522,6 +515,13 @@ impl DmApp {
         }
         self.record_note_disk();
         self.sync_token_spaces();
+        if leaving_note && self.show_web {
+            if let Some(url) = self.current_web_sheet() {
+                self.web.go(&url);
+            } else {
+                self.show_web = false;
+            }
+        }
     }
 
     fn save_note(&mut self) {
@@ -936,6 +936,7 @@ impl eframe::App for DmApp {
         if !self.file_sync.allow_close {
             self.save_before_leaving();
         }
+        self.runtime.block_on(self.host.stop());
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
@@ -1425,6 +1426,11 @@ if self.show_right {
                         ui.colored_label(Color32::LIGHT_RED, error);
                     }
                 });
+                if !self.show_web {
+                    self.web.place(None, 1.0);
+                    ctx.request_repaint();
+                    return;
+                }
                 self.web.ensure(frame, false);
                 let rect = ui.available_rect_before_wrap();
                     ui.add(
@@ -1646,11 +1652,25 @@ if self.show_right {
                     let status = self.host.status();
                     for seat in status.seats {
                         ui.horizontal(|ui| {
+                            let seat_status = match seat.status {
+                                tableside_core::vtt::VttSeatStatus::SignedIn => "Signed in",
+                                tableside_core::vtt::VttSeatStatus::Kicked => "Kicked",
+                                tableside_core::vtt::VttSeatStatus::Reset => "Password reset",
+                                tableside_core::vtt::VttSeatStatus::Created => "Account created",
+                            };
                             ui.label(format!(
-                                "{} · {} · {}",
-                                seat.username, seat.character_name, seat.token_label
+                                "{} · {} · {} · {}",
+                                seat.username, seat.character_name, seat_status, seat.token_label
                             ));
-                            if ui.small_button("Kick").clicked() {
+                            if ui
+                                .add_enabled(
+                                    status.sharing
+                                        && seat.status
+                                            != tableside_core::vtt::VttSeatStatus::Kicked,
+                                    egui::Button::new("Kick").small(),
+                                )
+                                .clicked()
+                            {
                                 self.host.kick(&seat.id);
                             }
                             if ui.small_button("Reset").clicked() {

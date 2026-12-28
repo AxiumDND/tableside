@@ -121,8 +121,27 @@ impl DmApp {
     }
 
     fn change_web_sheet(&mut self, path: &str, url: Option<&str>) {
-        if self.open_path.as_deref() != Some(path) || self.detect_note_conflict() {
+        if self.editing || self.note_dirty || self.open_path.as_deref() != Some(path) {
+            self.status =
+                "Save or cancel your note edits before changing the web sheet link.".into();
             return;
+        }
+        if self.detect_note_conflict() {
+            return;
+        }
+        let Some(folder) = self.campaign.as_ref().map(|c| c.folder.clone()) else {
+            return;
+        };
+        match read_note(&folder, path) {
+            Ok(disk) if disk == self.note_text => {}
+            Ok(_) => {
+                self.status = "Could not save the web sheet link: the note changed on disk. Reopen the note and try again.".into();
+                return;
+            }
+            Err(error) => {
+                self.status = format!("Could not save the note: {error}");
+                return;
+            }
         }
         let next = match url {
             Some(url) => match web_sheet::apply(&self.note_text, url) {
@@ -133,9 +152,6 @@ impl DmApp {
                 }
             },
             None => web_sheet::unlink(&self.note_text),
-        };
-        let Some(folder) = self.campaign.as_ref().map(|c| c.folder.clone()) else {
-            return;
         };
         match write_note(&folder, path, &next) {
             Ok(()) => {
@@ -161,14 +177,14 @@ impl DmApp {
         let Some(url) = self.current_web_sheet() else {
             return;
         };
-        if self.web.url != url {
-            return;
-        }
         ui.label(tableside_core::files::display_title(
             &tableside_core::files::stem(&path),
         ));
         if ui.button("Show note").clicked() {
             self.show_web = false;
+        }
+        if self.web.url != url && ui.button("Open saved link").on_hover_text(&url).clicked() {
+            self.web.go(&url);
         }
         if ui.button("Unlink").clicked() {
             self.change_web_sheet(&path, None);

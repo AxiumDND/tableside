@@ -25,7 +25,7 @@ fn is_label(label: &str) -> bool {
 /// Canonical URL for a supported character or monster page, or a bare character ID.
 pub fn parse(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+    if trimmed.is_empty() || trimmed.chars().any(|c| c <= '\u{1f}' || c == '\u{7f}') {
         return None;
     }
     if trimmed.len() >= 2 && trimmed.chars().all(|c| c.is_ascii_digit()) {

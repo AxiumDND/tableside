@@ -23,6 +23,10 @@ The **Players see** preview in the DM console shows the full player scene, inclu
 
 The built-in audio decoder also plays WebM Vorbis and Opus audio, Ogg Opus, and ALAC, and extracts supported video soundtracks, without requiring FFmpeg.
 
+## DM web sheets
+
+Open a Party, NPC, or Bestiary note to add, update, or remove its D&D Beyond character or monster link. **Show web sheet** opens the saved page in the DM web-sheet pane, and **Show note** returns to the note.
+
 ## Develop
 
 ```bash
@@ -41,6 +45,8 @@ User data stays in `%APPDATA%\Tableside` and `~/.config/Tableside`. The player c
 `TABLESIDE_USER_DATA` and `TABLESIDE_PLAYER_DATA` override those folders. Share table listens on port 443, and the table link is `https://<host>/t/<code>`. `TABLESIDE_PORT` can override that port for a local check. The player client trusts the house certificate on the DM PC.
 
 Table links use this PC's local network address by default. In **VTT mode**, enter a hostname or IP address under **Public host** and choose **Save host** to use it for internet play. The setting is saved on the DM PC. **Use automatic** clears it. `TABLESIDE_ADVERTISE_HOST` sets the default when no public host is saved.
+
+Switching back to **Table mode** closes the listening port. Ending sharing clears kicks, so those players can sign in during the next session. Remote players open each map at the DM's current position and zoom, then can pan and zoom independently up to 8×.
 
 Remote players drag their assigned token to move it and drag elsewhere on the map to pan. Fog hides tokens, pins, labels, and linked combatants from the local TV and remote players.
 
