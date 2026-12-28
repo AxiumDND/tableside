@@ -1,6 +1,9 @@
 //! HTTPS house host for the native player client.
 
+mod address;
 mod tls;
+
+pub use address::normalize_public_host;
 
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
@@ -66,6 +69,14 @@ struct HostInner {
     live_override: Option<LiveMap>,
     remote_moves: Vec<(String, String, f32, f32)>,
     map_aspect: f32,
+    public_host: String,
+    masked_picture: Option<MaskedPicture>,
+}
+
+#[derive(Clone)]
+struct MaskedPicture {
+    key: String,
+    bytes: Arc<Vec<u8>>,
 }
 
 struct Session {
@@ -95,6 +106,11 @@ impl HostHandle {
     pub fn new(data_dir: PathBuf) -> Self {
         let store = AccountStore::new(&data_dir);
         let file = store.load();
+        let public_host = tableside_core::settings::app_settings(&data_dir)
+            .get("vttPublicHost")
+            .and_then(Value::as_str)
+            .and_then(|host| normalize_public_host(host).ok())
+            .unwrap_or_default();
         Self {
             inner: Arc::new(Mutex::new(HostInner {
                 data_dir,
@@ -116,6 +132,8 @@ impl HostHandle {
                 live_override: None,
                 remote_moves: Vec::new(),
                 map_aspect: 1.0,
+                public_host,
+                masked_picture: None,
             })),
         }
     }
@@ -192,6 +210,31 @@ impl HostHandle {
         }
     }
 
+    pub fn public_host(&self) -> String {
+        self.inner.lock().public_host.clone()
+    }
+
+    pub fn default_host(&self) -> String {
+        address::environment_host().unwrap_or_else(address::local_address)
+    }
+
+    pub fn set_public_host(&self, raw: &str) -> anyhow::Result<HostStatus> {
+        let host = normalize_public_host(raw).map_err(|error| anyhow::anyhow!(error))?;
+        {
+            let mut inner = self.inner.lock();
+            tableside_core::settings::save_setting(
+                &inner.data_dir,
+                "vttPublicHost",
+                Value::String(host.clone()),
+            )?;
+            inner.public_host = host;
+            if inner.listening && inner.sharing {
+                inner.table_link = Some(table_link(&inner));
+            }
+        }
+        Ok(self.status())
+    }
+
     pub async fn share(&self, port: u16) -> anyhow::Result<HostStatus> {
         {
             let mut inner = self.inner.lock();
@@ -199,8 +242,12 @@ impl HostHandle {
             inner.sharing = true;
             let _ = inner.store.save(&inner.file);
         }
-        if !self.inner.lock().listening {
+        let listening = self.inner.lock().listening;
+        if !listening {
             self.listen(port).await?;
+        } else {
+            let mut inner = self.inner.lock();
+            inner.table_link = Some(table_link(&inner));
         }
         Ok(self.status())
     }
@@ -277,7 +324,7 @@ impl HostHandle {
         inner.sessions.clear();
         let _ = inner.store.save(&inner.file);
         if inner.sharing {
-            inner.table_link = Some(table_link(inner.port, &inner.file.table_code));
+            inner.table_link = Some(table_link(&inner));
         }
         drop(inner);
         self.status()
@@ -300,7 +347,7 @@ impl HostHandle {
                     let mut inner = handle.inner.lock();
                     inner.listening = true;
                     inner.port = bound;
-                    inner.table_link = Some(table_link(bound, &inner.file.table_code));
+                    inner.table_link = Some(table_link(&inner));
                     inner.shutdown = Some(tx);
                 }
                 let app = router(handle.clone());
@@ -320,12 +367,17 @@ impl HostHandle {
     }
 }
 
-fn table_link(port: u16, code: &str) -> String {
-    format_table_link(&advertise_host(), port, code)
-}
-
-fn advertise_host() -> String {
-    std::env::var("TABLESIDE_ADVERTISE_HOST").unwrap_or_else(|_| "127.0.0.1".into())
+fn table_link(inner: &HostInner) -> String {
+    let host = if inner.public_host.is_empty() {
+        address::environment_host().unwrap_or_else(address::local_address)
+    } else {
+        inner.public_host.clone()
+    };
+    let host = match host.parse::<std::net::Ipv6Addr>() {
+        Ok(ip) => format!("[{ip}]"),
+        Err(_) => host,
+    };
+    format_table_link(&host, inner.port, &inner.file.table_code)
 }
 
 fn router(handle: HostHandle) -> Router {
@@ -711,6 +763,7 @@ enum Allowed {
 }
 
 async fn serve_allowed(handle: &HostHandle, headers: &HeaderMap, kind: Allowed) -> Response {
+    let mut mask = None;
     let path = {
         let mut inner = handle.inner.lock();
         if !inner.sharing {
@@ -722,7 +775,7 @@ async fn serve_allowed(handle: &HostHandle, headers: &HeaderMap, kind: Allowed) 
                 "Sign in with your username and password.",
             );
         }
-        match kind {
+        let path = match kind {
             Allowed::Picture => picture_path(&inner),
             Allowed::Scene => {
                 let folder = inner.campaign_folder.as_ref();
@@ -732,19 +785,51 @@ async fn serve_allowed(handle: &HostHandle, headers: &HeaderMap, kind: Allowed) 
                     resolve_campaign_file(folder, &rel)
                 })
             }
-            Allowed::Token(id) => token_path(&inner, &id),
-            Allowed::Audio(id) => inner.mixer_files.get(&id).cloned(),
+            Allowed::Token(ref id) => token_path(&inner, id),
+            Allowed::Audio(ref id) => inner.mixer_files.get(id).cloned(),
+        };
+        if let (Some(path), Some(view)) = (&path, &inner.player.map_view) {
+            let fog = tableside_core::fog::FogMask::new(&view.fog, view.fog_size);
+            if fog.any() {
+                let same_map = picture_path(&inner).as_ref() == Some(path);
+                if same_map && !matches!(kind, Allowed::Audio(_)) {
+                    mask = Some((fog, fog_revision(view)));
+                }
+            }
         }
+        if let (Some(path), Some((_, revision))) = (&path, &mask) {
+            let key = masked_key(path, revision);
+            if let Some(cached) = inner.masked_picture.as_ref().filter(|c| c.key == key) {
+                return image_response(cached.bytes.as_ref().clone());
+            }
+        }
+        path
     };
     let Some(path) = path else {
         return json_error(StatusCode::NOT_FOUND, "Not found.");
     };
     match tokio::fs::read(&path).await {
         Ok(bytes) => {
+            if let Some((fog, revision)) = mask {
+                let key = masked_key(&path, &revision);
+                let masked = tokio::task::spawn_blocking(move || mask_picture(&bytes, &fog))
+                    .await
+                    .ok()
+                    .flatten();
+                let Some(masked) = masked else {
+                    return json_error(StatusCode::NOT_FOUND, "Not found.");
+                };
+                handle.inner.lock().masked_picture = Some(MaskedPicture {
+                    key,
+                    bytes: Arc::new(masked.clone()),
+                });
+                return image_response(masked);
+            }
             let mime = mime_for(&path);
             Response::builder()
                 .status(StatusCode::OK)
                 .header(header::CONTENT_TYPE, mime)
+                .header(header::CACHE_CONTROL, "no-store")
                 .body(Body::from(bytes))
                 .unwrap_or_else(|_| {
                     json_error(
@@ -956,6 +1041,7 @@ fn assigned_on_live_map(inner: &HostInner, account: &StoredAccount) -> Option<St
 
 fn snapshot_for(inner: &HostInner, account: &StoredAccount) -> VttTableSnapshot {
     let mut snapshot = base_snapshot_for(inner, account);
+    filter_hidden_content(inner, &mut snapshot);
     let player = &inner.player;
     let image_url = scene_image(player).map(scene_url);
     let mut scene = tableside_core::vtt::RemoteScene::default();
@@ -1107,7 +1193,7 @@ fn base_snapshot_for(inner: &HostInner, account: &StoredAccount) -> VttTableSnap
                     .image_src
                     .as_ref()
                     .map(|_| format!("/api/asset/token/{}", token.id)),
-                overlay_tags: None,
+                overlay_tags: (!token.overlay_tags.is_empty()).then(|| token.overlay_tags.clone()),
                 space: inner.live_map.as_ref().and_then(|map| {
                     map.data
                         .tokens
@@ -1141,6 +1227,91 @@ fn base_snapshot_for(inner: &HostInner, account: &StoredAccount) -> VttTableSnap
     snapshot
 }
 
+fn filter_hidden_content(inner: &HostInner, snapshot: &mut VttTableSnapshot) {
+    let player = &inner.player;
+    if !player.show_initiative {
+        snapshot.initiative.clear();
+    }
+    let hidden = player.hidden_combatants();
+    snapshot
+        .initiative
+        .retain(|entry| !hidden.contains(&entry.id));
+
+    if let Some(view) = &player.map_view {
+        let fog = tableside_core::fog::FogMask::new(&view.fog, view.fog_size);
+        snapshot
+            .tokens
+            .retain(|token| !fog.hidden(token.x, token.y));
+        snapshot.pins.retain(|pin| !fog.hidden(pin.x, pin.y));
+        if let Some(map) = &inner.live_map {
+            if tableside_core::map::MapKind::is_battle(map.data.kind)
+                && map.data.show_pins != Some(true)
+            {
+                snapshot.pins.clear();
+            }
+        }
+        if let Some(assigned) = &snapshot.assigned_token_id {
+            let visible = view
+                .tokens
+                .iter()
+                .any(|token| &token.id == assigned && !fog.hidden(token.x, token.y));
+            if !visible {
+                snapshot.assigned_token_id = None;
+            }
+        }
+        if fog.any() && snapshot.image_url.is_some() {
+            if let (Some(src), Some(url)) = (&player.image_src, &snapshot.image_url) {
+                if *url == picture_url(src) {
+                    snapshot.image_url = Some(format!("{url}&fog={}", fog_revision(view)));
+                }
+            }
+        }
+    }
+}
+
+fn fog_revision(view: &tableside_core::player::PlayerMapView) -> String {
+    use sha1::{Digest, Sha1};
+    let mut hasher = Sha1::new();
+    hasher.update(view.fog_size.to_le_bytes());
+    hasher.update(view.fog.as_bytes());
+    let rev = hex::encode(hasher.finalize());
+    rev[..16].to_string()
+}
+
+fn mask_picture(bytes: &[u8], fog: &tableside_core::fog::FogMask) -> Option<Vec<u8>> {
+    let mut image = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let (width, height) = image.dimensions();
+    let size = fog.size();
+    for (x, y, pixel) in image.enumerate_pixels_mut() {
+        // Hide any pixel that overlaps a fogged cell, including partial boundary pixels.
+        let start_x = (u64::from(x) * u64::from(size) / u64::from(width)) as u32;
+        let end_x = ((u64::from(x + 1) * u64::from(size)).div_ceil(u64::from(width)) as u32)
+            .saturating_sub(1)
+            .min(size - 1);
+        let start_y = (u64::from(y) * u64::from(size) / u64::from(height)) as u32;
+        let end_y = ((u64::from(y + 1) * u64::from(size)).div_ceil(u64::from(height)) as u32)
+            .saturating_sub(1)
+            .min(size - 1);
+        let mut hidden = false;
+        'cells: for cy in start_y..=end_y {
+            for cx in start_x..=end_x {
+                if fog.cell(cx, cy) {
+                    hidden = true;
+                    break 'cells;
+                }
+            }
+        }
+        if hidden {
+            *pixel = image::Rgba([0, 0, 0, 255]);
+        }
+    }
+    let mut output = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(image)
+        .write_to(&mut output, image::ImageFormat::Png)
+        .ok()?;
+    Some(output.into_inner())
+}
+
 fn picture_url(src: &str) -> String {
     use sha1::{Digest, Sha1};
     let mut hasher = Sha1::new();
@@ -1156,15 +1327,39 @@ fn picture_path(inner: &HostInner) -> Option<PathBuf> {
     resolve_campaign_file(folder, &rel)
 }
 
+fn masked_key(path: &Path, revision: &str) -> String {
+    let metadata = std::fs::metadata(path).ok();
+    let modified = metadata
+        .as_ref()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let len = metadata.map(|m| m.len()).unwrap_or(0);
+    format!("{}:{revision}:{modified}:{len}", path.display())
+}
+
+fn image_response(bytes: Vec<u8>) -> Response {
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "image/png")
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(Body::from(bytes))
+        .unwrap_or_else(|_| {
+            json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not send that file.",
+            )
+        })
+}
+
 fn token_path(inner: &HostInner, token_id: &str) -> Option<PathBuf> {
     let folder = inner.campaign_folder.as_ref()?;
-    let token = inner
-        .player
-        .map_view
-        .as_ref()?
-        .tokens
-        .iter()
-        .find(|token| token.id == token_id)?;
+    let view = inner.player.map_view.as_ref()?;
+    let token = view.tokens.iter().find(|token| token.id == token_id)?;
+    if tableside_core::fog::FogMask::new(&view.fog, view.fog_size).hidden(token.x, token.y) {
+        return None;
+    }
     let src = token.image_src.as_deref()?;
     let rel = parse_tabledm_file(src)?;
     resolve_campaign_file(folder, &rel)
@@ -1210,6 +1405,19 @@ fn apply_token_move(
             StatusCode::NOT_FOUND,
             "That token is not on this map.".into(),
         ))?;
+    let visible = inner.player.map_view.as_ref().is_none_or(|view| {
+        let fog = tableside_core::fog::FogMask::new(&view.fog, view.fog_size);
+        view.tokens
+            .iter()
+            .find(|item| item.id == token_id)
+            .is_some_and(|item| !fog.hidden(item.x, item.y))
+    });
+    if !visible {
+        return Err((
+            StatusCode::NOT_FOUND,
+            "That token is not on this map.".into(),
+        ));
+    }
     let markdown = read_note(&folder, &live.path).map_err(|_| {
         (
             StatusCode::NOT_FOUND,
@@ -1334,6 +1542,9 @@ pub fn show_map_data(
             kind: token.kind.as_str().to_string(),
             image_src: tableside_core::map::token_portrait(campaign, note_path, token)
                 .map(|rel| tabledm_file_url(&rel)),
+            overlay_tags: Vec::new(),
+            combatant_id: None,
+            source_token: Some(token.clone()),
         })
         .collect();
     let pins = if tableside_core::map::MapKind::is_battle(data.kind) && data.show_pins != Some(true)
@@ -1350,7 +1561,7 @@ pub fn show_map_data(
             })
             .collect()
     };
-    Some(PlayerState {
+    let mut state = PlayerState {
         image_src: Some(tabledm_file_url(&image)),
         image_title: Path::new(note_path)
             .file_stem()
@@ -1368,7 +1579,9 @@ pub fn show_map_data(
             pins,
         }),
         ..PlayerState::default()
-    })
+    };
+    state.apply_combat(&campaign.combat, campaign.system);
+    Some(state)
 }
 
 #[cfg(test)]
@@ -1486,6 +1699,233 @@ mod tests {
         assert!(audio.status().is_success());
         assert_eq!(audio.bytes().await.unwrap().as_ref(), b"RIFF");
         let _ = cert;
+        host.stop().await;
+    }
+
+    #[tokio::test]
+    async fn public_host_updates_and_persists_table_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let host = HostHandle::new(dir.path().to_path_buf());
+        let status = host.share(0).await.unwrap();
+        let port = host.inner.lock().port;
+        let link = status.table_link.unwrap();
+        let (origin, code) = tableside_core::vtt::parse_table_link(&link).unwrap();
+        let expected = host.default_host();
+        assert_eq!(origin, format!("https://{expected}:{port}"));
+        if address::environment_host().is_none() {
+            assert_eq!(expected, address::local_address());
+        }
+
+        let status = host.set_public_host(" Play.Example.com ").unwrap();
+        assert_eq!(
+            status.table_link.unwrap(),
+            format!("https://play.example.com:{port}/t/{code}")
+        );
+        assert!(host.set_public_host("bad host/path").is_err());
+        assert_eq!(host.public_host(), "play.example.com");
+        assert_eq!(
+            HostHandle::new(dir.path().to_path_buf()).public_host(),
+            "play.example.com"
+        );
+
+        host.end_share();
+        let status = host.share(0).await.unwrap();
+        assert_eq!(
+            status.table_link.unwrap(),
+            format!("https://play.example.com:{port}/t/{code}")
+        );
+        let rotated = host.rotate_link().table_link.unwrap();
+        assert!(rotated.starts_with("https://play.example.com:"));
+
+        let status = host.set_public_host("").unwrap();
+        assert!(status
+            .table_link
+            .unwrap()
+            .starts_with(&format!("https://{expected}:{port}/")));
+        assert_eq!(HostHandle::new(dir.path().to_path_buf()).public_host(), "");
+        host.stop().await;
+    }
+
+    #[tokio::test]
+    async fn players_receive_only_visible_map_content_and_conditions() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("campaign");
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../examples/greystead");
+        tableside_core::campaign::copy_dir(&source, &folder).unwrap();
+        let note = "Maps/Pale Well Caves.md";
+        let campaign = load_campaign(&folder).unwrap();
+        let mut data =
+            tableside_core::map::extract_map_note(&read_note(&folder, note).unwrap()).unwrap();
+        let image_rel = resolve_map_image(&campaign, note, &data.image).unwrap();
+        image::RgbaImage::from_pixel(96, 96, image::Rgba([240, 240, 240, 255]))
+            .save_with_format(folder.join(&image_rel), image::ImageFormat::WebP)
+            .unwrap();
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([200, 20, 20, 255]))
+            .save(folder.join("portrait.png"))
+            .unwrap();
+
+        let token = |id: &str, x: f32, kind| tableside_core::map::MapToken {
+            id: id.into(),
+            kind,
+            source: String::new(),
+            x,
+            y: 0.5,
+            space: tableside_core::map::CreatureSpace::Medium,
+            label: format!("Label {id}"),
+            image: "portrait.png".into(),
+            combatant_id: Some(format!("combat-{id}")),
+        };
+        data.tokens = vec![
+            token("visible", 0.25, tableside_core::map::TokenKind::Pc),
+            token("secret", 0.75, tableside_core::map::TokenKind::Monster),
+        ];
+        data.show_pins = Some(true);
+        data.pins = ["visible", "secret"]
+            .iter()
+            .enumerate()
+            .map(|(i, id)| tableside_core::map::MapPin {
+                id: format!("pin-{id}"),
+                x: if i == 0 { 0.25 } else { 0.75 },
+                y: 0.2,
+                label: format!("Pin {id}"),
+                heading: String::new(),
+                note: None,
+            })
+            .collect();
+        data.fog_size = 96;
+        let mut cells = tableside_core::fog::create_fog(96, 0);
+        for y in 0..96 {
+            for x in 48..96 {
+                cells[y * 96 + x] = 1;
+            }
+        }
+        data.fog = tableside_core::fog::encode_fog(&cells);
+        let markdown = replace_map_fence(&read_note(&folder, note).unwrap(), &data);
+        write_note(&folder, note, &markdown).unwrap();
+
+        let mut combat = tableside_core::combat::CombatState::default();
+        combat.show_order_to_players = true;
+        combat.round = 1;
+        for id in ["visible", "secret"] {
+            combat.combatants.push(tableside_core::combat::Combatant {
+                id: format!("combat-{id}"),
+                name: format!("Combatant {id}"),
+                conditions: vec!["poisoned".into(), "prone".into()],
+                ..Default::default()
+            });
+        }
+        let campaign = load_campaign(&folder).unwrap();
+        let mut state = show_map_data(&campaign, note, &data, (1.0, 0.5, 0.5)).unwrap();
+        state.apply_combat(&combat, campaign.system);
+
+        let data_dir = dir.path().join("data");
+        let host = HostHandle::new(data_dir);
+        host.set_campaign(Some(folder.clone()));
+        host.set_live_map(note.into(), data.clone());
+        host.set_player_state(state.clone());
+        host.share(0).await.unwrap();
+        let port = host.inner.lock().port;
+        let code = host.inner.lock().file.table_code.clone();
+        let origin = format!("https://127.0.0.1:{port}");
+        let client = reqwest::Client::builder()
+            .danger_accept_invalid_certs(true)
+            .cookie_store(true)
+            .build()
+            .unwrap();
+        let registered = client
+            .post(format!("{origin}/api/register"))
+            .json(&json!({
+                "code": code,
+                "username": "mira",
+                "password": "longenough",
+                "confirmPassword": "longenough",
+                "characterName": "Mira"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert!(registered.status().is_success());
+        let account = host.inner.lock().file.accounts[0].id.clone();
+        host.assign_token(&account, Some("secret".into()));
+
+        let raw = client
+            .get(format!("{origin}/api/table"))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(!raw.contains("secret"), "{raw}");
+        let snapshot: VttTableSnapshot = serde_json::from_str(&raw).unwrap();
+        assert_eq!(snapshot.tokens.len(), 1);
+        assert_eq!(snapshot.tokens[0].id, "visible");
+        assert_eq!(snapshot.pins.len(), 1);
+        assert_eq!(snapshot.pins[0].id, "pin-visible");
+        assert_eq!(snapshot.assigned_token_id, None);
+        assert_eq!(snapshot.initiative.len(), 1);
+        assert_eq!(snapshot.initiative[0].conditions, ["Poisoned", "Prone"]);
+        let tags: Vec<_> = snapshot.tokens[0]
+            .overlay_tags
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|tag| tag.label.as_str())
+            .collect();
+        assert_eq!(tags, ["Poisoned", "Prone"]);
+
+        let get = |path: String| {
+            let client = client.clone();
+            let origin = origin.clone();
+            async move { client.get(format!("{origin}{path}")).send().await.unwrap() }
+        };
+        assert_eq!(
+            get("/api/asset/token/secret".into()).await.status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            get("/api/asset/token/visible".into()).await.status(),
+            StatusCode::OK
+        );
+        let masked_url = snapshot.image_url.clone().unwrap();
+        let bytes = get(masked_url.clone()).await.bytes().await.unwrap();
+        let masked = image::load_from_memory(&bytes).unwrap().to_rgba8();
+        assert_eq!(masked.get_pixel(10, 10).0, [240, 240, 240, 255]);
+        assert_eq!(masked.get_pixel(80, 10).0, [0, 0, 0, 255]);
+
+        let moved = client
+            .post(format!("{origin}/api/token-move"))
+            .json(&json!({"tokenId": "secret", "x": 0.2, "y": 0.5}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(moved.status(), StatusCode::NOT_FOUND);
+
+        // Revealing the area restores the content.
+        data.fog.clear();
+        let mut revealed = show_map_data(&campaign, note, &data, (1.0, 0.5, 0.5)).unwrap();
+        revealed.apply_combat(&combat, campaign.system);
+        host.set_live_map(note.into(), data.clone());
+        host.set_player_state(revealed.clone());
+        let snapshot: VttTableSnapshot = get("/api/table".into()).await.json().await.unwrap();
+        assert_eq!(snapshot.tokens.len(), 2);
+        assert_eq!(snapshot.pins.len(), 2);
+        assert_eq!(snapshot.initiative.len(), 2);
+        assert_eq!(snapshot.assigned_token_id.as_deref(), Some("secret"));
+        assert_ne!(snapshot.image_url.unwrap(), masked_url);
+        assert_eq!(
+            get("/api/asset/token/secret".into()).await.status(),
+            StatusCode::OK
+        );
+
+        // Battle-map pins and initiative stay private when the DM hides them.
+        data.show_pins = Some(false);
+        revealed.show_initiative = false;
+        host.set_live_map(note.into(), data);
+        host.set_player_state(revealed);
+        let snapshot: VttTableSnapshot = get("/api/table".into()).await.json().await.unwrap();
+        assert!(snapshot.pins.is_empty());
+        assert!(snapshot.initiative.is_empty());
         host.stop().await;
     }
 }

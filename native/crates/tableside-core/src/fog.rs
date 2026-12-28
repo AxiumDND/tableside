@@ -44,6 +44,59 @@ pub fn decode_fog(encoded: &str, size: u32) -> Vec<u8> {
     cells
 }
 
+/// Decoded fog used to decide what player-facing views may reveal.
+#[derive(Debug, Clone)]
+pub struct FogMask {
+    cells: Vec<u8>,
+    size: u32,
+    any: bool,
+}
+
+impl FogMask {
+    pub fn new(encoded: &str, size: u32) -> Self {
+        let size = size.clamp(8, 256);
+        let mut cells = decode_fog(encoded, size);
+        if !encoded.trim().is_empty() {
+            let valid = base64::engine::general_purpose::STANDARD
+                .decode(encoded.trim())
+                .is_ok_and(|bytes| bytes.len() >= cells.len().div_ceil(8));
+            if !valid {
+                // Unreadable fog must not reveal the map to players.
+                cells.fill(1);
+            }
+        }
+        let any = cells.iter().any(|cell| *cell != 0);
+        Self { cells, size, any }
+    }
+
+    pub fn size(&self) -> u32 {
+        self.size
+    }
+
+    pub fn any(&self) -> bool {
+        self.any
+    }
+
+    pub fn cell(&self, x: u32, y: u32) -> bool {
+        self.cells
+            .get((y * self.size + x) as usize)
+            .copied()
+            .unwrap_or(1)
+            != 0
+    }
+
+    pub fn hidden(&self, x: f32, y: f32) -> bool {
+        if !self.any() {
+            return false;
+        }
+        if !x.is_finite() || !y.is_finite() {
+            return true;
+        }
+        let index = |v: f32| ((v.clamp(0.0, 1.0) * self.size as f32) as u32).min(self.size - 1);
+        self.cell(index(x), index(y))
+    }
+}
+
 pub fn paint_fog_disk(cells: &mut [u8], x: f32, y: f32, radius: f32, value: u8) -> bool {
     let size = fog_size_of(cells) as i32;
     let cx = x * size as f32;
@@ -74,6 +127,20 @@ pub fn paint_fog_disk(cells: &mut [u8], x: f32, y: f32, radius: f32, value: u8) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mask_hides_covered_cells_and_boundaries() {
+        let mut cells = create_fog(16, 0);
+        cells[0] = 1;
+        cells[255] = 1;
+        let mask = FogMask::new(&encode_fog(&cells), 16);
+        assert!(mask.hidden(0.0, 0.0));
+        assert!(mask.hidden(1.0, 1.0));
+        assert!(!mask.hidden(0.5, 0.5));
+        assert!(mask.hidden(f32::NAN, 0.5));
+        assert!(!FogMask::new("", 16).hidden(0.0, 0.0));
+        assert!(FogMask::new("invalid!", 16).hidden(0.5, 0.5));
+    }
 
     #[test]
     fn round_trip_fog() {

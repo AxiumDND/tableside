@@ -32,6 +32,10 @@ User data stays in `%APPDATA%\Tableside` and `~/.config/Tableside`. The player c
 
 `TABLESIDE_USER_DATA` and `TABLESIDE_PLAYER_DATA` override those folders. Share table listens on port 443, and the table link is `https://<host>/t/<code>`. `TABLESIDE_PORT` can override that port for a local check. The player client trusts the house certificate on the DM PC.
 
+Table links use this PC's local network address by default. In **VTT mode**, enter a hostname or IP address under **Public host** and choose **Save host** to use it for internet play. The setting is saved on the DM PC. **Use automatic** clears it. `TABLESIDE_ADVERTISE_HOST` sets the default when no public host is saved.
+
+Remote players drag their assigned token to move it and drag elsewhere on the map to pan. Fog hides tokens, pins, labels, and linked combatants from the local TV and remote players.
+
 The Music panel restores the Electron mixer controls and reads and writes the same campaign `audio.json`. Music, ambience, and scene audio fade over five seconds. Local TV video playback uses `ffmpeg` on the DM PC; `ffmpeg` also extracts video sound and converts WebM audio. Press F11 on the local TV to toggle full screen. Packages are built with `cargo packager` from `native/apps/tableside` and `native/apps/tableside-player`. On Linux, `bash native/pack-linux.sh` builds the `.deb` and AppImage packages. Windows builds NSIS installers. Electron stays the installed table app until a cutover release.
 
 The updater embeds the public key in `native/updater.pub`. Signed updates need `CARGO_PACKAGER_SIGN_PRIVATE_KEY` and `CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD` in GitHub Actions secrets. Local and pull-request packaging skips signing if the private key is absent. Tagged releases from `v1.9.0` onward require signing and fail if any package or signature is missing or does not match the embedded public key. The DM app and the player client both check GitHub Latest for a newer native release of the same version. If a newer signed package is listed, each app asks before installing. Nothing downloads until Install. An unsigned update is refused. The private key is not stored in the repository.
