@@ -2,7 +2,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect};
 
-use crate::theme::GOLD;
+use crate::theme::TV_GOLD as GOLD;
 
 const HOLD_MS: i64 = 2000;
 const PREFACE_MS: i64 = 8000;

@@ -3,11 +3,14 @@
 pub mod accounts;
 pub mod audio;
 pub mod beyond;
+pub mod books;
 pub mod campaign;
 pub mod combat;
 pub mod crawl;
 pub mod dice;
+pub mod files;
 pub mod fog;
+pub mod handout;
 pub mod layout;
 pub mod lookup;
 pub mod map;
