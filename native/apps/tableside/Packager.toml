@@ -23,6 +23,22 @@ target = "examples/greystead"
 src = "../../../src/renderer/src/data/srd"
 target = "srd"
 
+[[resources]]
+src = "../../../resources/srd-portraits"
+target = "srd-portraits"
+
+[[resources]]
+src = "../../../resources/srd-items"
+target = "srd-items"
+
+[[resources]]
+src = "../../../resources/srd-schools"
+target = "srd-schools"
+
+[[resources]]
+src = "../../../resources/stock-art"
+target = "stock-art"
+
 [deb]
 depends = ["libwebkit2gtk-4.1-0", "libgtk-3-0", "libasound2t64 | libasound2", "ffmpeg"]
 

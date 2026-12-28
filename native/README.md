@@ -54,3 +54,9 @@ The DM Windows installer uses `native/apps/tableside/installer/installer.nsi`, b
 - The player client trusts the house certificate; it does not accept every certificate
 - The player client talks to `/api/gate`, `/api/register`, `/api/login`, `/api/table`, assets, and token moves
 - After this rewrite ships, a browser opening the table link only explains how to download the player client
+
+## DM console management
+
+The native DM console includes Help & settings, recent campaigns, file creation from templates, file import and organization, full-text campaign search, and system-specific Lookup with additional books. The keyboard shortcuts are listed under **Settings → Keyboard shortcuts**.
+
+The bundled templates and reference data in `native/crates/tableside-core/data/console.json` are generated from the original app with `node scripts/export-native-console.mjs`.
