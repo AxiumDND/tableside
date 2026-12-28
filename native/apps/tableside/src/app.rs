@@ -142,6 +142,8 @@ pub struct DmApp {
     install_rx: Option<Receiver<Result<String, String>>>,
     pending_update: Option<UpdateOffer>,
     update_prompt: bool,
+    show_left: bool,
+    show_right: bool,
     launch_check_started: bool,
     update_from_button: bool,
 }
@@ -213,6 +215,8 @@ impl DmApp {
             install_rx: None,
             pending_update: None,
             update_prompt: false,
+            show_left: true,
+            show_right: true,
             launch_check_started: false,
             update_from_button: false,
         };
@@ -1095,27 +1099,51 @@ impl eframe::App for DmApp {
             );
         }
 
-        egui::Panel::top("header").show(ui, |ui| {
-            ui.horizontal(|ui| {
+        egui::Panel::top("header")
+            .frame(theme::panel(theme::PANEL, 10))
+            .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
                 if let Some(icon) = &self.header_icon {
                     ui.image((icon.id(), Vec2::splat(28.0)));
                 }
-                ui.heading(format!("{APP_NAME}  {APP_VERSION}"));
-                ui.label(self.campaign.as_ref().map(|c| c.name.as_str()).unwrap_or("No campaign"));
+                theme::heading(ui, APP_NAME, 23.0);
+                ui.label(egui::RichText::new(format!("v{APP_VERSION}")).small().color(theme::MUTED));
                 ui.separator();
-                if ui.button("Sample").clicked() {
-                    self.open_sample();
+                if ui
+                    .selectable_label(self.mode == TableMode::Table, "Table mode")
+                    .clicked()
+                {
+                    self.mode = TableMode::Table;
+                    self.host.end_share();
+                    self.runtime.block_on(self.host.stop());
                 }
-                if ui.button("Open campaign…").clicked() {
-                    if let Some(folder) = rfd::FileDialog::new().pick_folder() {
-                        self.open_folder(folder);
+                if ui
+                    .selectable_label(self.mode == TableMode::Vtt, "VTT mode")
+                    .clicked()
+                {
+                    self.mode = TableMode::Vtt;
+                }
+                ui.separator();
+                let campaign_name = self.campaign.as_ref().map(|c| c.name.clone())
+                    .unwrap_or_else(|| "No campaign".into());
+                ui.label(egui::RichText::new(campaign_name).family(theme::bold()));
+                ui.menu_button("Campaign", |ui| {
+                    if ui.button("Open campaign…").clicked() {
+                        ui.close();
+                        if let Some(folder) = rfd::FileDialog::new().pick_folder() {
+                            self.open_folder(folder);
+                        }
                     }
-                }
-                ui.menu_button("New campaign", |ui| {
+                    if ui.button("Open sample campaign").clicked() {
+                        ui.close();
+                        self.open_sample();
+                    }
+                    ui.separator();
+                    ui.label(egui::RichText::new("New campaign").color(theme::MUTED));
                     ui.selectable_value(&mut self.new_system, SystemId::Dnd5e, SystemId::Dnd5e.label());
                     ui.selectable_value(&mut self.new_system, SystemId::Pf2e, SystemId::Pf2e.label());
                     ui.selectable_value(&mut self.new_system, SystemId::V5, SystemId::V5.label());
-                    if ui.button("Choose folder…").clicked() {
+                    if ui.button("Choose folder for new campaign…").clicked() {
                         ui.close();
                         if let Some(folder) = rfd::FileDialog::new().pick_folder() {
                             let name = folder
@@ -1131,35 +1159,36 @@ impl eframe::App for DmApp {
                             }
                         }
                     }
+                    ui.separator();
+                    if ui.button("Check for updates").clicked() {
+                        ui.close();
+                        self.start_update_check(true);
+                    }
                 });
-                if ui
-                    .selectable_label(self.mode == TableMode::Table, "Table mode")
-                    .clicked()
-                {
-                    self.mode = TableMode::Table;
-                    self.host.end_share();
-                    self.runtime.block_on(self.host.stop());
-                }
-                if ui
-                    .selectable_label(self.mode == TableMode::Vtt, "VTT mode")
-                    .clicked()
-                {
-                    self.mode = TableMode::Vtt;
-                }
-                if self.mode == TableMode::Vtt {
-                    if ui.button("Share table").clicked() {
-                        match self.runtime.block_on(self.host.share(share_port())) {
-                            Ok(status) => {
-                                self.status = status
-                                    .table_link
-                                    .unwrap_or_else(|| "Sharing.".into());
-                            }
-                            Err(error) => self.status = format!("Could not share: {error}"),
+                ui.separator();
+                for (panel, label) in [
+                    (RightPanel::Combat, "Combat"),
+                    (RightPanel::Music, "Music"),
+                    (RightPanel::Lookup, "Lookup"),
+                ] {
+                    let selected = self.show_right && self.right == panel;
+                    if ui.selectable_label(selected, label).clicked() {
+                        if selected {
+                            self.show_right = false;
+                        } else {
+                            self.right = panel;
+                            self.show_right = true;
                         }
                     }
-                    if ui.button("End share").clicked() {
-                        self.host.end_share();
-                    }
+                }
+                if ui.selectable_label(self.show_web, "Web sheet").clicked() {
+                    self.show_web = !self.show_web;
+                }
+            });
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                if ui.selectable_label(self.show_left, "Files").clicked() {
+                    self.show_left = !self.show_left;
                 }
                 if ui.button("Show to players").clicked() {
                     self.show_to_players();
@@ -1171,20 +1200,31 @@ impl eframe::App for DmApp {
                     self.hourglass_until = None;
                     self.host.set_player_state(player.clone());
                 }
-                if ui.button("Combat").clicked() {
-                    self.right = RightPanel::Combat;
+                let mut open = None;
+                if let Some(campaign) = &self.campaign {
+                    ui.separator();
+                    for folder in ["Sessions", "Party", "NPCs", "Maps", "Bestiary", "Places"] {
+                        let prefix = format!("{folder}/");
+                        let files: Vec<&String> = campaign.files.iter()
+                            .filter(|f| f.starts_with(&prefix) && (f.ends_with(".md") || f.ends_with(".markdown")))
+                            .collect();
+                        if files.is_empty() {
+                            continue;
+                        }
+                        ui.menu_button(folder, |ui| {
+                            egui::ScrollArea::vertical().max_height(400.0).show(ui, |ui| {
+                                for file in files {
+                                    if ui.selectable_label(self.open_path.as_deref() == Some(file.as_str()), display_file_name(file)).clicked() {
+                                        open = Some(file.clone());
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        });
+                    }
                 }
-                if ui.button("Music").clicked() {
-                    self.right = RightPanel::Music;
-                }
-                if ui.button("Lookup").clicked() {
-                    self.right = RightPanel::Lookup;
-                }
-                if ui.button("Check for updates").clicked() {
-                    self.start_update_check(true);
-                }
-                if ui.button("Web sheet").clicked() {
-                    self.show_web = !self.show_web;
+                if let Some(file) = open {
+                    self.open_file(&file);
                 }
             });
             if self.mode == TableMode::Vtt {
@@ -1201,15 +1241,21 @@ impl eframe::App for DmApp {
                 }
                 ui.label(status.setup_note);
             }
-            ui.label(&self.status);
+            if !self.status.is_empty()
+                && !matches!(self.status.as_str(), "Campaign open." | "Opened the last campaign from this PC.")
+            {
+                ui.label(egui::RichText::new(&self.status).small().color(theme::MUTED));
+            }
         });
         self.draw_update_prompt(&ctx);
 
+if self.show_left {
         egui::Panel::left("files")
             .resizable(true)
-            .default_size(280.0)
+            .default_size(264.0)
+            .frame(theme::panel(theme::PANEL, 12))
             .show(ui, |ui| {
-                ui.heading("Players see");
+                theme::heading(ui, "Players see", 18.0);
                 let (preview, _) = ui.allocate_exact_size(
                     Vec2::new(ui.available_width(), 140.0),
                     Sense::hover(),
@@ -1265,7 +1311,7 @@ impl eframe::App for DmApp {
                 }
                 ui.separator();
                 ui.horizontal(|ui| {
-                    ui.heading("Files");
+                    theme::heading(ui, "Files", 18.0);
                     if ui.button("Find").clicked() {
                         self.show_file_search = !self.show_file_search;
                     }
@@ -1284,7 +1330,13 @@ impl eframe::App for DmApp {
                         }
                     }
                 }
-                egui::ScrollArea::vertical().id_salt("tree").show(ui, |ui| {
+                let dice_height = 195.0 + 22.0 * self.dice_log.iter().take(5).count() as f32;
+                let tree_height = (ui.available_height() - dice_height).max(80.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("tree")
+                    .max_height(tree_height)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
                     if let Some(campaign) = self.campaign.clone() {
                         for node in &campaign.tree {
                             self.draw_node(ui, node, 0);
@@ -1292,7 +1344,7 @@ impl eframe::App for DmApp {
                     }
                 });
                 ui.separator();
-                ui.heading("Dice");
+                theme::heading(ui, "Dice", 18.0);
                 ui.horizontal_wrapped(|ui| {
                     for expr in ["1d4", "1d6", "1d8", "1d10", "1d12", "1d20", "1d100"] {
                         if ui.button(expr).clicked() {
@@ -1301,7 +1353,8 @@ impl eframe::App for DmApp {
                     }
                 });
                 ui.horizontal(|ui| {
-                    ui.text_edit_singleline(&mut self.dice_expr);
+                    let input_width = (ui.available_width() - 65.0).max(60.0);
+                    ui.add(egui::TextEdit::singleline(&mut self.dice_expr).desired_width(input_width));
                     if ui.button("Roll").clicked() {
                         let expr = self.dice_expr.clone();
                         self.roll(&expr, true);
@@ -1311,17 +1364,23 @@ impl eframe::App for DmApp {
                     ui.label(line);
                 }
             });
+}
 
+if self.show_right {
         egui::Panel::right("rail")
             .resizable(true)
             .default_size(320.0)
+            .frame(theme::panel(theme::PANEL, 12))
             .show(ui, |ui| match self.right {
                 RightPanel::Combat => self.draw_combat(ui),
                 RightPanel::Music => self.draw_music(ui),
                 RightPanel::Lookup => self.draw_lookup(ui),
             });
+}
 
-        egui::CentralPanel::default().show(ui, |ui| {
+        egui::CentralPanel::default()
+            .frame(theme::panel(theme::BG, 18))
+            .show(ui, |ui| {
             if self.show_web {
                 ui.horizontal(|ui| {
                     ui.label("DM web sheet");
@@ -1346,8 +1405,8 @@ impl eframe::App for DmApp {
                 });
                 return;
             };
-            ui.horizontal(|ui| {
-                ui.heading(&path);
+            ui.horizontal_wrapped(|ui| {
+                theme::heading(ui, display_file_name(&path), 18.0).on_hover_text(&path);
                 if self.editing {
                     if ui.button("Save").clicked() {
                         self.save_note();
@@ -1377,32 +1436,59 @@ impl eframe::App for DmApp {
                         self.advance_gallery(1);
                     }
                 }
-                if ui.button("Hourglass 1 min").clicked() {
-                    self.start_hourglass(60_000);
-                }
-                if ui.button("Hourglass 5 min").clicked() {
-                    self.start_hourglass(300_000);
-                }
-                if self.player.lock().hourglass.is_some() && ui.button("Stop hourglass").clicked() {
-                    self.hourglass_until = None;
-                    self.player.lock().hourglass = None;
-                    self.host.set_player_state(self.player.lock().clone());
-                }
-                if ui.button("Box of Doom").clicked() {
-                    self.roll_box_of_doom();
-                }
+                ui.menu_button("Table effects", |ui| {
+                    if ui.button("Hourglass 1 min").clicked() {
+                        self.start_hourglass(60_000);
+                        ui.close();
+                    }
+                    if ui.button("Hourglass 5 min").clicked() {
+                        self.start_hourglass(300_000);
+                        ui.close();
+                    }
+                    if self.player.lock().hourglass.is_some() && ui.button("Stop hourglass").clicked() {
+                        self.hourglass_until = None;
+                        self.player.lock().hourglass = None;
+                        self.host.set_player_state(self.player.lock().clone());
+                        ui.close();
+                    }
+                    if ui.button("Box of Doom").clicked() {
+                        self.roll_box_of_doom();
+                        ui.close();
+                    }
+                });
             });
+            ui.separator();
             if self.map_data.is_some() && !self.editing {
                 self.draw_map_editor(ui);
                 return;
             }
             if let Some(image) = self.selected_image.clone() {
-                if let Some(campaign) = &self.campaign {
-                    if let Some(tex) = self.textures.get(ui.ctx(), &campaign.folder.join(&image)) {
-                        ui.image((tex.id(), tex.size_vec2().min(ui.available_size())));
+                let image_file = is_image_ext(
+                    &Path::new(&path)
+                        .extension()
+                        .map(|e| format!(".{}", e.to_string_lossy()))
+                        .unwrap_or_default(),
+                );
+                if image_file {
+                    if let Some(campaign) = &self.campaign {
+                        if let Some(tex) = self.textures.get(ui.ctx(), &campaign.folder.join(&image)) {
+                            let size = tex.resolution_vec2();
+                            let available = ui.available_size();
+                            let scale = (available.x / size.x).min(available.y / size.y).min(1.0);
+                            ui.image((tex.id(), size * scale));
+                        }
                     }
+                    return;
                 }
-                return;
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new(format!("Selected image: {}", display_file_name(&image))).color(theme::MUTED));
+                    if ui.button("Show to players").clicked() {
+                        self.show_to_players();
+                    }
+                    if ui.button("Deselect").clicked() {
+                        self.selected_image = None;
+                    }
+                });
             }
             if self.editing {
                 let response = ui.add(
@@ -1416,7 +1502,7 @@ impl eframe::App for DmApp {
                 }
             } else {
                 let mut follow = None;
-                egui::ScrollArea::vertical().show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt(("reading", &path)).show(ui, |ui| {
                     follow = draw_markdown(
                         ui,
                         &self.note_text,
@@ -1479,7 +1565,11 @@ impl DmApp {
                     }
                 });
         } else if ui
-            .selectable_label(self.open_path.as_deref() == Some(node.relative_path.as_str()), &node.name)
+            .selectable_label(
+                self.open_path.as_deref() == Some(node.relative_path.as_str()),
+                display_file_name(&node.name),
+            )
+            .on_hover_text(&node.relative_path)
             .clicked()
         {
             self.open_file(&node.relative_path);
@@ -1645,7 +1735,7 @@ impl DmApp {
     }
 
     fn draw_combat(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Combat");
+        theme::heading(ui, "Combat", 20.0);
         let mut start = false;
         let mut next = false;
         let mut prev = false;
@@ -1653,7 +1743,7 @@ impl DmApp {
         let mut add_party = false;
         let mut show = false;
         let mut dirty = false;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("Add all players").clicked() {
                 add_party = true;
             }
@@ -1672,7 +1762,7 @@ impl DmApp {
                 self.persist_combat();
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("Previous turn").clicked() {
                 prev = true;
             }
@@ -1731,20 +1821,46 @@ impl DmApp {
                 campaign.combat.show_order_to_players = !campaign.combat.show_order_to_players;
             }
             dirty = add_party || start || next || prev || end || show;
-            ui.label(format!("Round {}", campaign.combat.round));
+            ui.separator();
+            ui.label(egui::RichText::new(format!("Round {}", campaign.combat.round)).color(GOLD));
             let ids: Vec<String> = campaign.combat.combatants.iter().map(|c| c.id.clone()).collect();
-            for id in ids {
-                if let Some(row) = campaign.combat.combatants.iter_mut().find(|c| c.id == id) {
-                    ui.horizontal(|ui| {
-                        ui.label(&row.name);
-                        dirty |= ui
-                            .add(egui::DragValue::new(&mut row.initiative).prefix("Init "))
-                            .changed();
-                        dirty |= ui.add(egui::DragValue::new(&mut row.hp).prefix("HP ")).changed();
-                        ui.label(format!("/ {}", row.max_hp));
-                    });
-                }
+            if ids.is_empty() {
+                ui.label(egui::RichText::new("No combatants yet. Add the players to begin.").color(theme::MUTED));
             }
+            egui::ScrollArea::vertical().id_salt("combat-list").show(ui, |ui| {
+                for id in ids {
+                    let active = campaign.combat.active_id.as_deref() == Some(id.as_str());
+                    if let Some(row) = campaign.combat.combatants.iter_mut().find(|c| c.id == id) {
+                        egui::Frame::new()
+                            .fill(theme::RAISED)
+                            .stroke(egui::Stroke::new(1.0, if active { GOLD } else { theme::LINE }))
+                            .corner_radius(5)
+                            .inner_margin(8)
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new(&row.name).family(theme::bold())
+                                        .color(if active { GOLD } else { INK }));
+                                    ui.label(egui::RichText::new(format!("AC {}", row.ac)).small().color(theme::MUTED));
+                                });
+                                ui.horizontal_wrapped(|ui| {
+                                    dirty |= ui
+                                        .add(egui::DragValue::new(&mut row.initiative).prefix("Init "))
+                                        .changed();
+                                    dirty |= ui.add(egui::DragValue::new(&mut row.hp).prefix("HP ")).changed();
+                                    ui.label(format!("/ {}", row.max_hp));
+                                });
+                                let fraction = if row.max_hp > 0 {
+                                    (row.hp as f32 / row.max_hp as f32).clamp(0.0, 1.0)
+                                } else {
+                                    0.0
+                                };
+                                ui.add(egui::ProgressBar::new(fraction).desired_height(4.0)
+                                    .fill(if fraction > 0.5 { theme::MOSS } else { theme::BLOOD }));
+                            });
+                    }
+                }
+            });
         }
         if dirty {
             self.persist_combat();
@@ -1892,6 +2008,9 @@ impl DmApp {
     }
 }
 
+#[path = "markdown.rs"]
+mod markdown;
+
 fn draw_markdown(
     ui: &mut egui::Ui,
     markdown: &str,
@@ -1900,69 +2019,16 @@ fn draw_markdown(
     textures: &mut TextureCache,
     selected: &mut Option<String>,
 ) -> Option<String> {
-    let mut follow = None;
-    for line in markdown.lines() {
-        if let Some(image) = wiki_image(line) {
-            if let Some(campaign) = campaign {
-                if let Some(rel) = resolve_map_image(campaign, note_path, &image) {
-                    if let Some(tex) = textures.get(ui.ctx(), &campaign.folder.join(&rel)) {
-                        let response = ui.add(egui::Image::new((tex.id(), tex.size_vec2().min(Vec2::new(ui.available_width(), 360.0)))).sense(Sense::click()));
-                        if response.clicked() {
-                            *selected = Some(rel);
-                        }
-                        continue;
-                    }
-                }
-            }
-        }
-        if let Some(rest) = line.strip_prefix("# ") {
-            ui.heading(rest.trim_matches('*'));
-        } else if let Some(rest) = line.strip_prefix("## ") {
-            ui.label(egui::RichText::new(rest).size(18.0).color(GOLD));
-        } else if line.trim().starts_with("> [!") {
-            ui.colored_label(GOLD, line);
-        } else if !line.trim().is_empty() {
-            if let Some(clicked) = draw_note_line(ui, line, campaign) {
-                follow = Some(clicked);
-            }
-        } else {
-            ui.add_space(6.0);
-        }
-    }
-    follow
+    markdown::draw(ui, markdown, campaign, note_path, textures, selected)
 }
 
-fn draw_note_line(ui: &mut egui::Ui, line: &str, campaign: Option<&Campaign>) -> Option<String> {
-    let mut follow = None;
-    ui.horizontal_wrapped(|ui| {
-        let mut rest = line;
-        while let Some(start) = rest.find("[[") {
-            let before = &rest[..start];
-            if !before.is_empty() {
-                ui.label(egui::RichText::new(before).color(INK));
-            }
-            let after = &rest[start + 2..];
-            let Some(end) = after.find("]]") else {
-                ui.label(egui::RichText::new(&rest[start..]).color(INK));
-                return;
-            };
-            let raw = &after[..end];
-            let label = raw.split('|').nth(1).unwrap_or(raw).trim();
-            let target = campaign.and_then(|campaign| resolve_note_link(campaign, raw));
-            if let Some(path) = target {
-                if ui.link(label).clicked() {
-                    follow = Some(path);
-                }
-            } else {
-                ui.label(egui::RichText::new(label).color(GOLD));
-            }
-            rest = &after[end + 2..];
-        }
-        if !rest.is_empty() {
-            ui.label(egui::RichText::new(rest).color(INK));
-        }
-    });
-    follow
+fn display_file_name(path: &str) -> String {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let stem = name
+        .strip_suffix(".md")
+        .or_else(|| name.strip_suffix(".markdown"))
+        .unwrap_or(name);
+    stem.strip_prefix("PC — ").unwrap_or(stem).to_string()
 }
 
 fn wiki_image(line: &str) -> Option<String> {
