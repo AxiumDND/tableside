@@ -32,6 +32,14 @@ Local TV video playback uses `ffmpeg` on the DM PC. Packages are built with `car
 
 The updater embeds the public key in `native/updater.pub`. Signed updates need `CARGO_PACKAGER_SIGN_PRIVATE_KEY` and `CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD` in GitHub Actions secrets. Local and pull-request packaging skips signing if the private key is absent. Tagged releases from `v1.9.0` onward require signing and fail if any package or signature is missing or does not match the embedded public key. The DM app and the player client both check GitHub Latest for a newer native release of the same version. If a newer signed package is listed, each app asks before installing. Nothing downloads until Install. An unsigned update is refused. The private key is not stored in the repository.
 
+## Upgrading from Electron
+
+After installing the DM app, the Windows DM installer removes the Electron version identified by its electron-builder registration. It removes known application files and redirects shortcuts to the native app. User data, campaigns, and unrecognized or modified resource files are preserved. The Electron uninstaller is not run because it deletes the entire old installation directory, which can also contain books or campaigns. If removal fails, the native app remains installed and the next DM installation retries the removal.
+
+The Linux DM `.deb` has the same package name as the Electron `.deb`, so the package manager replaces the old application and preserves files it does not own. Linux AppImages are standalone files; remove an old Electron AppImage manually if desired. Installing the player client does not remove either DM app.
+
+The DM Windows installer uses `native/apps/tableside/installer/installer.nsi`, based on cargo-packager 0.11.8. When updating cargo-packager, update this template as well.
+
 ## Contracts kept
 
 - Existing campaign folders open without conversion
