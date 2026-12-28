@@ -7,7 +7,17 @@ use wry::{Rect, WebContext, WebView, WebViewBuilder};
 #[cfg(target_os = "linux")]
 use wry::WebViewBuilderExtUnix;
 
+#[derive(Default)]
+pub struct NoteWebState {
+    pub initialized: bool,
+    pub note: Option<(PathBuf, String)>,
+    pub saved: Option<String>,
+    pub draft: String,
+    pub error: Option<String>,
+}
+
 pub struct WebPane {
+    pub note: NoteWebState,
     pub context: WebContext,
     pub view: Option<WebView>,
     pub url: String,
@@ -19,6 +29,7 @@ pub struct WebPane {
 impl WebPane {
     pub fn new(data_dir: PathBuf) -> Self {
         Self {
+            note: NoteWebState::default(),
             context: WebContext::new(Some(data_dir)),
             view: None,
             url: BEYOND_HOME.to_string(),
@@ -111,6 +122,7 @@ impl WebPane {
         }
         self.url = url.to_string();
         if let Some(view) = &self.view {
+            self.error = None;
             let _ = view.load_url(url);
         }
     }

@@ -893,6 +893,7 @@ impl eframe::App for DmApp {
         if !self.file_sync.allow_close {
             self.save_before_leaving();
         }
+        self.runtime.block_on(self.host.stop());
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -1070,7 +1071,11 @@ impl eframe::App for DmApp {
                 }
                 self.draw_dm_tool_header(ui);
                 if ui.selectable_label(self.show_web, "Web sheet").clicked() {
-                    self.show_web = !self.show_web;
+                    if self.show_web {
+                        self.show_web = false;
+                    } else {
+                        self.open_note_web_sheet();
+                    }
                 }
             });
             ui.separator();
@@ -1343,6 +1348,7 @@ if self.show_right {
             });
 }
 
+        self.sync_note_web();
         egui::CentralPanel::default()
             .frame(theme::panel(theme::bg(), 18))
             .show(ui, |ui| {
@@ -1350,6 +1356,17 @@ if self.show_right {
                 if self.show_web {
                 ui.horizontal(|ui| {
                     ui.label("DM web sheet");
+                    if let Some(path) = &self.open_path {
+                        ui.label(display_file_name(path));
+                        if ui.button("Show note").clicked() {
+                            self.show_web = false;
+                        }
+                    }
+                    if let Some(url) = self.web.note.saved.clone() {
+                        if ui.button("Open saved link").on_hover_text(&url).clicked() {
+                            self.web.go(&url);
+                        }
+                    }
                     if ui.button("Beyond").clicked() {
                         self.web.go(tableside_core::beyond::BEYOND_HOME);
                     }
@@ -1357,6 +1374,11 @@ if self.show_right {
                         ui.colored_label(Color32::LIGHT_RED, error);
                     }
                 });
+                if !self.show_web {
+                    self.web.place(None, 1.0);
+                    ctx.request_repaint();
+                    return;
+                }
                 self.web.ensure(frame, false);
                 let rect = ui.available_rect_before_wrap();
                     ui.add(
@@ -1460,6 +1482,11 @@ if self.show_right {
             if self.open_path.is_none() {
                 return;
             }
+            self.draw_note_web_controls(ui, &path);
+            if self.show_web {
+                ui.ctx().request_repaint();
+                return;
+            }
             if self.map_data.is_some() && !self.editing {
                 self.draw_map_editor(ui);
                 return;
@@ -1531,11 +1558,25 @@ if self.show_right {
                     let status = self.host.status();
                     for seat in status.seats {
                         ui.horizontal(|ui| {
+                            let seat_status = match seat.status {
+                                tableside_core::vtt::VttSeatStatus::SignedIn => "Signed in",
+                                tableside_core::vtt::VttSeatStatus::Kicked => "Kicked",
+                                tableside_core::vtt::VttSeatStatus::Reset => "Password reset",
+                                tableside_core::vtt::VttSeatStatus::Created => "Account created",
+                            };
                             ui.label(format!(
-                                "{} · {} · {}",
-                                seat.username, seat.character_name, seat.token_label
+                                "{} · {} · {} · {}",
+                                seat.username, seat.character_name, seat_status, seat.token_label
                             ));
-                            if ui.small_button("Kick").clicked() {
+                            if ui
+                                .add_enabled(
+                                    status.sharing
+                                        && seat.status
+                                            != tableside_core::vtt::VttSeatStatus::Kicked,
+                                    egui::Button::new("Kick").small(),
+                                )
+                                .clicked()
+                            {
                                 self.host.kick(&seat.id);
                             }
                             if ui.small_button("Reset").clicked() {
@@ -1580,6 +1621,8 @@ mod map_editor;
 mod markdown;
 #[path = "note_editor.rs"]
 mod note_editor;
+#[path = "note_web.rs"]
+mod note_web;
 
 fn draw_markdown(
     ui: &mut egui::Ui,

@@ -40,7 +40,6 @@ use tableside_core::vtt::{
     VttCamera, VttPin, VttPlayerSession, VttPublicSeat, VttTableSnapshot, VttTableToken,
     VTT_INTERNET_PORT, VTT_SESSION_COOKIE, VTT_SETUP_NOTE,
 };
-use tokio::sync::oneshot;
 
 pub use tls::HouseCert;
 
@@ -64,13 +63,18 @@ struct HostInner {
     mixer_files: HashMap<String, PathBuf>,
     mixer_updated: std::time::Instant,
     sessions: HashMap<String, Session>,
-    shutdown: Option<oneshot::Sender<()>>,
+    server: Option<RunningServer>,
     live_map: Option<LiveMap>,
     live_override: Option<LiveMap>,
     remote_moves: Vec<(String, String, f32, f32)>,
     map_aspect: f32,
     public_host: String,
     masked_picture: Option<MaskedPicture>,
+}
+
+struct RunningServer {
+    handle: axum_server::Handle,
+    task: tokio::task::JoinHandle<()>,
 }
 
 #[derive(Clone)]
@@ -127,7 +131,7 @@ impl HostHandle {
                 mixer_files: HashMap::new(),
                 mixer_updated: std::time::Instant::now(),
                 sessions: HashMap::new(),
-                shutdown: None,
+                server: None,
                 live_map: None,
                 live_override: None,
                 remote_moves: Vec::new(),
@@ -239,6 +243,10 @@ impl HostHandle {
         {
             let mut inner = self.inner.lock();
             inner.file = inner.store.load();
+            // A new session also clears kicks left by an earlier crash or app version.
+            if !inner.sharing {
+                clear_kicks(&mut inner);
+            }
             inner.sharing = true;
             let _ = inner.store.save(&inner.file);
         }
@@ -257,21 +265,24 @@ impl HostHandle {
         inner.sharing = false;
         inner.sessions.clear();
         inner.table_link = None;
+        clear_kicks(&mut inner);
         drop(inner);
         self.status()
     }
 
     pub async fn stop(&self) {
-        let tx = {
+        let server = {
             let mut inner = self.inner.lock();
             inner.sharing = false;
             inner.listening = false;
             inner.sessions.clear();
             inner.table_link = None;
-            inner.shutdown.take()
+            clear_kicks(&mut inner);
+            inner.server.take()
         };
-        if let Some(tx) = tx {
-            let _ = tx.send(());
+        if let Some(server) = server {
+            server.handle.shutdown();
+            let _ = server.task.await;
         }
     }
 
@@ -334,7 +345,7 @@ impl HostHandle {
         tls::install_crypto();
         let data_dir = self.inner.lock().data_dir.clone();
         let cert = tls::load_or_create(&data_dir)?;
-        let (tx, rx) = oneshot::channel();
+        let server_handle = axum_server::Handle::new();
         let handle = self.clone();
         let rustls = cert.rustls_config().await?;
         let addr = SocketAddr::from(([0, 0, 0, 0], wanted));
@@ -342,19 +353,21 @@ impl HostHandle {
             Ok(listener) => {
                 listener.set_nonblocking(true)?;
                 let bound = listener.local_addr()?.port();
-                let server = axum_server::from_tcp_rustls(listener, rustls);
-                {
-                    let mut inner = handle.inner.lock();
-                    inner.listening = true;
-                    inner.port = bound;
-                    inner.table_link = Some(table_link(&inner));
-                    inner.shutdown = Some(tx);
-                }
+                let server = axum_server::from_tcp_rustls(listener, rustls).handle(server_handle.clone());
                 let app = router(handle.clone());
-                tokio::spawn(async move {
-                    let _ = server.serve(app.into_make_service()).await;
+                let mut inner = handle.inner.lock();
+                inner.listening = true;
+                inner.port = bound;
+                inner.table_link = Some(table_link(&inner));
+                let task = tokio::spawn(async move {
+                    if let Err(error) = server.serve(app.into_make_service()).await {
+                        tracing::warn!("The house host stopped: {error}");
+                    }
                 });
-                let _ = rx;
+                inner.server = Some(RunningServer {
+                    handle: server_handle,
+                    task,
+                });
                 Ok(())
             }
             Err(error) if wanted == VTT_INTERNET_PORT => Err(anyhow::anyhow!(
@@ -363,6 +376,17 @@ impl HostHandle {
             Err(error) => Err(anyhow::anyhow!(
                 "Could not bind the house host on port {wanted}: {error}"
             )),
+        }
+    }
+}
+
+fn clear_kicks(inner: &mut HostInner) {
+    if inner.file.accounts.iter().any(|account| account.kicked) {
+        for account in &mut inner.file.accounts {
+            account.kicked = false;
+        }
+        if let Err(error) = inner.store.save(&inner.file) {
+            tracing::warn!("Could not save cleared seat kicks: {error}");
         }
     }
 }
@@ -913,12 +937,19 @@ fn download_html(code: Option<&str>) -> String {
 body {{ font-family: Georgia, serif; background:#140f0c; color:#f3e6c8; max-width:40rem; margin:3rem auto; padding:0 1.5rem; }}
 h1 {{ color:#e0c36a; }}
 code {{ color:#fff; }}
+a {{ color:#e0c36a; }}
 </style></head>
 <body>
 <h1>Tableside Player {APP_VERSION}</h1>
-<p>The remote table runs in the Tableside Player app for Windows and Linux. This page only explains how to download the client from the same release as the DM app.</p>
+<p>The remote table runs in the Tableside Player app for Windows and Linux.</p>
+<ul>
+<li><a href="https://github.com/AxiumDND/tableside/releases/download/v{APP_VERSION}/Tableside-Player_{APP_VERSION}_x64-setup.exe" rel="noreferrer">Download Tableside Player for Windows</a></li>
+<li><a href="https://github.com/AxiumDND/tableside/releases/download/v{APP_VERSION}/Tableside-Player_{APP_VERSION}_x86_64.AppImage" rel="noreferrer">Download Tableside Player for Linux (AppImage)</a></li>
+<li><a href="https://github.com/AxiumDND/tableside/releases/download/v{APP_VERSION}/Tableside-Player_{APP_VERSION}_amd64.deb" rel="noreferrer">Download Tableside Player for Linux (Debian package)</a></li>
+</ul>
 <p>{link}</p>
-<p>Install the player client from the GitHub release that matches the DM version, then sign in with your Tableside username and password. Character sheets stay on D&amp;D Beyond.</p>
+<p>Install the player client from the <a href="https://github.com/AxiumDND/tableside/releases/tag/v{APP_VERSION}" rel="noreferrer">GitHub release {APP_VERSION}</a> that matches the DM version, then sign in with your Tableside username and password. Character sheets stay on D&amp;D Beyond.</p>
+<p>Other versions are available on the <a href="https://github.com/AxiumDND/tableside/releases" rel="noreferrer">Tableside releases page</a>.</p>
 </body></html>"#
     )
 }
@@ -1929,5 +1960,104 @@ mod tests {
         assert!(snapshot.pins.is_empty());
         assert!(snapshot.initiative.is_empty());
         host.stop().await;
+    }
+
+    #[tokio::test]
+    async fn stopping_closes_the_port_and_clears_kicks() {
+        use tableside_core::vtt::VttSeatStatus;
+
+        let dir = tempfile::tempdir().unwrap();
+        let host = HostHandle::new(dir.path().to_path_buf());
+        host.share(0).await.unwrap();
+        let port = host.inner.lock().port;
+        let code = host.inner.lock().file.table_code.clone();
+        let origin = format!("https://127.0.0.1:{port}");
+        let client = reqwest::Client::builder()
+            .danger_accept_invalid_certs(true)
+            .cookie_store(true)
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let registered = client
+            .post(format!("{origin}/api/register"))
+            .json(&json!({
+                "code": code,
+                "username": "mira",
+                "password": "longenough",
+                "confirmPassword": "longenough",
+                "characterName": "Mira"
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert!(registered.status().is_success());
+        let id = host.status().seats[0].id.clone();
+        assert_eq!(host.status().seats[0].status, VttSeatStatus::SignedIn);
+
+        let login = || {
+            client
+                .post(format!("{origin}/api/login"))
+                .json(&json!({"code": code, "username": "mira", "password": "longenough"}))
+                .send()
+        };
+
+        host.kick(&id);
+        // Sharing again while already sharing keeps the current session's kicks.
+        host.share(port).await.unwrap();
+        assert_eq!(host.status().seats[0].status, VttSeatStatus::Kicked);
+        assert_eq!(login().await.unwrap().status(), StatusCode::FORBIDDEN);
+
+        let ended = host.end_share();
+        assert_eq!(ended.seats[0].status, VttSeatStatus::Created);
+        assert!(!ended.sharing);
+        assert!(ended.listening);
+        assert!(!AccountStore::new(dir.path()).load().accounts[0].kicked);
+
+        host.share(port).await.unwrap();
+        assert!(login().await.unwrap().status().is_success());
+        host.reset_password(&id);
+        assert_eq!(host.status().seats[0].status, VttSeatStatus::Reset);
+        host.kick(&id);
+
+        let _connection = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        host.stop().await;
+        assert!(!host.status().listening);
+        assert!(!AccountStore::new(dir.path()).load().accounts[0].kicked);
+
+        let rebound = std::net::TcpListener::bind(("0.0.0.0", port)).unwrap();
+        drop(rebound);
+        host.share(port).await.unwrap();
+        assert_eq!(host.inner.lock().port, port);
+        let page = client
+            .get(format!("{origin}/t/{code}"))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        assert!(page.contains(&format!(
+            "https://github.com/AxiumDND/tableside/releases/download/v{APP_VERSION}/Tableside-Player_{APP_VERSION}_x64-setup.exe"
+        )));
+        assert!(page.contains("_x86_64.AppImage"));
+        assert!(page.contains("_amd64.deb"));
+        assert!(!page.contains("<form"));
+        assert!(!page.contains("<script"));
+        host.stop().await;
+
+        // Immediate stop, before the server task necessarily starts.
+        host.share(port).await.unwrap();
+        host.stop().await;
+        std::net::TcpListener::bind(("0.0.0.0", port)).unwrap();
+
+        // Kicks persisted by an earlier version do not carry into a new session.
+        let store = AccountStore::new(dir.path());
+        let mut file = store.load();
+        file.accounts[0].kicked = true;
+        store.save(&file).unwrap();
+        let restarted = HostHandle::new(dir.path().to_path_buf());
+        let status = restarted.share(port).await.unwrap();
+        assert_eq!(status.seats[0].status, VttSeatStatus::Reset);
+        restarted.stop().await;
     }
 }

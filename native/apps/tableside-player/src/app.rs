@@ -55,7 +55,7 @@ pub struct PlayerApp {
     error: Option<String>,
     textures: HashMap<String, egui::TextureHandle>,
     last_poll: Instant,
-    pan: Vec2,
+    center: Vec2,
     zoom: f32,
     map_drag: Option<MapDrag>,
     beyond: BeyondPane,
@@ -104,7 +104,7 @@ impl PlayerApp {
             error: None,
             textures: HashMap::new(),
             last_poll: Instant::now() - Duration::from_secs(1),
-            pan: Vec2::ZERO,
+            center: Vec2::splat(0.5),
             zoom: 1.0,
             map_drag: None,
             beyond: BeyondPane::new(player_data_dir().join("beyond")),
@@ -166,11 +166,12 @@ impl PlayerApp {
                 if self.view_key != map_key {
                     self.view_key = map_key;
                     self.map_drag = None;
-                    self.pan = Vec2::ZERO;
+                    self.center = Vec2::splat(0.5);
                     self.zoom = 1.0;
                     if snapshot.view == "map" {
                         if let Some(camera) = &snapshot.camera {
                             self.zoom = camera.zoom.clamp(0.4, 8.0);
+                            self.center = Vec2::new(camera.center_x, camera.center_y);
                         }
                     }
                 }
@@ -782,8 +783,7 @@ impl PlayerApp {
         let (rect, response) = ui.allocate_exact_size(available, Sense::click_and_drag());
         if snapshot.view == "map" && !snapshot.art_fixed {
             if response.drag_started() {
-                let mut initial = fit(rect, tex.size_vec2() * self.zoom);
-                initial = initial.translate(self.pan);
+                let initial = centered_map(rect, tex.resolution_vec2(), self.zoom, self.center);
                 let origin = ui.input(|i| i.pointer.press_origin());
                 let primary = ui.input(|i| {
                     i.pointer.button_down(egui::PointerButton::Primary)
@@ -795,18 +795,30 @@ impl PlayerApp {
                 });
             }
             if response.dragged() && self.map_drag == Some(MapDrag::Pan) {
-                self.pan += response.drag_delta();
+                let size = fit(rect, tex.resolution_vec2()).size() * self.zoom;
+                self.center -= response.drag_delta() / size;
             }
             if response.hovered() {
                 let scroll = ui.input(|i| i.smooth_scroll_delta.y);
                 if scroll != 0.0 {
-                    self.zoom = (self.zoom * (1.0 + scroll * 0.001)).clamp(0.4, 4.0);
+                    let next_zoom = (self.zoom * (1.0 + scroll * 0.001)).clamp(0.4, 8.0);
+                    if let Some(pointer) = response.hover_pos() {
+                        self.center = zoom_center(
+                            rect,
+                            tex.resolution_vec2(),
+                            self.zoom,
+                            self.center,
+                            next_zoom,
+                            pointer,
+                        );
+                    }
+                    self.zoom = next_zoom;
                 }
             }
         }
         if snapshot.view == "map" {
             if response.double_clicked() {
-                self.pan = Vec2::ZERO;
+                self.center = Vec2::splat(0.5);
                 self.zoom = 1.0;
             }
         }
@@ -815,8 +827,7 @@ impl PlayerApp {
         } else {
             rect
         };
-        let mut fitted = fit(bounds, tex.size_vec2() * self.zoom);
-        fitted = fitted.translate(self.pan);
+        let fitted = centered_map(bounds, tex.resolution_vec2(), self.zoom, self.center);
         ui.set_clip_rect(rect.intersect(ui.clip_rect()));
         ui.painter().image(
             tex.id(),
@@ -1009,6 +1020,25 @@ fn fit(bounds: Rect, size: Vec2) -> Rect {
     Rect::from_center_size(bounds.center(), size * scale)
 }
 
+fn centered_map(bounds: Rect, image: Vec2, zoom: f32, center: Vec2) -> Rect {
+    let size = fit(bounds, image).size() * zoom;
+    Rect::from_min_size(bounds.center() - center * size, size)
+}
+
+fn zoom_center(
+    bounds: Rect,
+    image: Vec2,
+    zoom: f32,
+    center: Vec2,
+    next_zoom: f32,
+    pointer: Pos2,
+) -> Vec2 {
+    let before = centered_map(bounds, image, zoom, center);
+    let after = fit(bounds, image).size() * next_zoom;
+    let point = (pointer - before.min) / before.size();
+    point - (pointer - bounds.center()) / after
+}
+
 const GOLD: Color32 = Color32::from_rgb(0xE6, 0xD3, 0x8A);
 
 fn sfx_name(path: &str) -> String {
@@ -1168,5 +1198,34 @@ impl PlayerApp {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod camera_tests {
+    use super::*;
+
+    #[test]
+    fn opens_map_at_the_dm_camera_center() {
+        let bounds = Rect::from_min_size(Pos2::new(20.0, 40.0), Vec2::new(800.0, 600.0));
+        let center = Vec2::new(0.3, 0.7);
+        let map = centered_map(bounds, Vec2::new(1600.0, 1200.0), 2.0, center);
+        assert_eq!(map.size(), Vec2::new(1600.0, 1200.0));
+        let point = map.min + center * map.size();
+        assert!(point.distance(bounds.center()) < 0.001);
+    }
+
+    #[test]
+    fn wheel_zoom_keeps_the_point_under_the_pointer() {
+        let bounds = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let image = Vec2::new(1600.0, 900.0);
+        let center = Vec2::new(0.3, 0.7);
+        let pointer = Pos2::new(250.0, 180.0);
+        let before = centered_map(bounds, image, 2.0, center);
+        let next = zoom_center(bounds, image, 2.0, center, 8.0, pointer);
+        let after = centered_map(bounds, image, 8.0, next);
+        let a = (pointer - before.min) / before.size();
+        let b = (pointer - after.min) / after.size();
+        assert!((a - b).length() < 0.001);
     }
 }
