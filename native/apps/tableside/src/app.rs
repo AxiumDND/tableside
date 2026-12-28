@@ -10,35 +10,35 @@ use eframe::egui::{self, Color32, Pos2, Rect, Sense, Vec2};
 use parking_lot::Mutex;
 use tableside_core::audio::{scan_audio, AudioLibrary};
 use tableside_core::campaign::{
-    copy_dir, create_campaign, first_note, load_campaign, read_note, resolve_map_image,
+    copy_dir, first_note, load_campaign, read_note, resolve_map_image,
     resolve_note_link, sample_revision, save_combat, write_note, Campaign, CampaignTreeNode,
 };
-use tableside_core::layout::SystemId;
 use tableside_core::combat::{Combatant, CombatantKind};
 use tableside_core::crawl::extract_crawl;
 use tableside_core::dice::roll_expr;
 use tableside_core::fog::{decode_fog, encode_fog, fog_size_of, paint_fog_disk, DEFAULT_FOG_SIZE};
+use tableside_core::layout::SystemId;
 use tableside_core::layout::{is_image_ext, is_note_ext};
-use tableside_core::lookup::{load_srd, search, LookupHit};
+use tableside_core::lookup::LookupRecord;
 use tableside_core::map::{extract_map_note, replace_map_fence, MapNoteData};
 use tableside_core::paths::{
-    find_sample_source, find_srd_dir, sample_working_path, tabledm_file_url, user_data_dir,
+    find_sample_source, sample_working_path, tabledm_file_url, user_data_dir,
 };
-use tableside_core::settings::{
-    read_electron_settings, remember_open_campaign, restored_campaign_folder, restored_note_path,
-};
-use tableside_core::update::UpdateOffer;
 use tableside_core::player::{
     DiceThrow, PlayerBoxOfDoom, PlayerCrawl, PlayerGallery, PlayerGallerySlide, PlayerHourglass,
     PlayerHyperspace, PlayerLegend, PlayerPhone, PlayerState, PlayerVideo,
 };
 use tableside_core::scenes::{extract_scenes, scene_body, scene_field, scene_images};
+use tableside_core::settings::{
+    read_electron_settings, remember_open_campaign, restored_campaign_folder, restored_note_path,
+};
+use tableside_core::update::UpdateOffer;
 use tableside_core::version::{APP_NAME, APP_VERSION};
 use tableside_core::vtt::MixerSnapshot;
 use tableside_host::{show_map_data, HostHandle};
 
 use crate::audio::MixerEngine;
-use crate::theme::{self, GOLD, INK};
+use crate::theme::{self, gold, ink};
 use crate::tv::draw_tv;
 use crate::update::{self, UpdateCheck};
 use crate::video::VideoPlayer;
@@ -55,6 +55,7 @@ enum RightPanel {
     Combat,
     Music,
     Lookup,
+    Settings,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -107,7 +108,7 @@ pub struct DmApp {
     map_data: Option<MapNoteData>,
     fog_cells: Vec<u8>,
     selected_image: Option<String>,
-    lookup: Vec<LookupHit>,
+    lookup: Vec<LookupRecord>,
     lookup_query: String,
     audio_lib: AudioLibrary,
     mixer: MixerEngine,
@@ -122,7 +123,6 @@ pub struct DmApp {
     show_web: bool,
     volumes: (f32, f32, f32, f32),
     shown_map: Option<String>,
-    lookup_open: Option<String>,
     sfx_seq: u64,
     live_sfx: Vec<(String, String)>,
     tv_textures: TextureCache,
@@ -146,6 +146,7 @@ pub struct DmApp {
     show_right: bool,
     launch_check_started: bool,
     update_from_button: bool,
+    console: console::ConsoleState,
 }
 
 impl DmApp {
@@ -157,6 +158,9 @@ impl DmApp {
         }
         let monitors = monitor_count();
         let data_dir = user_data_dir();
+        if std::env::var_os("TABLESIDE_USER_DATA").is_none() {
+            tableside_core::settings::migrate_legacy_user_data(&data_dir);
+        }
         let _ = fs::create_dir_all(&data_dir);
         let host = HostHandle::new(data_dir.clone());
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -180,7 +184,7 @@ impl DmApp {
             map_data: None,
             fog_cells: Vec::new(),
             selected_image: None,
-            lookup: find_srd_dir().map(|dir| load_srd(&dir)).unwrap_or_default(),
+            lookup: Vec::new(),
             lookup_query: String::new(),
             audio_lib: AudioLibrary::default(),
             mixer: MixerEngine::new(),
@@ -195,7 +199,6 @@ impl DmApp {
             show_web: false,
             volumes: (0.8, 0.7, 0.6, 0.8),
             shown_map: None,
-            lookup_open: None,
             sfx_seq: 0,
             live_sfx: Vec::new(),
             tv_textures: TextureCache::new(),
@@ -219,8 +222,10 @@ impl DmApp {
             show_right: true,
             launch_check_started: false,
             update_from_button: false,
+            console: console::ConsoleState::default(),
         };
         app.restore_or_open_sample();
+        app.init_console(&cc.egui_ctx);
         if std::env::var("TABLESIDE_DEMO_SHOW").ok().as_deref() == Some("1") {
             app.open_file("Maps/Pale Well Caves.md");
             app.place_demo_tokens();
@@ -338,6 +343,10 @@ impl DmApp {
     fn open_folder(&mut self, folder: PathBuf) {
         match load_campaign(&folder) {
             Ok(campaign) => {
+                let switching = self
+                    .campaign
+                    .as_ref()
+                    .is_some_and(|c| c.folder != campaign.folder);
                 self.audio_lib = scan_audio(&campaign.folder);
                 self.load_audio_prefs(&campaign.folder);
                 self.player.lock().campaign_title = campaign.name.clone();
@@ -347,8 +356,27 @@ impl DmApp {
                 self.campaign = Some(campaign);
                 self.note_history.clear();
                 self.history_index = 0;
+                self.open_path = None;
+                self.note_text.clear();
+                self.note_dirty = false;
+                self.editing = false;
+                self.map_data = None;
+                self.fog_cells.clear();
+                self.selected_image = None;
+                self.textures.inner.clear();
+                self.console.art_textures.clear();
+                if switching {
+                    self.reset_campaign_player();
+                }
+                self.console_campaign_loaded();
                 if let Some(path) = first {
                     self.open_file(&path);
+                } else {
+                    let _ = tableside_core::settings::save_setting(
+                        &self.data_dir,
+                        "lastOpenPath",
+                        serde_json::Value::Null,
+                    );
                 }
                 remember_open_campaign(&self.data_dir, &folder, self.open_path.as_deref());
                 self.status = "Campaign open.".into();
@@ -418,6 +446,7 @@ impl DmApp {
     fn reload_campaign(&mut self) {
         if let Some(folder) = self.campaign.as_ref().map(|c| c.folder.clone()) {
             if let Ok(campaign) = load_campaign(&folder) {
+                self.console.search_cache = None;
                 self.audio_lib = scan_audio(&campaign.folder);
                 self.host.set_campaign(Some(folder));
                 self.campaign = Some(campaign);
@@ -764,6 +793,10 @@ impl DmApp {
     }
 
     fn roll(&mut self, expr: &str, show: bool) {
+        let show = show
+            && self.console.prefs["showDiceToPlayers"]
+                .as_bool()
+                .unwrap_or(true);
         let result = roll_expr(expr);
         self.dice_log.insert(0, format!("{} → {} {}", result.expr, result.total, result.detail));
         if show {
@@ -782,6 +815,9 @@ impl DmApp {
 
     fn go_back(&mut self) {
         if self.history_index == 0 || self.note_history.is_empty() {
+            return;
+        }
+        if !self.preserve_unsaved() {
             return;
         }
         self.history_index -= 1;
@@ -1027,39 +1063,8 @@ impl eframe::App for DmApp {
         if self.player.lock().video.is_none() {
             self.video.stop();
         }
-        if ctx.input(|i| i.modifiers.alt && i.key_pressed(egui::Key::S)) {
-            self.show_to_players();
-        }
-        if ctx.input(|i| i.modifiers.alt && i.key_pressed(egui::Key::X)) {
-            let mut player = self.player.lock();
-            player.clear_picture();
-            self.host.set_player_state(player.clone());
-        }
-        if ctx.input(|i| i.modifiers.alt && i.key_pressed(egui::Key::T)) {
-            if let Some(campaign) = self.campaign.as_mut() {
-                campaign.combat.next_turn();
-            }
-            self.persist_combat();
-        }
-        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::S)) && self.editing {
-            self.save_note();
-        }
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            if self.editing {
-                if let Some(path) = self.open_path.clone() {
-                    self.open_file(&path);
-                }
-            } else {
-                self.show_file_search = false;
-                self.file_query.clear();
-            }
-        }
-        if ctx.input(|i| (i.modifiers.command && i.key_pressed(egui::Key::F)) || i.key_pressed(egui::Key::Slash)) {
-            self.show_file_search = true;
-        }
-        if ctx.input(|i| i.modifiers.alt && i.key_pressed(egui::Key::ArrowLeft)) {
-            self.go_back();
-        }
+        self.handle_console_shortcuts(ctx);
+        self.handle_dropped_files(ctx);
         self.advance_finished_music();
         self.poll_updates();
         if let Some(until) = self.hourglass_until {
@@ -1077,6 +1082,7 @@ impl eframe::App for DmApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.sync_console(&ctx);
         if self.show_tv {
             let player = self.player.clone();
             let folder = self.campaign.as_ref().map(|c| c.folder.clone());
@@ -1094,20 +1100,21 @@ impl eframe::App for DmApp {
                         // handled after
                     }
                     let state = player.lock().clone();
+                    self.restore_tv_style(ui);
                     draw_tv(ui, &state, folder.as_deref(), &mut self.tv_textures, &mut self.video);
                 },
             );
         }
 
         egui::Panel::top("header")
-            .frame(theme::panel(theme::PANEL, 10))
+            .frame(theme::panel(theme::panel_fill(), 10))
             .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 if let Some(icon) = &self.header_icon {
                     ui.image((icon.id(), Vec2::splat(28.0)));
                 }
                 theme::heading(ui, APP_NAME, 23.0);
-                ui.label(egui::RichText::new(format!("v{APP_VERSION}")).small().color(theme::MUTED));
+                ui.label(egui::RichText::new(format!("v{APP_VERSION}")).small().color(theme::muted()));
                 ui.separator();
                 if ui
                     .selectable_label(self.mode == TableMode::Table, "Table mode")
@@ -1127,44 +1134,18 @@ impl eframe::App for DmApp {
                 let campaign_name = self.campaign.as_ref().map(|c| c.name.clone())
                     .unwrap_or_else(|| "No campaign".into());
                 ui.label(egui::RichText::new(campaign_name).family(theme::bold()));
-                ui.menu_button("Campaign", |ui| {
-                    if ui.button("Open campaign…").clicked() {
-                        ui.close();
-                        if let Some(folder) = rfd::FileDialog::new().pick_folder() {
-                            self.open_folder(folder);
-                        }
+                self.draw_campaign_menu(ui);
+                if ui.selectable_label(self.show_right && self.right == RightPanel::Settings, "Settings")
+                    .on_hover_text("Help & settings (Ctrl+,)")
+                    .clicked()
+                {
+                    if self.show_right && self.right == RightPanel::Settings {
+                        self.show_right = false;
+                    } else {
+                        self.right = RightPanel::Settings;
+                        self.show_right = true;
                     }
-                    if ui.button("Open sample campaign").clicked() {
-                        ui.close();
-                        self.open_sample();
-                    }
-                    ui.separator();
-                    ui.label(egui::RichText::new("New campaign").color(theme::MUTED));
-                    ui.selectable_value(&mut self.new_system, SystemId::Dnd5e, SystemId::Dnd5e.label());
-                    ui.selectable_value(&mut self.new_system, SystemId::Pf2e, SystemId::Pf2e.label());
-                    ui.selectable_value(&mut self.new_system, SystemId::V5, SystemId::V5.label());
-                    if ui.button("Choose folder for new campaign…").clicked() {
-                        ui.close();
-                        if let Some(folder) = rfd::FileDialog::new().pick_folder() {
-                            let name = folder
-                                .file_name()
-                                .and_then(|value| value.to_str())
-                                .unwrap_or("Campaign")
-                                .to_string();
-                            match create_campaign(&folder, &name, self.new_system, "classic") {
-                                Ok(()) => self.open_folder(folder),
-                                Err(error) => {
-                                    self.status = format!("Could not create that campaign: {error}")
-                                }
-                            }
-                        }
-                    }
-                    ui.separator();
-                    if ui.button("Check for updates").clicked() {
-                        ui.close();
-                        self.start_update_check(true);
-                    }
-                });
+                }
                 ui.separator();
                 for (panel, label) in [
                     (RightPanel::Combat, "Combat"),
@@ -1244,18 +1225,26 @@ impl eframe::App for DmApp {
             if !self.status.is_empty()
                 && !matches!(self.status.as_str(), "Campaign open." | "Opened the last campaign from this PC.")
             {
-                ui.label(egui::RichText::new(&self.status).small().color(theme::MUTED));
+                ui.label(egui::RichText::new(&self.status).small().color(theme::muted()));
             }
         });
         self.draw_update_prompt(&ctx);
+        self.draw_console_dialogs(&ctx);
 
 if self.show_left {
         egui::Panel::left("files")
             .resizable(true)
             .default_size(264.0)
-            .frame(theme::panel(theme::PANEL, 12))
+            .frame(theme::panel(theme::panel_fill(), 12))
             .show(ui, |ui| {
-                theme::heading(ui, "Players see", 18.0);
+                self.draw_digital_rain(ui);
+                if self.console.prefs["showPlayerPreview"].as_bool().unwrap_or(true) {
+                    ui.horizontal(|ui| {
+                        theme::heading(ui, "Players see", 18.0);
+                        if ui.small_button("Hide").on_hover_text("Hide player preview").clicked() {
+                            self.set_pref("showPlayerPreview", serde_json::json!(false));
+                        }
+                    });
                 let (preview, _) = ui.allocate_exact_size(
                     Vec2::new(ui.available_width(), 140.0),
                     Sense::hover(),
@@ -1304,32 +1293,23 @@ if self.show_left {
                     egui::Align2::CENTER_CENTER,
                     caption,
                     egui::FontId::proportional(16.0),
-                    GOLD,
+                    theme::TV_GOLD,
                 );
                 if ui.button(if self.show_tv { "Hide player TV" } else { "Show player TV" }).clicked() {
                     self.show_tv = !self.show_tv;
                 }
-                ui.separator();
-                ui.horizontal(|ui| {
-                    theme::heading(ui, "Files", 18.0);
-                    if ui.button("Find").clicked() {
-                        self.show_file_search = !self.show_file_search;
-                    }
-                    if ui.button("Back").clicked() {
-                        self.go_back();
-                    }
-                });
-                if self.show_file_search {
-                    ui.text_edit_singleline(&mut self.file_query);
-                    let query = self.file_query.to_lowercase();
-                    if let Some(campaign) = self.campaign.clone() {
-                        for path in campaign.files.iter().filter(|path| path.to_lowercase().contains(&query)) {
-                            if ui.selectable_label(self.open_path.as_deref() == Some(path.as_str()), path).clicked() {
-                                self.open_file(path);
-                            }
+                } else {
+                    ui.horizontal(|ui| {
+                        if ui.small_button("Show player preview").clicked() {
+                            self.set_pref("showPlayerPreview", serde_json::json!(true));
                         }
-                    }
+                        if ui.small_button(if self.show_tv { "Hide player TV" } else { "Show player TV" }).clicked() {
+                            self.show_tv = !self.show_tv;
+                        }
+                    });
                 }
+                ui.separator();
+                self.draw_files_header(ui);
                 let dice_height = 195.0 + 22.0 * self.dice_log.iter().take(5).count() as f32;
                 let tree_height = (ui.available_height() - dice_height).max(80.0);
                 egui::ScrollArea::vertical()
@@ -1337,11 +1317,7 @@ if self.show_left {
                     .max_height(tree_height)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                    if let Some(campaign) = self.campaign.clone() {
-                        for node in &campaign.tree {
-                            self.draw_node(ui, node, 0);
-                        }
-                    }
+                    self.draw_file_tree(ui);
                 });
                 ui.separator();
                 theme::heading(ui, "Dice", 18.0);
@@ -1370,18 +1346,20 @@ if self.show_right {
         egui::Panel::right("rail")
             .resizable(true)
             .default_size(320.0)
-            .frame(theme::panel(theme::PANEL, 12))
+            .frame(theme::panel(theme::panel_fill(), 12))
             .show(ui, |ui| match self.right {
                 RightPanel::Combat => self.draw_combat(ui),
                 RightPanel::Music => self.draw_music(ui),
                 RightPanel::Lookup => self.draw_lookup(ui),
+                RightPanel::Settings => self.draw_settings(ui),
             });
 }
 
         egui::CentralPanel::default()
-            .frame(theme::panel(theme::BG, 18))
+            .frame(theme::panel(theme::bg(), 18))
             .show(ui, |ui| {
-            if self.show_web {
+                self.draw_digital_rain(ui);
+                if self.show_web {
                 ui.horizontal(|ui| {
                     ui.label("DM web sheet");
                     if ui.button("Beyond").clicked() {
@@ -1481,7 +1459,7 @@ if self.show_right {
                     return;
                 }
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new(format!("Selected image: {}", display_file_name(&image))).color(theme::MUTED));
+                    ui.label(egui::RichText::new(format!("Selected image: {}", display_file_name(&image))).color(theme::muted()));
                     if ui.button("Show to players").clicked() {
                         self.show_to_players();
                     }
@@ -1552,30 +1530,6 @@ if self.show_right {
 }
 
 impl DmApp {
-    fn draw_node(&mut self, ui: &mut egui::Ui, node: &CampaignTreeNode, depth: usize) {
-        if node.kind == "dir" {
-            egui::CollapsingHeader::new(&node.name)
-                .id_salt(&node.relative_path)
-                .default_open(depth == 0 && node.name.eq_ignore_ascii_case("Start Here"))
-                .show(ui, |ui| {
-                    if let Some(children) = &node.children {
-                        for child in children {
-                            self.draw_node(ui, child, depth + 1);
-                        }
-                    }
-                });
-        } else if ui
-            .selectable_label(
-                self.open_path.as_deref() == Some(node.relative_path.as_str()),
-                display_file_name(&node.name),
-            )
-            .on_hover_text(&node.relative_path)
-            .clicked()
-        {
-            self.open_file(&node.relative_path);
-        }
-    }
-
     fn draw_map_editor(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.selectable_value(&mut self.map_tool, MapTool::Pan, "Pan");
@@ -1652,13 +1606,13 @@ impl DmApp {
                 fitted.min.x + pin.x * fitted.width(),
                 fitted.min.y + pin.y * fitted.height(),
             );
-            ui.painter().circle_filled(center, 8.0, GOLD);
+            ui.painter().circle_filled(center, 8.0, gold());
             ui.painter().text(
                 center + Vec2::new(10.0, 0.0),
                 egui::Align2::LEFT_CENTER,
                 &pin.label,
                 egui::FontId::proportional(14.0),
-                GOLD,
+                gold(),
             );
         }
         let mut tokens = map.tokens.clone();
@@ -1822,26 +1776,26 @@ impl DmApp {
             }
             dirty = add_party || start || next || prev || end || show;
             ui.separator();
-            ui.label(egui::RichText::new(format!("Round {}", campaign.combat.round)).color(GOLD));
+            ui.label(egui::RichText::new(format!("Round {}", campaign.combat.round)).color(gold()));
             let ids: Vec<String> = campaign.combat.combatants.iter().map(|c| c.id.clone()).collect();
             if ids.is_empty() {
-                ui.label(egui::RichText::new("No combatants yet. Add the players to begin.").color(theme::MUTED));
+                ui.label(egui::RichText::new("No combatants yet. Add the players to begin.").color(theme::muted()));
             }
             egui::ScrollArea::vertical().id_salt("combat-list").show(ui, |ui| {
                 for id in ids {
                     let active = campaign.combat.active_id.as_deref() == Some(id.as_str());
                     if let Some(row) = campaign.combat.combatants.iter_mut().find(|c| c.id == id) {
                         egui::Frame::new()
-                            .fill(theme::RAISED)
-                            .stroke(egui::Stroke::new(1.0, if active { GOLD } else { theme::LINE }))
+                            .fill(theme::raised())
+                            .stroke(egui::Stroke::new(1.0, if active { gold() } else { theme::line() }))
                             .corner_radius(5)
                             .inner_margin(8)
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.horizontal(|ui| {
                                     ui.label(egui::RichText::new(&row.name).family(theme::bold())
-                                        .color(if active { GOLD } else { INK }));
-                                    ui.label(egui::RichText::new(format!("AC {}", row.ac)).small().color(theme::MUTED));
+                                        .color(if active { gold() } else { ink() }));
+                                    ui.label(egui::RichText::new(format!("AC {}", row.ac)).small().color(theme::muted()));
                                 });
                                 ui.horizontal_wrapped(|ui| {
                                     dirty |= ui
@@ -1856,7 +1810,7 @@ impl DmApp {
                                     0.0
                                 };
                                 ui.add(egui::ProgressBar::new(fraction).desired_height(4.0)
-                                    .fill(if fraction > 0.5 { theme::MOSS } else { theme::BLOOD }));
+                                    .fill(if fraction > 0.5 { theme::moss() } else { theme::blood() }));
                             });
                     }
                 }
@@ -1970,43 +1924,10 @@ impl DmApp {
             ui.label("Drop audio files into Audio/Music, Audio/Ambience, or Audio/Sfx.");
         }
     }
-
-    fn draw_lookup(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Lookup");
-        ui.text_edit_singleline(&mut self.lookup_query);
-        let hits: Vec<(String, String, String, String)> = search(&self.lookup, &self.lookup_query, None)
-            .into_iter()
-            .map(|hit| {
-                (
-                    hit.kind.clone(),
-                    hit.name.clone(),
-                    hit.detail.clone(),
-                    hit.text.clone(),
-                )
-            })
-            .collect();
-        for (kind, name, detail, text) in hits {
-            let open = self.lookup_open.as_deref() == Some(name.as_str());
-            if ui
-                .selectable_label(open, format!("{kind} · {name}"))
-                .clicked()
-            {
-                self.lookup_open = Some(name.clone());
-            }
-            if open {
-                ui.label(detail);
-                if !text.is_empty() {
-                    ui.label(text);
-                }
-            } else {
-                ui.label(detail);
-            }
-        }
-        if self.lookup.is_empty() {
-            ui.label("The bundled SRD pack was not found.");
-        }
-    }
 }
+
+#[path = "console.rs"]
+mod console;
 
 #[path = "markdown.rs"]
 mod markdown;

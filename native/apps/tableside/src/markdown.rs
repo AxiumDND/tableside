@@ -1,5 +1,5 @@
 use super::*;
-use crate::theme::{BLOOD, LINE, MOSS, MUTED, RAISED};
+use crate::theme::{blood, line, moss, muted, raised};
 
 #[derive(Debug, Clone, PartialEq)]
 enum Block {
@@ -515,7 +515,7 @@ impl Default for TextStyle {
     fn default() -> Self {
         Self {
             size: 15.0,
-            color: INK,
+            color: ink(),
             italic: false,
             display: false,
         }
@@ -529,6 +529,8 @@ struct Renderer<'a> {
     selected: &'a mut Option<String>,
     follow: Option<String>,
     counter: usize,
+    hide_bundled: bool,
+    bundled_image: Option<String>,
 }
 
 impl Renderer<'_> {
@@ -546,7 +548,7 @@ impl Renderer<'_> {
                     rich = rich.family(theme::bold());
                 }
                 if span.bold && !style.display {
-                    rich = rich.color(Color32::WHITE);
+                    rich = rich.color(theme::bold_text());
                 }
                 if span.italic || style.italic {
                     rich = rich.italics();
@@ -555,7 +557,7 @@ impl Renderer<'_> {
                     rich = rich.strikethrough();
                 }
                 if span.code {
-                    rich = rich.monospace().background_color(RAISED);
+                    rich = rich.monospace().background_color(raised());
                 }
                 match span.link {
                     Some(Link::Note(target)) => {
@@ -563,15 +565,15 @@ impl Renderer<'_> {
                             .campaign
                             .and_then(|campaign| resolve_note_link(campaign, &target));
                         if let Some(path) = resolved {
-                            if ui.link(rich.color(GOLD)).on_hover_text(&path).clicked() {
+                            if ui.link(rich.color(gold())).on_hover_text(&path).clicked() {
                                 self.follow = Some(path);
                             }
                         } else {
-                            ui.label(rich.color(GOLD));
+                            ui.label(rich.color(gold()));
                         }
                     }
                     Some(Link::Url(url)) => {
-                        ui.hyperlink_to(rich.color(GOLD), url);
+                        ui.hyperlink_to(rich.color(gold()), url);
                     }
                     None => {
                         ui.add(egui::Label::new(rich).wrap());
@@ -585,6 +587,12 @@ impl Renderer<'_> {
         let Some(campaign) = self.campaign else {
             return;
         };
+        if self.hide_bundled && self.bundled_image.is_none() {
+            self.bundled_image = Some(name.to_string());
+        }
+        if self.hide_bundled && self.bundled_image.as_deref() == Some(name) {
+            return;
+        }
         let resolved = resolve_map_image(campaign, self.note_path, name)
             .or_else(|| resolve_campaign_media(campaign, name));
         if let Some(rel) = resolved {
@@ -593,16 +601,23 @@ impl Renderer<'_> {
                 let scale = (max_width.min(ui.available_width()) / size.x)
                     .min(max_height / size.y)
                     .min(1.0);
-                let response = ui.add(
-                    egui::Image::new((tex.id(), size * scale))
-                        .corner_radius(4)
-                        .sense(Sense::click()),
-                );
+                let holo = theme::holo()
+                    && self.note_path.split('/').any(|part| {
+                        matches!(
+                            tableside_core::layout::canonical_folder(part).as_str(),
+                            "party" | "npcs" | "bestiary" | "gear"
+                        )
+                    });
+                let mut image = egui::Image::new((tex.id(), size * scale)).corner_radius(4);
+                if holo {
+                    image = image.tint(Color32::from_rgb(0xA8, 0xE8, 0xFF));
+                }
+                let response = ui.add(image.sense(Sense::click()));
                 if self.selected.as_deref() == Some(rel.as_str()) {
                     ui.painter().rect_stroke(
                         response.rect,
                         4,
-                        egui::Stroke::new(2.0, GOLD),
+                        egui::Stroke::new(2.0, gold()),
                         egui::StrokeKind::Inside,
                     );
                 }
@@ -614,9 +629,9 @@ impl Renderer<'_> {
                 }
                 return;
             }
-            ui.label(egui::RichText::new(rel).color(MUTED));
+            ui.label(egui::RichText::new(rel).color(muted()));
         } else {
-            ui.label(egui::RichText::new(name).color(MUTED));
+            ui.label(egui::RichText::new(name).color(muted()));
         }
     }
 
@@ -634,9 +649,13 @@ impl Renderer<'_> {
             for (r, row) in body.iter().enumerate() {
                 let header = !facts && r == 0;
                 let fill = if header {
-                    RAISED
+                    raised()
                 } else if r % 2 == 0 {
-                    Color32::from_rgb(0x18, 0x1D, 0x26)
+                    if theme::active() == "classic" {
+                        Color32::from_rgb(0x18, 0x1D, 0x26)
+                    } else {
+                        theme::panel_fill()
+                    }
                 } else {
                     Color32::TRANSPARENT
                 };
@@ -676,7 +695,7 @@ impl Renderer<'_> {
                                                     value,
                                                     TextStyle {
                                                         size: 14.0,
-                                                        color: if header { GOLD } else { INK },
+                                                        color: if header { gold() } else { ink() },
                                                         ..Default::default()
                                                     },
                                                 );
@@ -690,7 +709,7 @@ impl Renderer<'_> {
                 ui.painter().hline(
                     line.x_range(),
                     line.center().y,
-                    egui::Stroke::new(1.0, LINE),
+                    egui::Stroke::new(1.0, theme::line()),
                 );
             }
         });
@@ -698,7 +717,7 @@ impl Renderer<'_> {
     }
 
     fn statblock(&mut self, ui: &mut egui::Ui, text: &str) {
-        theme::card(LINE).show(ui, |ui| {
+        theme::card(line()).show(ui, |ui| {
             ui.set_width(ui.available_width());
             let lines: Vec<&str> = text.lines().collect();
             let mut section = String::new();
@@ -729,7 +748,9 @@ impl Renderer<'_> {
                                     for (i, col) in cols.iter_mut().enumerate() {
                                         col.vertical_centered(|ui| {
                                             ui.label(
-                                                egui::RichText::new(names[i]).small().color(MUTED),
+                                                egui::RichText::new(names[i])
+                                                    .small()
+                                                    .color(muted()),
                                             );
                                             let raw = values.get(i).copied().unwrap_or("—");
                                             let label = match raw.parse::<i32>() {
@@ -749,7 +770,7 @@ impl Renderer<'_> {
                                 ui.label(
                                     egui::RichText::new(field_name(key))
                                         .family(theme::bold())
-                                        .color(GOLD),
+                                        .color(gold()),
                                 );
                             }
                             _ => {
@@ -810,14 +831,14 @@ impl Renderer<'_> {
         self.counter += 1;
         let id = (self.note_path.to_string(), self.counter);
         let accent = match kind {
-            "gmonly" | "danger" => BLOOD,
+            "gmonly" | "danger" => blood(),
             "combat" | "warning" => Color32::from_rgb(0xD9, 0x9A, 0x55),
-            "success" | "treasure" => MOSS,
-            "readaloud" => GOLD,
-            _ => LINE,
+            "success" | "treasure" => moss(),
+            "readaloud" => gold(),
+            _ => line(),
         };
         ui.push_id(id.clone(), |ui| {
-            theme::card(if is_sheet(kind) { LINE } else { accent }).show(ui, |ui| {
+            theme::card(if is_sheet(kind) { line() } else { accent }).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 if is_sheet(kind) {
                     if !title.is_empty() {
@@ -867,7 +888,7 @@ impl Renderer<'_> {
                     } else {
                         format!("GM only · {}", plain(title))
                     };
-                    egui::CollapsingHeader::new(egui::RichText::new(label).color(BLOOD))
+                    egui::CollapsingHeader::new(egui::RichText::new(label).color(blood()))
                         .id_salt(&id)
                         .default_open(true)
                         .show(ui, |ui| self.blocks(ui, body, false));
@@ -875,7 +896,7 @@ impl Renderer<'_> {
                     self.blocks(ui, body, true);
                 } else {
                     let label = block_label(kind);
-                    let color = if accent == LINE { GOLD } else { accent };
+                    let color = if accent == line() { gold() } else { accent };
                     ui.horizontal_wrapped(|ui| {
                         ui.label(
                             egui::RichText::new(label.to_uppercase())
@@ -889,7 +910,7 @@ impl Renderer<'_> {
                                 title,
                                 TextStyle {
                                     size: 18.0,
-                                    color: GOLD,
+                                    color: gold(),
                                     display: true,
                                     ..Default::default()
                                 },
@@ -936,7 +957,7 @@ impl Renderer<'_> {
                         self.statblock(ui, text);
                     } else {
                         egui::Frame::new()
-                            .fill(RAISED)
+                            .fill(raised())
                             .corner_radius(4)
                             .inner_margin(10)
                             .show(ui, |ui| {
@@ -988,7 +1009,7 @@ impl Renderer<'_> {
                                     3 => 18.0,
                                     _ => 16.0,
                                 },
-                                color: GOLD,
+                                color: gold(),
                                 display: true,
                                 italic: false,
                             },
@@ -1029,7 +1050,7 @@ impl Renderer<'_> {
                         };
                         ui.horizontal_top(|ui| {
                             ui.add_space(6.0 + (indent.min(8) as f32) * 6.0);
-                            ui.label(egui::RichText::new(marker).size(15.0).color(GOLD));
+                            ui.label(egui::RichText::new(marker).size(15.0).color(gold()));
                             ui.vertical(|ui| self.rich(ui, content, style));
                         });
                         continue;
@@ -1081,6 +1102,9 @@ pub(super) fn draw(
         selected,
         follow: None,
         counter: 0,
+        hide_bundled: theme::hide_bundled()
+            && tableside_core::files::has_bundled_portrait(markdown),
+        bundled_image: None,
     };
     ui.push_id(("note", note_path), |ui| {
         renderer.blocks(ui, &blocks, false);

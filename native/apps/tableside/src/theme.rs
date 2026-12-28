@@ -4,15 +4,133 @@ use eframe::egui::{
 use std::path::PathBuf;
 use std::sync::Arc;
 
-pub const GOLD: Color32 = Color32::from_rgb(0xE6, 0xD3, 0x8A);
-pub const INK: Color32 = Color32::from_rgb(0xE6, 0xEB, 0xF2);
-pub const BG: Color32 = Color32::from_rgb(0x0B, 0x0D, 0x11);
-pub const PANEL: Color32 = Color32::from_rgb(0x14, 0x18, 0x20);
-pub const RAISED: Color32 = Color32::from_rgb(0x1C, 0x22, 0x2C);
-pub const LINE: Color32 = Color32::from_rgb(0x34, 0x3C, 0x4A);
-pub const MUTED: Color32 = Color32::from_rgb(0x8B, 0x95, 0xA6);
-pub const BLOOD: Color32 = Color32::from_rgb(0xE0, 0x5B, 0x55);
-pub const MOSS: Color32 = Color32::from_rgb(0x6E, 0xCB, 0x86);
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+const fn rgb(v: u32) -> Color32 {
+    Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+}
+
+static ACTIVE: AtomicUsize = AtomicUsize::new(0);
+
+const PALETTES: [(&str, [Color32; 9]); 6] = [
+    (
+        "classic",
+        [
+            rgb(0xE6D38A),
+            rgb(0xE6EBF2),
+            rgb(0x0B0D11),
+            rgb(0x141820),
+            rgb(0x1C222C),
+            rgb(0x343C4A),
+            rgb(0x8B95A6),
+            rgb(0xE05B55),
+            rgb(0x6ECB86),
+        ],
+    ),
+    (
+        "light",
+        [
+            rgb(0x8a6d28),
+            rgb(0x2a2418),
+            rgb(0xf4efe4),
+            rgb(0xebe4d4),
+            rgb(0xe0d7c4),
+            rgb(0xc4b8a0),
+            rgb(0x6b6356),
+            rgb(0xb33b36),
+            rgb(0x2f7a48),
+        ],
+    ),
+    (
+        "scifi",
+        [
+            rgb(0x7ed4f0),
+            rgb(0xd4eef8),
+            rgb(0x020c18),
+            rgb(0x0a2238),
+            rgb(0x12304c),
+            rgb(0x2d6f94),
+            rgb(0x6a9ab0),
+            rgb(0xff3b30),
+            rgb(0x3ecf9a),
+        ],
+    ),
+    (
+        "vampire",
+        [
+            rgb(0xc45a5a),
+            rgb(0xead8d4),
+            rgb(0x0a0608),
+            rgb(0x160c10),
+            rgb(0x1e1016),
+            rgb(0x3d2430),
+            rgb(0x9a7f84),
+            rgb(0xe05b55),
+            rgb(0x6ecb86),
+        ],
+    ),
+    (
+        "cyberpunk",
+        [
+            rgb(0xff2bd6),
+            rgb(0xe8e6f2),
+            rgb(0x0a0b10),
+            rgb(0x12141c),
+            rgb(0x1a1d28),
+            rgb(0x3a3550),
+            rgb(0x5ec8d4),
+            rgb(0xff4d6a),
+            rgb(0x39ff88),
+        ],
+    ),
+    (
+        "matrix",
+        [
+            rgb(0x00ff41),
+            rgb(0xb8ffc8),
+            rgb(0x010301),
+            rgb(0x031408),
+            rgb(0x062411),
+            rgb(0x0d4a24),
+            rgb(0x3d8f55),
+            rgb(0xff3344),
+            rgb(0x6aff8a),
+        ],
+    ),
+];
+
+pub fn gold() -> Color32 {
+    PALETTES[ACTIVE.load(Ordering::Relaxed)].1[0]
+}
+pub fn ink() -> Color32 {
+    PALETTES[ACTIVE.load(Ordering::Relaxed)].1[1]
+}
+pub fn bg() -> Color32 {
+    PALETTES[ACTIVE.load(Ordering::Relaxed)].1[2]
+}
+pub fn panel_fill() -> Color32 {
+    PALETTES[ACTIVE.load(Ordering::Relaxed)].1[3]
+}
+pub fn raised() -> Color32 {
+    PALETTES[ACTIVE.load(Ordering::Relaxed)].1[4]
+}
+pub fn line() -> Color32 {
+    PALETTES[ACTIVE.load(Ordering::Relaxed)].1[5]
+}
+pub fn muted() -> Color32 {
+    PALETTES[ACTIVE.load(Ordering::Relaxed)].1[6]
+}
+pub fn blood() -> Color32 {
+    PALETTES[ACTIVE.load(Ordering::Relaxed)].1[7]
+}
+pub fn moss() -> Color32 {
+    PALETTES[ACTIVE.load(Ordering::Relaxed)].1[8]
+}
+pub const TV_GOLD: Color32 = rgb(0xE6D38A);
+
+pub fn active() -> &'static str {
+    PALETTES[ACTIVE.load(Ordering::Relaxed)].0
+}
 
 pub fn display() -> FontFamily {
     FontFamily::Name("display".into())
@@ -98,7 +216,7 @@ pub fn panel(fill: Color32, margin: i8) -> egui::Frame {
 
 pub fn card(accent: Color32) -> egui::Frame {
     egui::Frame::new()
-        .fill(PANEL)
+        .fill(panel_fill())
         .stroke(Stroke::new(1.0, accent))
         .corner_radius(6)
         .inner_margin(egui::Margin::same(14))
@@ -109,24 +227,50 @@ pub fn heading(ui: &mut egui::Ui, text: impl Into<String>, size: f32) -> egui::R
         egui::RichText::new(text.into())
             .family(display())
             .size(size)
-            .color(GOLD),
+            .color(gold()),
     )
 }
 
 pub fn apply(ctx: &egui::Context) {
     install_fonts(ctx);
+    apply_palette(ctx, "classic");
+}
+
+pub fn apply_palette(ctx: &egui::Context, id: &str) {
+    let index = PALETTES
+        .iter()
+        .position(|(name, _)| *name == id)
+        .unwrap_or(0);
+    ACTIVE.store(index, Ordering::Relaxed);
     let mut style = (*ctx.global_style()).clone();
-    style.visuals = egui::Visuals::dark();
-    style.visuals.dark_mode = true;
-    style.visuals.override_text_color = Some(INK);
-    style.visuals.panel_fill = PANEL;
-    style.visuals.window_fill = PANEL;
-    style.visuals.extreme_bg_color = BG;
-    style.visuals.faint_bg_color = RAISED;
-    style.visuals.window_stroke = Stroke::new(1.0, LINE);
-    style.visuals.hyperlink_color = GOLD;
-    style.visuals.selection.bg_fill = Color32::from_rgb(0x45, 0x40, 0x2B);
-    style.visuals.selection.stroke = Stroke::new(1.0, GOLD);
+    let light = active() == "light";
+    style.visuals = if light {
+        egui::Visuals::light()
+    } else {
+        egui::Visuals::dark()
+    };
+    style.visuals.dark_mode = !light;
+    let blend = |a: Color32, b: Color32, t: f32| a.lerp_to_gamma(b, t);
+    let classic = active() == "classic";
+    let selection = if classic {
+        Color32::from_rgb(0x45, 0x40, 0x2B)
+    } else {
+        blend(panel_fill(), gold(), 0.22)
+    };
+    let hovered = if classic {
+        Color32::from_rgb(0x28, 0x30, 0x3D)
+    } else {
+        blend(raised(), gold(), 0.12)
+    };
+    style.visuals.override_text_color = Some(ink());
+    style.visuals.panel_fill = panel_fill();
+    style.visuals.window_fill = panel_fill();
+    style.visuals.extreme_bg_color = bg();
+    style.visuals.faint_bg_color = raised();
+    style.visuals.window_stroke = Stroke::new(1.0, line());
+    style.visuals.hyperlink_color = gold();
+    style.visuals.selection.bg_fill = selection;
+    style.visuals.selection.stroke = Stroke::new(1.0, gold());
 
     let widgets = &mut style.visuals.widgets;
     for widget in [
@@ -137,18 +281,25 @@ pub fn apply(ctx: &egui::Context) {
         &mut widgets.open,
     ] {
         widget.corner_radius = egui::CornerRadius::same(4);
-        widget.fg_stroke = Stroke::new(1.0, INK);
+        widget.fg_stroke = Stroke::new(1.0, ink());
     }
-    widgets.noninteractive.bg_stroke = Stroke::new(1.0, LINE);
-    widgets.inactive.bg_fill = RAISED;
-    widgets.inactive.weak_bg_fill = RAISED;
-    widgets.inactive.bg_stroke = Stroke::new(1.0, LINE);
-    widgets.hovered.bg_fill = Color32::from_rgb(0x28, 0x30, 0x3D);
-    widgets.hovered.weak_bg_fill = Color32::from_rgb(0x28, 0x30, 0x3D);
-    widgets.hovered.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x9A, 0x8D, 0x58));
-    widgets.active.bg_fill = Color32::from_rgb(0x45, 0x40, 0x2B);
-    widgets.active.weak_bg_fill = Color32::from_rgb(0x45, 0x40, 0x2B);
-    widgets.active.bg_stroke = Stroke::new(1.0, GOLD);
+    widgets.noninteractive.bg_stroke = Stroke::new(1.0, line());
+    widgets.inactive.bg_fill = raised();
+    widgets.inactive.weak_bg_fill = raised();
+    widgets.inactive.bg_stroke = Stroke::new(1.0, line());
+    widgets.hovered.bg_fill = hovered;
+    widgets.hovered.weak_bg_fill = hovered;
+    widgets.hovered.bg_stroke = Stroke::new(
+        1.0,
+        if classic {
+            Color32::from_rgb(0x9A, 0x8D, 0x58)
+        } else {
+            gold()
+        },
+    );
+    widgets.active.bg_fill = selection;
+    widgets.active.weak_bg_fill = selection;
+    widgets.active.bg_stroke = Stroke::new(1.0, gold());
 
     style.spacing.item_spacing = egui::vec2(8.0, 7.0);
     style.spacing.button_padding = egui::vec2(10.0, 5.0);
@@ -167,4 +318,28 @@ pub fn apply(ctx: &egui::Context) {
         .text_styles
         .insert(TextStyle::Small, FontId::proportional(12.0));
     ctx.set_global_style(style);
+}
+
+static HIDE_BUNDLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static HOLO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_artwork(hide_bundled: bool, holo: bool) {
+    HIDE_BUNDLED.store(hide_bundled, Ordering::Relaxed);
+    HOLO.store(holo, Ordering::Relaxed);
+}
+
+pub fn hide_bundled() -> bool {
+    HIDE_BUNDLED.load(Ordering::Relaxed)
+}
+
+pub fn holo() -> bool {
+    HOLO.load(Ordering::Relaxed)
+}
+
+pub fn bold_text() -> Color32 {
+    if active() == "classic" {
+        Color32::WHITE
+    } else {
+        ink()
+    }
 }

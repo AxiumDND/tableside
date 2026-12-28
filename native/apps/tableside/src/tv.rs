@@ -4,7 +4,7 @@ use tableside_core::paths::parse_tabledm_file;
 use tableside_core::player::PlayerState;
 
 use crate::app::TextureCache;
-use crate::theme::GOLD;
+use crate::theme::TV_GOLD as GOLD;
 use crate::video::VideoPlayer;
 
 pub fn draw_tv(
@@ -42,7 +42,11 @@ pub fn draw_tv(
                 if let Some(map) = &player.map_view {
                     draw_map(ui, &tex, map, folder, textures);
                 } else {
-                    let fitted = fit(rect.shrink(24.0), tex.size_vec2());
+                    let bounds = match player.image_pad_pct {
+                        Some(pct) => rect.shrink2(rect.size() * (pct / 100.0)),
+                        None => rect.shrink(24.0),
+                    };
+                    let fitted = fit(bounds, tex.size_vec2());
                     ui.painter().image(
                         tex.id(),
                         fitted,

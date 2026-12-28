@@ -92,6 +92,8 @@ pub struct PlayerState {
     pub box_of_doom: Option<PlayerBoxOfDoom>,
     #[serde(default)]
     pub hourglass: Option<PlayerHourglass>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_pad_pct: Option<f32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -176,6 +178,7 @@ impl Default for PlayerState {
             hyperspace: None,
             box_of_doom: None,
             hourglass: None,
+            image_pad_pct: None,
         }
     }
 }
