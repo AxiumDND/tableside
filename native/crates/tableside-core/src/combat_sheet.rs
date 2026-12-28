@@ -308,6 +308,11 @@ pub fn combatant_from_character(campaign: &Campaign, character: &Character) -> C
         block["hp"] = json!(character.hp);
         block["ac"] = json!(character.ac);
     }
+    let legacy = character.relative_path.ends_with(".json");
+    if legacy {
+        block["ac"] = json!(character.ac);
+        block["hp"] = json!(character.hp);
+    }
     let hp = block["hp"]
         .as_i64()
         .map(|v| v as i32)
@@ -330,6 +335,19 @@ pub fn combatant_from_character(campaign: &Campaign, character: &Character) -> C
         stat_block: Some(block),
         ..Default::default()
     };
+    if legacy {
+        c.max_hp = character.max_hp;
+        if let Ok(data) = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) {
+            c.notes = data
+                .get("notes")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            if let Some(block) = data.get("statBlock").filter(|v| v.is_object()) {
+                c.stat_block = Some(block.clone());
+            }
+        }
+    }
     if campaign.system == SystemId::V5 {
         c.willpower = Some(c.willpower.unwrap_or(4));
         c.max_willpower = Some(c.max_willpower.unwrap_or(4));
