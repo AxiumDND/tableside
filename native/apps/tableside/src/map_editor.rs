@@ -2320,7 +2320,10 @@ impl DmApp {
 
         if import {
             if let Some(file) = rfd::FileDialog::new()
-                .add_filter("Images", &["png", "jpg", "jpeg", "webp", "gif", "bmp"])
+                .add_filter(
+                    "Images",
+                    &["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg"],
+                )
                 .pick_file()
             {
                 let folder = self.campaign.as_ref().unwrap().folder.clone();

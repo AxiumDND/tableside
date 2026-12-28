@@ -8,6 +8,9 @@ use std::time::{Duration, Instant};
 use rodio::cpal::traits::{DeviceTrait, HostTrait};
 use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink, Source};
 
+#[path = "audio_decode.rs"]
+mod audio_decode;
+
 pub const FADE_SECS: f32 = 5.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -80,6 +83,11 @@ pub fn convert_audio(path: &Path) -> Result<PathBuf, String> {
         return Ok(out);
     }
     let partial = out.with_extension("partial.wav");
+    if audio_decode::decode_to_wav(path, &partial).is_ok() {
+        std::fs::rename(&partial, &out).map_err(|e| e.to_string())?;
+        return Ok(out);
+    }
+    let _ = std::fs::remove_file(&partial);
     let status = ffmpeg_command()
         .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
         .arg(path)
@@ -542,4 +550,24 @@ impl MixerEngine {
         }
         self.sfx.retain(|(_, v)| !v.finished());
     }
+}
+/// Prepare a local file preview without publishing anything to the table mixer.
+pub(crate) fn prepare_preview(path: &Path) -> Result<(PathBuf, Option<Duration>), String> {
+    let decoded = match open_decoder(path) {
+        Ok(decoder) => (path.to_path_buf(), decoder.total_duration()),
+        Err(error) => {
+            if !path.is_file() {
+                return Err(format!("Could not find {}.", display_name(path)));
+            }
+            let converted = convert_audio(path)
+                .map_err(|e| format!("Could not decode {}. {e} ({error})", display_name(path)))?;
+            let duration = open_decoder(&converted)?.total_duration();
+            (converted, duration)
+        }
+    };
+    Ok(decoded)
+}
+
+pub(crate) fn preview_source(path: &Path) -> Result<Box<dyn Source<Item = i16> + Send>, String> {
+    open_decoder(path)
 }

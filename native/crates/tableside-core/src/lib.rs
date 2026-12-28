@@ -14,6 +14,7 @@ pub mod dm_tools;
 pub mod files;
 pub mod fog;
 pub mod handout;
+pub mod images;
 pub mod layout;
 pub mod lookup;
 pub mod map;

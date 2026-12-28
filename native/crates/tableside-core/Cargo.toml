@@ -8,6 +8,8 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+image.workspace = true
+resvg = "0.51"
 base64.workspace = true
 chrono.workspace = true
 hex.workspace = true

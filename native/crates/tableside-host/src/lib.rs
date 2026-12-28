@@ -1281,7 +1281,7 @@ fn fog_revision(view: &tableside_core::player::PlayerMapView) -> String {
 }
 
 fn mask_picture(bytes: &[u8], fog: &tableside_core::fog::FogMask) -> Option<Vec<u8>> {
-    let mut image = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let mut image = tableside_core::images::decode(bytes).ok()?.to_rgba8();
     let (width, height) = image.dimensions();
     let size = fog.size();
     for (x, y, pixel) in image.enumerate_pixels_mut() {
@@ -1929,5 +1929,25 @@ mod tests {
         assert!(snapshot.pins.is_empty());
         assert!(snapshot.initiative.is_empty());
         host.stop().await;
+    }
+
+    #[test]
+    fn masks_fog_on_svg_images_sent_to_players() {
+        use tableside_core::fog::{create_fog, encode_fog, FogMask};
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160"><rect width="160" height="160" fill="#ffffff"/></svg>"##;
+        let mut cells = create_fog(8, 0);
+        for y in 0..8 {
+            for x in 4..8 {
+                cells[y * 8 + x] = 1;
+            }
+        }
+        let fog = FogMask::new(&encode_fog(&cells), 8);
+        let masked = mask_picture(svg, &fog).unwrap();
+        let image = image::load_from_memory(&masked).unwrap().to_rgba8();
+        assert_eq!(image.get_pixel(10, 10).0, [255, 255, 255, 255]);
+        assert_eq!(
+            image.get_pixel(image.width() - 10, 10).0,
+            [0, 0, 0, 255]
+        );
     }
 }

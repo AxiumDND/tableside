@@ -2,7 +2,10 @@ use super::*;
 
 #[path = "markdown_cards.rs"]
 mod cards;
+#[path = "markdown_inline.rs"]
+mod inline_edit;
 use crate::theme::{blood, line, moss, muted, raised};
+pub(super) use inline_edit::{InlineEditor, InlineSegment};
 
 #[derive(Debug, Clone, PartialEq)]
 enum Block {
@@ -18,6 +21,34 @@ enum Block {
         text: String,
     },
     Shop(usize),
+    /// Source position used only to build the inline editor.
+    At(usize),
+    Editable {
+        start: usize,
+        body: Vec<Block>,
+    },
+}
+
+thread_local! {
+    static TRACK_SOURCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn parse_for_editing(lines: &[SourceLine]) -> Vec<Block> {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            TRACK_SOURCE.with(|t| t.set(self.0));
+        }
+    }
+    let _reset = Reset(TRACK_SOURCE.with(|t| t.replace(true)));
+    parse_source(lines)
+}
+
+fn push_block(blocks: &mut Vec<Block>, start: usize, block: Block) {
+    if TRACK_SOURCE.with(|t| t.get()) {
+        blocks.push(Block::At(start));
+    }
+    blocks.push(block);
 }
 
 fn canonical(kind: &str) -> String {
@@ -212,7 +243,7 @@ fn parse_until(lines: &[SourceLine], index: &mut usize, closing: Option<&str>) -
 
         match line.shop {
             ShopMark::Start(shop) => {
-                blocks.push(Block::Shop(shop));
+                push_block(&mut blocks, start_index, Block::Shop(shop));
                 continue;
             }
             ShopMark::Skip => continue,
@@ -230,10 +261,14 @@ fn parse_until(lines: &[SourceLine], index: &mut usize, closing: Option<&str>) -
                 }
                 body.push(next.text.as_str());
             }
-            blocks.push(Block::Code {
+            push_block(
+                &mut blocks,
+                start_index,
+                Block::Code {
                 lang,
                 text: body.join("\n"),
-            });
+                },
+            );
             continue;
         }
 
@@ -262,16 +297,24 @@ fn parse_until(lines: &[SourceLine], index: &mut usize, closing: Option<&str>) -
                     body_quotes: line.quotes,
                     quoted: false,
                 });
-                blocks.push(Block::Callout {
+                push_block(
+                    &mut blocks,
+                    start_index,
+                    Block::Callout {
                     kind,
                     title,
                     body,
                     source,
-                });
+                    },
+                );
             } else {
                 // Keep the remaining note readable if a closing marker is missing.
                 if !title.is_empty() {
-                    blocks.push(Block::Line(format!("**{title}**")));
+                    push_block(
+                        &mut blocks,
+                        start_index,
+                        Block::Line(format!("**{title}**")),
+                    );
                 }
             }
             continue;
@@ -293,12 +336,16 @@ fn parse_until(lines: &[SourceLine], index: &mut usize, closing: Option<&str>) -
                     body_quotes: line.quotes + 1,
                     quoted: true,
                 });
-                blocks.push(Block::Callout {
+                push_block(
+                    &mut blocks,
+                    start_index,
+                    Block::Callout {
                     kind,
                     title,
                     body: parse_source(&body),
                     source,
-                });
+                    },
+                );
                 continue;
             }
             let mut body = vec![line.unquoted()];
@@ -310,16 +357,20 @@ fn parse_until(lines: &[SourceLine], index: &mut usize, closing: Option<&str>) -
                 body.push(next);
                 *index += 1;
             }
-            blocks.push(Block::Callout {
+            push_block(
+                &mut blocks,
+                start_index,
+                Block::Callout {
                 kind: "quote".into(),
                 title: String::new(),
                 body: parse_source(&body),
                 source: None,
-            });
+                },
+            );
             continue;
         }
 
-        blocks.push(Block::Line(line.text.clone()));
+        push_block(&mut blocks, start_index, Block::Line(line.text.clone()));
     }
     blocks
 }
@@ -638,7 +689,7 @@ impl Default for TextStyle {
     }
 }
 
-struct Renderer<'a> {
+struct Renderer<'a, 'b, 'c> {
     campaign: Option<&'a Campaign>,
     note_path: &'a str,
     textures: &'a mut TextureCache,
@@ -656,9 +707,10 @@ struct Renderer<'a> {
     currencies: std::cell::OnceCell<Vec<tableside_core::settings::Currency>>,
     links: HashMap<(bool, String), Option<tableside_core::wiki::Resolved>>,
     images: HashMap<String, Option<String>>,
+    inline: Option<&'b mut inline_edit::InlineEditor<'c>>,
 }
 
-impl Renderer<'_> {
+impl Renderer<'_, '_, '_> {
     fn rich(&mut self, ui: &mut egui::Ui, text: &str, style: TextStyle) {
         let spans = inline(text);
         ui.horizontal_wrapped(|ui| {
@@ -993,6 +1045,71 @@ impl Renderer<'_> {
         ui.add_space(8.0);
     }
 
+    fn links_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        title: &str,
+        source: Option<&tableside_core::note_cards::Callout>,
+    ) {
+        fn collect(blocks: &[Block], depth: usize, out: &mut Vec<(usize, String, usize)>) {
+            for block in blocks {
+                match block {
+                    Block::Callout {
+                        kind,
+                        title,
+                        body,
+                        source: Some(source),
+                    } => {
+                        if !matches!(kind.as_str(), "links" | "toc" | "contents") {
+                            let label = block_label(kind);
+                            let title = plain(title);
+                            let label = if title.trim().is_empty() {
+                                label
+                            } else {
+                                format!("{label} — {}", title.trim())
+                            };
+                            out.push((source.start, label, depth));
+                        }
+                        collect(body, depth + 1, out);
+                    }
+                    Block::Editable { body, .. } => collect(body, depth, out),
+                    _ => {}
+                }
+            }
+        }
+        let mut entries = Vec::new();
+        collect(&parse_source(&source_lines(self.source)), 0, &mut entries);
+        theme::card(line()).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    egui::RichText::new("LINKS")
+                        .family(theme::bold())
+                        .size(12.0)
+                        .color(gold()),
+                );
+                if !title.is_empty() {
+                    ui.label(egui::RichText::new(plain(title)).italics().color(muted()));
+                }
+            });
+            entries.retain(|(start, _, _)| source.is_none_or(|s| s.start != *start));
+            if entries.is_empty() {
+                ui.label(egui::RichText::new("No other blocks on this sheet yet.").color(muted()));
+            }
+            for (start, label, depth) in entries {
+                ui.horizontal(|ui| {
+                    ui.add_space(depth as f32 * 12.0);
+                    if ui.link(label).clicked() {
+                        let jump = egui::Id::unique(("note-block-jump", self.note_path));
+                        ui.data_mut(|d| d.insert_temp(jump, start));
+                        ui.ctx().request_repaint();
+                    }
+                });
+            }
+        });
+        ui.add_space(8.0);
+    }
+
     fn callout(
         &mut self,
         ui: &mut egui::Ui,
@@ -1009,6 +1126,21 @@ impl Renderer<'_> {
         let id = (self.note_path.to_string(), self.counter);
         if !title.is_empty() {
             self.scroll_to_heading(ui, title);
+        }
+        if let Some(source) = source {
+            let jump = egui::Id::unique(("note-block-jump", self.note_path));
+            if ui.data(|d| d.get_temp::<usize>(jump)) == Some(source.start) {
+                let rect = ui.available_rect_before_wrap();
+                ui.scroll_to_rect(
+                    Rect::from_min_size(rect.min, Vec2::new(rect.width(), 24.0)),
+                    Some(egui::Align::TOP),
+                );
+                ui.data_mut(|d| d.remove::<usize>(jump));
+            }
+        }
+        if matches!(kind, "links" | "toc" | "contents") {
+            self.links_card(ui, title, source);
+            return;
         }
         let accent = match kind {
             "gmonly" | "danger" => blood(),
@@ -1145,6 +1277,10 @@ impl Renderer<'_> {
                     source,
                 } => self.callout(ui, kind, title, body, source.as_ref()),
                 Block::Shop(index) => self.shop_card(ui, *index),
+                Block::At(_) => {}
+                Block::Editable { start, body } => {
+                    self.editable_block(ui, *start, body, italic);
+                }
                 Block::Code { lang, text } => {
                     if lang == "statblock" {
                         self.statblock(ui, text);
@@ -1311,6 +1447,52 @@ pub(super) fn draw_with(
     selected: &mut Option<String>,
     editable_lookup: Option<&[LookupRecord]>,
 ) -> DrawOutput {
+    draw_internal(
+        ui,
+        markdown,
+        campaign,
+        note_path,
+        textures,
+        selected,
+        editable_lookup,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_inline(
+    ui: &mut egui::Ui,
+    markdown: &str,
+    campaign: Option<&Campaign>,
+    note_path: &str,
+    textures: &mut TextureCache,
+    selected: &mut Option<String>,
+    editable_lookup: Option<&[LookupRecord]>,
+    inline: &mut InlineEditor<'_>,
+) -> DrawOutput {
+    draw_internal(
+        ui,
+        markdown,
+        campaign,
+        note_path,
+        textures,
+        selected,
+        editable_lookup,
+        Some(inline),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_internal<'a, 'b, 'c>(
+    ui: &mut egui::Ui,
+    markdown: &'a str,
+    campaign: Option<&'a Campaign>,
+    note_path: &'a str,
+    textures: &'a mut TextureCache,
+    selected: &'a mut Option<String>,
+    editable_lookup: Option<&'a [LookupRecord]>,
+    inline: Option<&'b mut InlineEditor<'c>>,
+) -> DrawOutput {
     let mut lines = source_lines(markdown);
     let mut shops = Vec::new();
     if let Some(c) = campaign {
@@ -1329,7 +1511,10 @@ pub(super) fn draw_with(
             }
         }
     }
-    let mut blocks = parse_source(&lines);
+    let mut blocks = match inline.as_deref() {
+        Some(inline) => inline_edit::prepare(&lines, inline),
+        None => parse_source(&lines),
+    };
     for (index, shop) in shops.iter().enumerate() {
         if shop.stock.is_none() {
             blocks.push(Block::Shop(index));
@@ -1380,6 +1565,7 @@ pub(super) fn draw_with(
         currencies: std::cell::OnceCell::new(),
         links,
         images,
+        inline,
     };
     ui.push_id(("note", note_path, editable), |ui| {
         renderer.blocks(ui, &blocks, false);

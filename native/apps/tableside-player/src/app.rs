@@ -201,7 +201,7 @@ impl PlayerApp {
             return Some(tex.clone());
         }
         let bytes = self.client.picture(url).ok()?;
-        let image = image::load_from_memory(&bytes).ok()?.to_rgba8();
+        let image = tableside_core::images::decode(&bytes).ok()?.to_rgba8();
         let size = [image.width() as usize, image.height() as usize];
         let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
         let tex = ctx.load_texture(url, color, Default::default());

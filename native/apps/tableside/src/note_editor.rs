@@ -17,7 +17,8 @@ pub(super) struct EditorState {
     redo: Vec<String>,
     last_edit: Option<std::time::Instant>,
     confirm_delete: bool,
-    initialized: bool,
+    scroll_to_selected: bool,
+    return_to_reading: bool,
     pub(super) popup_open: bool,
 }
 
@@ -1512,7 +1513,7 @@ impl EditorState {
 fn import_portrait(folder: &Path, note: &str, source: &Path) -> std::io::Result<String> {
     use std::io::Write;
     let bytes = fs::read(source)?;
-    image::load_from_memory(&bytes).map_err(std::io::Error::other)?;
+    tableside_core::images::decode(&bytes).map_err(std::io::Error::other)?;
     let parent = note.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
     let relative_dir = if parent.is_empty() {
         "Art".to_string()
@@ -1565,6 +1566,23 @@ fn import_portrait(folder: &Path, note: &str, source: &Path) -> std::io::Result<
     Err(std::io::Error::other("Too many images with the same name"))
 }
 
+#[cfg(test)]
+pub(super) fn test_inline_segments(text: &str) -> Vec<markdown::InlineSegment> {
+    inline_segments(&segments(text))
+}
+
+fn inline_segments(all: &[Segment]) -> Vec<markdown::InlineSegment> {
+    all.iter()
+        .map(|s| markdown::InlineSegment {
+            start: s.start,
+            end: s.end,
+            label: label(s),
+            prose: s.kind == Kind::Prose,
+            top_level: s.depth == 0,
+        })
+        .collect()
+}
+
 impl DmApp {
     pub(super) fn draw_note_editor(&mut self, ui: &mut egui::Ui) {
         if self.editor.path != self.open_path {
@@ -1585,7 +1603,7 @@ impl DmApp {
             }
         });
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.editor.mode, Mode::Blocks, "Blocks");
+            ui.selectable_value(&mut self.editor.mode, Mode::Blocks, "Inline");
             ui.selectable_value(&mut self.editor.mode, Mode::Source, "Markdown");
             ui.selectable_value(&mut self.editor.mode, Mode::Preview, "Preview");
             ui.separator();
@@ -1693,113 +1711,34 @@ impl DmApp {
         let mut action: Option<(usize, Action)> = None;
         let mut added: Option<String> = None;
         let mut import = false;
-        if !self.editor.initialized {
-            self.editor.initialized = true;
-            self.editor.selected = all
-                .iter()
-                .find(|s| {
-                    (matches!(s.kind, Kind::Callout | Kind::Quoted) && is_sheet(&s.name))
-                        || s.kind == Kind::Statblock
-                })
-                .or_else(|| all.first())
-                .map(|s| s.start);
-        }
+        let mut done = false;
         let selected_index = self
             .editor
             .selected
             .and_then(|start| all.iter().position(|s| s.start == start));
 
-        let compact = ui.available_width() < 600.0;
-        if compact {
-            ui.horizontal_wrapped(|ui| {
-                let current = selected_index
-                    .map(|i| {
-                        let s = &all[i];
-                        if s.title.is_empty() {
-                            label(s)
-                        } else {
-                            format!("{} · {}", label(s), s.title.replace('*', ""))
-                        }
-                    })
-                    .unwrap_or_else(|| "Select block".into());
-                ui.menu_button(format!("Block: {current}"), |ui| {
-                    egui::ScrollArea::vertical()
-                        .max_height(400.0)
-                        .show(ui, |ui| {
-                            for s in &all {
-                                let summary = block_summary(&self.note_text, s);
-                                let text = format!("{}{}", "  ".repeat(s.depth), summary);
-                                if ui
-                                    .selectable_label(self.editor.selected == Some(s.start), text)
-                                    .clicked()
-                                {
-                                    self.editor.selected = Some(s.start);
-                                    self.editor.last_edit = None;
-                                    self.editor.confirm_delete = false;
-                                    ui.close();
-                                }
-                            }
-                        });
-                });
-                added = insert_menu(ui, "Add block", false);
-            });
-            ui.separator();
-        }
-
-        ui.horizontal_top(|ui| {
-            if !compact {
-                let list_width = (ui.available_width() * 0.30).clamp(130.0, 230.0);
-                ui.allocate_ui_with_layout(
-                    Vec2::new(list_width, ui.available_height()),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        ui.set_width(list_width);
-                        egui::ScrollArea::vertical()
-                            .id_salt("editor-blocks")
-                            .max_height((ui.available_height() - 40.0).max(80.0))
-                            .show(ui, |ui| {
-                                for s in &all {
-                                    let summary = block_summary(&self.note_text, s);
-                                    ui.horizontal(|ui| {
-                                        ui.add_space(s.depth as f32 * 10.0);
-                                        if ui
-                                            .add(
-                                                egui::Button::selectable(
-                                                    self.editor.selected == Some(s.start),
-                                                    summary,
-                                                )
-                                                .truncate(),
-                                            )
-                                            .clicked()
-                                        {
-                                            self.editor.selected = Some(s.start);
-                                            self.editor.last_edit = None;
-                                            self.editor.confirm_delete = false;
-                                        }
-                                    });
-                                }
-                            });
-                        added = insert_menu(ui, "Add block", false);
-                    },
-                );
-                ui.separator();
-            }
-            ui.vertical(|ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt(("editor-content", self.editor.selected))
+        let path = self.open_path.clone().unwrap_or_default();
+        let mut follow = None;
+        let mut requested = None;
+        egui::ScrollArea::vertical()
+            .id_salt(("editor-inline", &path))
                     .show(ui, |ui| {
-                        let Some(index) = selected_index else {
-                            ui.label(
-                                egui::RichText::new(
-                                    "Select a block to edit it, or add a new block.",
-                                )
-                                .color(theme::muted()),
-                            );
+                let editor = &mut self.editor;
+                let note_text = self.note_text.as_str();
+                let campaign = &self.campaign;
+                let open_path = &self.open_path;
+                let scroll_to_selected = std::mem::take(&mut editor.scroll_to_selected);
+                let selected = editor.selected;
+                let mut edit = |ui: &mut egui::Ui, start: usize, textures: &mut TextureCache| {
+                    let Some(index) = all.iter().position(|s| s.start == start) else {
                             return;
                         };
                         let s = &all[index];
                         ui.horizontal_wrapped(|ui| {
                             theme::heading(ui, label(s), 18.0);
+                        if ui.small_button("Done").clicked() {
+                            done = true;
+                        }
                             if ui.small_button("Move up").clicked() {
                                 action = Some((index, Action::Move(-1)));
                             }
@@ -1809,19 +1748,19 @@ impl DmApp {
                             if ui.small_button("Duplicate").clicked() {
                                 action = Some((index, Action::Duplicate));
                             }
-                            if !self.editor.confirm_delete && ui.small_button("Delete").clicked() {
-                                self.editor.confirm_delete = true;
+                        if !editor.confirm_delete && ui.small_button("Delete").clicked() {
+                            editor.confirm_delete = true;
                             }
                         });
-                        if self.editor.confirm_delete {
+                    if editor.confirm_delete {
                             ui.horizontal_wrapped(|ui| {
                                 ui.colored_label(theme::blood(), "Delete this block?");
                                 if ui.small_button("Yes, delete").clicked() {
                                     action = Some((index, Action::Delete));
-                                    self.editor.confirm_delete = false;
+                                editor.confirm_delete = false;
                                 }
                                 if ui.small_button("Keep block").clicked() {
-                                    self.editor.confirm_delete = false;
+                                editor.confirm_delete = false;
                                 }
                             });
                         }
@@ -1838,15 +1777,13 @@ impl DmApp {
                                     "Optional",
                                     |v| v.trim().to_string(),
                                 ) {
-                                    action = Some((
-                                        index,
-                                        Action::Change(set_title(&self.note_text, s, &title)),
-                                    ));
+                                action =
+                                    Some((index, Action::Change(set_title(&note_text, s, &title))));
                                 }
                             });
                         }
 
-                        let mut content = body(&self.note_text, s);
+                    let mut content = body(&note_text, s);
                         let callout = matches!(s.kind, Kind::Callout | Kind::Quoted);
                         let sheet = callout && is_sheet(&s.name);
                         let treasure = callout
@@ -1858,7 +1795,7 @@ impl DmApp {
                                 let lines: Vec<String> =
                                     content.lines().map(str::to_string).collect();
                                 if let (Some(i), Some(campaign)) =
-                                    (portrait_index(&lines), self.campaign.as_ref())
+                                (portrait_index(&lines), campaign.as_ref())
                                 {
                                     let line = lines[i].trim();
                                     let name = if let Some(inner) =
@@ -1870,12 +1807,12 @@ impl DmApp {
                                             .map(|(_, n)| n.trim_end_matches(')'))
                                             .unwrap_or("")
                                     };
-                                    let path = self.open_path.as_deref().unwrap_or("");
+                                let path = open_path.as_deref().unwrap_or("");
                                     if let Some(rel) = resolve_map_image(campaign, path, name)
                                         .or_else(|| resolve_campaign_media(campaign, name))
                                     {
                                         if let Some(tex) =
-                                            self.textures.get(ui.ctx(), &campaign.folder.join(rel))
+                                        textures.get(ui.ctx(), &campaign.folder.join(rel))
                                         {
                                             let size = tex.resolution_vec2();
                                             let scale = (110.0 / size.x).min(110.0 / size.y);
@@ -1885,26 +1822,26 @@ impl DmApp {
                                 }
                                 if let Some(next) = sheet_editor(ui, &content, &images, &mut import)
                                 {
-                                    action = Some((
-                                        index,
-                                        Action::Change(set_body(&self.note_text, s, &next)),
-                                    ));
+                                action =
+                                    Some((index, Action::Change(set_body(&note_text, s, &next))));
                                 }
                             } else if treasure {
                                 if let Some(next) = treasure_editor(ui, &content) {
-                                    action = Some((
-                                        index,
-                                        Action::Change(set_body(&self.note_text, s, &next)),
-                                    ));
+                                action =
+                                    Some((index, Action::Change(set_body(&note_text, s, &next))));
                                 }
                             } else if s.kind == Kind::Statblock {
                                 if let Some(next) = statblock_editor(ui, &content) {
-                                    action = Some((
-                                        index,
-                                        Action::Change(set_body(&self.note_text, s, &next)),
-                                    ));
+                                action =
+                                    Some((index, Action::Change(set_body(&note_text, s, &next))));
                                 }
                             }
+
+                        let rows = if structured {
+                            6
+                        } else {
+                            content.lines().count().clamp(3, 16)
+                        };
 
                             let mut markdown_editor = |ui: &mut egui::Ui| {
                                 if ui
@@ -1912,14 +1849,14 @@ impl DmApp {
                                         egui::TextEdit::multiline(&mut content)
                                             .id_salt("block-markdown")
                                             .desired_width(f32::INFINITY)
-                                            .desired_rows(if structured { 6 } else { 16 })
+                                        .desired_rows(rows)
                                             .font(egui::TextStyle::Monospace),
                                     )
                                     .changed()
                                 {
                                     action = Some((
                                         index,
-                                        Action::Change(set_body(&self.note_text, s, &content)),
+                                    Action::Change(set_body(&note_text, s, &content)),
                                     ));
                                 }
                             };
@@ -1952,9 +1889,65 @@ impl DmApp {
                                 }
                             });
                         });
+                };
+                let mut inline = markdown::InlineEditor {
+                    segments: inline_segments(&all),
+                    selected,
+                    reading: false,
+                    requested: None,
+                    seen: Default::default(),
+                    scroll_to_selected,
+                    edit: Some(&mut edit),
+                };
+                let output = markdown::draw_inline(
+                    ui,
+                    note_text,
+                    campaign.as_ref(),
+                    &path,
+                    &mut self.textures,
+                    &mut self.selected_image,
+                    None,
+                    &mut inline,
+                );
+                follow = output.follow;
+
+                // Keep content hidden by the renderer, such as front matter, editable.
+                for segment in all.iter().filter(|s| s.depth == 0) {
+                    if inline.seen.contains(&segment.start) {
+                        continue;
+                    }
+                    ui.push_id(("unrendered-block", segment.start), |ui| {
+                        if selected == Some(segment.start) {
+                            if let Some(edit) = inline.edit.as_mut() {
+                                edit(ui, segment.start, &mut self.textures);
+                            }
+                        } else if ui
+                            .small_button(format!("Edit {}", block_summary(note_text, segment)))
+                            .clicked()
+                        {
+                            inline.requested = Some(segment.start);
+                        }
                     });
+                }
+                requested = inline.requested;
+                inline.edit = None;
+                if self.note_text.trim().is_empty() {
+                    ui.label(egui::RichText::new("This note is empty.").color(theme::muted()));
+                }
+                ui.add_space(8.0);
+                added = insert_menu(ui, "Add block", false);
             });
-        });
+        if done {
+            self.editor.selected = None;
+            self.editor.confirm_delete = false;
+            self.editor.last_edit = None;
+        }
+        if let Some(start) = requested {
+            self.editor.selected = Some(start);
+            self.editor.confirm_delete = false;
+            self.editor.last_edit = None;
+            ui.ctx().request_repaint();
+        }
 
         if import {
             if let (Some(index), Some(campaign), Some(path)) = (
@@ -1963,7 +1956,10 @@ impl DmApp {
                 self.open_path.as_deref(),
             ) {
                 if let Some(source) = rfd::FileDialog::new()
-                    .add_filter("Images", &["png", "jpg", "jpeg", "webp", "gif", "bmp"])
+                    .add_filter(
+                        "Images",
+                        &["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg"],
+                    )
                     .pick_file()
                 {
                     match import_portrait(&campaign.folder, path, &source) {
@@ -1999,7 +1995,57 @@ impl DmApp {
                 self.note_dirty = true;
             }
             self.editor.selected = selected;
+            if !coalesce && self.editor.selected.is_some() {
+                self.editor.scroll_to_selected = true;
         }
+        }
+        if done && self.editor.return_to_reading {
+            if self.note_dirty {
+                self.save_note();
+            } else {
+                self.editing = false;
+                self.editor = EditorState::default();
+            }
+        }
+        if let Some(target) = follow {
+            self.open_file(&target);
+        }
+    }
+
+    pub(super) fn draw_readable_note(&mut self, ui: &mut egui::Ui, path: &str) -> Option<String> {
+        let all = segments(&self.note_text);
+        let mut inline = markdown::InlineEditor {
+            segments: inline_segments(&all),
+            selected: None,
+            reading: true,
+            requested: None,
+            seen: Default::default(),
+            scroll_to_selected: false,
+            edit: None,
+        };
+        let output = markdown::draw_inline(
+            ui,
+            &self.note_text,
+            self.campaign.as_ref(),
+            path,
+            &mut self.textures,
+            &mut self.selected_image,
+            Some(&self.lookup),
+            &mut inline,
+        );
+        let requested = inline.requested;
+        self.apply_note_output(path, output.change, output.load_lookup, ui.ctx());
+        if let Some(start) = requested {
+            self.editor = EditorState {
+                path: self.open_path.clone(),
+                selected: Some(start),
+                return_to_reading: true,
+                ..Default::default()
+            };
+            self.editing = true;
+            ui.ctx().request_repaint();
+        }
+        output.follow
     }
 }
 

@@ -77,7 +77,7 @@ pub(super) struct ConsoleState {
     last_layout: Option<(bool, bool, String)>,
     last_mode: Option<bool>,
     pub(super) art_textures: HashMap<PathBuf, Option<egui::TextureHandle>>,
-    classic_style: Option<Arc<egui::Style>>,
+    pub(super) classic_style: Option<Arc<egui::Style>>,
 }
 
 impl Default for ConsoleState {
@@ -1088,14 +1088,17 @@ impl DmApp {
                     "Add files to campaign"
                 });
                 if art {
-                    dialog =
-                        dialog.add_filter("Images", &["png", "jpg", "jpeg", "webp", "gif", "bmp"]);
+                    dialog = dialog.add_filter(
+                        "Images",
+                        &["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg"],
+                    );
                 } else {
                     dialog = dialog.add_filter(
                         "Notes, art, and audio",
                         &[
-                            "md", "markdown", "txt", "png", "jpg", "jpeg", "webp", "gif", "pdf",
-                            "mp3", "ogg", "wav", "m4a", "flac", "webm", "aac", "mp4", "mov", "m4v",
+                            "md", "markdown", "txt", "png", "jpg", "jpeg", "webp", "gif", "svg",
+                            "pdf", "mp3", "ogg", "wav", "m4a", "flac", "webm", "aac", "mp4", "mov",
+                            "m4v",
                         ],
                     );
                 }
@@ -1350,7 +1353,10 @@ impl DmApp {
                             });
                         if ui.button("Load image…").clicked() {
                             if let Some(path) = rfd::FileDialog::new()
-                                .add_filter("Images", &["png", "jpg", "jpeg", "webp", "gif", "bmp"])
+                                .add_filter(
+                                    "Images",
+                                    &["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg"],
+                                )
                                 .pick_file()
                             {
                                 *art = ArtChoice::Import(path);
@@ -1576,7 +1582,7 @@ impl DmApp {
         if self.console.art_textures.len() > 300 {
             self.console.art_textures.clear();
         }
-        let texture = image::open(path).ok().map(|img| {
+        let texture = tableside_core::images::open(path).ok().map(|img| {
             let img = img.thumbnail(max, max).to_rgba8();
             let color = egui::ColorImage::from_rgba_unmultiplied(
                 [img.width() as usize, img.height() as usize],

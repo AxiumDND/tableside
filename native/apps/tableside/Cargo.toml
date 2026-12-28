@@ -12,6 +12,9 @@ name = "Tableside"
 path = "src/main.rs"
 
 [dependencies]
+symphonia = { version = "0.6", default-features = false, features = ["all", "opt-simd"] }
+rusty-opus = "1.2"
+hayro = "0.10"
 anyhow.workspace = true
 base64.workspace = true
 dirs.workspace = true

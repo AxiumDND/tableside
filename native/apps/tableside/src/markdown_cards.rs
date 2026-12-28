@@ -152,7 +152,7 @@ fn dash(value: &str) -> &str {
     }
 }
 
-impl Renderer<'_> {
+impl Renderer<'_, '_, '_> {
     pub(super) fn scroll_to_heading(&mut self, ui: &mut egui::Ui, title: &str) {
         let Some(pending) = ui.data(|d| d.get_temp::<PendingHeading>(pending_id())) else {
             return;
@@ -817,7 +817,9 @@ impl Renderer<'_> {
                             extra.push(block.clone());
                         }
                     }
-                    Block::Callout { .. } | Block::Shop(_) => extra.push(block.clone()),
+                    Block::Callout { .. } | Block::Shop(_) | Block::Editable { .. } => {
+                        extra.push(block.clone())
+                    }
                     _ => {}
                 }
             }
@@ -1039,30 +1041,22 @@ impl Renderer<'_> {
 }
 
 impl DmApp {
-    pub(in crate::app) fn draw_interactive_note(
+    pub(in crate::app) fn apply_note_output(
         &mut self,
-        ui: &mut egui::Ui,
         path: &str,
-    ) -> Option<String> {
-        let output = draw_interactive(
-            ui,
-            &self.note_text,
-            self.campaign.as_ref(),
-            path,
-            &mut self.textures,
-            &mut self.selected_image,
-            &self.lookup,
-        );
-        if output.load_lookup {
+        change: Option<Change>,
+        load_lookup: bool,
+        ctx: &egui::Context,
+    ) {
+        if load_lookup {
             if let Some(system) = self.campaign.as_ref().map(|c| c.system) {
                 self.ensure_card_lookup(system);
             }
         }
-        if let Some(change) = output.change {
+        if let Some(change) = change {
             self.persist_card_change(path, change);
-            ui.ctx().request_repaint();
+            ctx.request_repaint();
         }
-        output.follow
     }
 
     fn persist_card_change(&mut self, path: &str, change: Change) {
@@ -1120,25 +1114,4 @@ impl DmApp {
             }
         }
     }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_interactive(
-    ui: &mut egui::Ui,
-    markdown: &str,
-    campaign: Option<&Campaign>,
-    path: &str,
-    textures: &mut TextureCache,
-    selected: &mut Option<String>,
-    lookup: &[LookupRecord],
-) -> DrawOutput {
-    draw_with(
-        ui,
-        markdown,
-        campaign,
-        path,
-        textures,
-        selected,
-        Some(lookup),
-    )
 }

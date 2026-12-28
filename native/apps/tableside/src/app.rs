@@ -72,7 +72,7 @@ pub struct TextureCache {
 }
 
 impl TextureCache {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             inner: HashMap::new(),
         }
@@ -83,7 +83,7 @@ impl TextureCache {
             return Some(tex.clone());
         }
         let bytes = fs::read(path).ok()?;
-        let image = image::load_from_memory(&bytes).ok()?.to_rgba8();
+        let image = tableside_core::images::decode(&bytes).ok()?.to_rgba8();
         let size = [image.width() as usize, image.height() as usize];
         let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
         let tex = ctx.load_texture(path.to_string_lossy(), color, Default::default());
@@ -156,6 +156,7 @@ pub struct DmApp {
     file_sync: file_sync::FileSync,
     dm_tools: dm_tools::ToolsState,
     quick: quick_links::QuickState,
+    file_preview: file_preview::FilePreview,
 }
 
 impl DmApp {
@@ -240,6 +241,7 @@ impl DmApp {
             file_sync: file_sync::FileSync::default(),
             dm_tools: dm_tools::ToolsState::default(),
             quick: quick_links::QuickState::default(),
+            file_preview: file_preview::FilePreview::default(),
         };
         app.restore_or_open_sample();
         app.tick_file_sync(&cc.egui_ctx);
@@ -912,6 +914,7 @@ impl eframe::App for DmApp {
         self.tick_file_sync(ctx);
         self.poll_updates();
         self.tick_display();
+        self.sync_file_preview();
         self.sync_quick_calendar(ctx);
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
     }
@@ -999,7 +1002,11 @@ impl eframe::App for DmApp {
                     ui.image((icon.id(), Vec2::splat(28.0)));
                 }
                 theme::heading(ui, APP_NAME, 23.0);
-                ui.label(egui::RichText::new(format!("v{APP_VERSION}")).small().color(theme::muted()));
+                    ui.label(
+                        egui::RichText::new(format!("v{APP_VERSION}"))
+                            .small()
+                            .color(theme::muted()),
+                    );
                 ui.separator();
                 if ui
                     .selectable_label(self.mode == TableMode::Table, "Table mode")
@@ -1023,7 +1030,11 @@ impl eframe::App for DmApp {
                     .unwrap_or_else(|| "No campaign".into());
                 ui.label(egui::RichText::new(campaign_name).family(theme::bold()));
                 self.draw_campaign_menu(ui);
-                if ui.selectable_label(self.show_right && self.right == RightPanel::Settings, "Settings")
+                    if ui
+                        .selectable_label(
+                            self.show_right && self.right == RightPanel::Settings,
+                            "Settings",
+                        )
                     .on_hover_text("Help & settings (Ctrl+,)")
                     .clicked()
                 {
@@ -1155,7 +1166,11 @@ impl eframe::App for DmApp {
                         "Campaign open." | "Opened the last campaign from this PC."
                     )
             {
-                ui.label(egui::RichText::new(&self.status).small().color(theme::muted()));
+                    ui.label(
+                        egui::RichText::new(&self.status)
+                            .small()
+                            .color(theme::muted()),
+                    );
             }
         });
         self.draw_quick_links(ui);
@@ -1178,29 +1193,29 @@ if self.show_left {
                         if ui.small_button("Hide").on_hover_text("Hide player preview").clicked() {
                             self.set_pref("showPlayerPreview", serde_json::json!(false));
                         }
+                        if ui.small_button("Clear").on_hover_text("Clear the player screen").clicked() {
+                            self.clear_display();
+                        }
                     });
+                let width = ui.available_width();
                 let (preview, _) = ui.allocate_exact_size(
-                    Vec2::new(ui.available_width(), 140.0),
+                    Vec2::new(width, width * 9.0 / 16.0),
                     Sense::hover(),
                 );
                 let state = self.player.lock().clone();
                 let folder = self.campaign.as_ref().map(|c| c.folder.clone());
-                let painter = ui.painter().with_clip_rect(preview);
-                painter.rect_filled(preview, 4.0, Color32::BLACK);
-                    if let (Some(folder), Some(src)) =
-                        (folder.as_deref(), state.image_src.as_deref())
-                    {
-                    if let Some(rel) = tableside_core::paths::parse_tabledm_file(src) {
-                        if let Some(tex) = self.textures.get(ui.ctx(), &folder.join(rel)) {
-                            painter.image(
-                                tex.id(),
-                                preview.shrink(4.0),
-                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                Color32::WHITE,
-                            );
-                        }
-                    }
-                }
+                ui.painter()
+                    .with_clip_rect(preview.intersect(ui.clip_rect()))
+                    .rect_filled(preview, 0.0, Color32::BLACK);
+                crate::tv::draw_preview(
+                    ui,
+                    preview,
+                    &state,
+                    folder.as_deref(),
+                    &mut self.textures,
+                    &mut self.video,
+                    self.console.classic_style.clone(),
+                );
                 let caption = if let Some(legend) = &state.legend {
                     legend.title.clone()
                 } else if let Some(crawl) = &state.crawl {
@@ -1226,13 +1241,13 @@ if self.show_left {
                 } else {
                     state.campaign_title.clone()
                 };
-                painter.text(
-                    preview.center(),
-                    egui::Align2::CENTER_CENTER,
-                    caption,
-                    egui::FontId::proportional(16.0),
-                    theme::TV_GOLD,
-                );
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(&caption).small().color(theme::muted()),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(&caption);
                 ui.horizontal_wrapped(|ui| {
                     if ui
                         .button(if self.show_tv {
@@ -1366,7 +1381,12 @@ if self.show_right {
                     if ui.button("Cancel").clicked() {
                         self.discard_and_reopen(&path);
                     }
-                } else if ui.button("Edit").clicked() {
+                } else if is_note_ext(
+                    &Path::new(&path)
+                        .extension()
+                        .map(|e| format!(".{}", e.to_string_lossy()))
+                        .unwrap_or_default(),
+                ) && ui.button("Edit").clicked() {
                     self.editor = note_editor::EditorState::default();
                     self.editing = true;
                 }
@@ -1442,6 +1462,10 @@ if self.show_right {
             if self.open_path.is_none() {
                 return;
             }
+            if file_preview::supports(&path) {
+                self.draw_file_preview(ui, &path);
+                return;
+            }
             if self.map_data.is_some() && !self.editing {
                 self.draw_map_editor(ui);
                 return;
@@ -1471,7 +1495,13 @@ if self.show_right {
                     return;
                 }
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new(format!("Selected image: {}", display_file_name(&image))).color(theme::muted()));
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Selected image: {}",
+                                display_file_name(&image)
+                            ))
+                            .color(theme::muted()),
+                        );
                     if ui.button("Show to players").clicked() {
                         self.show_to_players();
                     }
@@ -1498,7 +1528,7 @@ if self.show_right {
                     egui::ScrollArea::vertical()
                         .id_salt(("reading", &path))
                         .show(ui, |ui| {
-                    follow = self.draw_interactive_note(ui, &path);
+                    follow = self.draw_readable_note(ui, &path);
                 });
                 if let Some(target) = follow {
                     self.open_file(&target);
@@ -1668,3 +1698,5 @@ pub(crate) mod display;
 
 #[path = "quick_links.rs"]
 mod quick_links;
+#[path = "file_preview.rs"]
+mod file_preview;

@@ -79,6 +79,87 @@ fn draw_picture(
     }
 }
 
+fn preview_id() -> egui::Id {
+    egui::Id::unique("tableside-dm-preview-layer")
+}
+
+fn preview_layer(ctx: &egui::Context) -> Option<egui::LayerId> {
+    ctx.data(|d| d.get_temp::<Option<egui::LayerId>>(preview_id()))
+        .flatten()
+}
+
+fn scene_id(ui: &egui::Ui, name: &str) -> egui::Id {
+    if preview_layer(ui.ctx()).is_some() {
+        egui::Id::unique(("tableside-dm-preview", name))
+    } else {
+        egui::Id::unique((ui.ctx().viewport_id().0, name))
+    }
+}
+
+/// Render the same scene as the local TV on a virtual stage, then scale it into the DM console.
+pub fn draw_preview(
+    ui: &mut egui::Ui,
+    preview: Rect,
+    player: &PlayerState,
+    campaign_folder: Option<&std::path::Path>,
+    textures: &mut TextureCache,
+    video_player: &mut VideoPlayer,
+    style: Option<std::sync::Arc<egui::Style>>,
+) {
+    if !preview.is_positive() || !preview.intersects(ui.clip_rect()) {
+        return;
+    }
+    let stage = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0));
+    let scale = (preview.width() / stage.width()).min(preview.height() / stage.height());
+    let target = Rect::from_center_size(preview.center(), stage.size() * scale);
+    let transform = egui::emath::TSTransform {
+        scaling: scale,
+        translation: target.min.to_vec2(),
+    };
+    let ctx = ui.ctx().clone();
+    let layer = ui.layer_id();
+    let start = ctx.graphics(|g| g.get(layer).map(|l| l.next_idx()));
+    let start = start.unwrap_or_else(|| ctx.graphics_mut(|g| g.entry(layer).next_idx()));
+    let mut builder = egui::UiBuilder::new()
+        .id_salt("tableside-dm-preview")
+        .max_rect(stage)
+        .layout(egui::Layout::top_down(egui::Align::Min));
+    if let Some(style) = style {
+        builder = builder.style(style);
+    }
+    let mut virtual_ui = ui.new_child(builder);
+    virtual_ui.set_clip_rect(stage);
+    ctx.data_mut(|d| d.insert_temp(preview_id(), Some(layer)));
+    draw_tv(
+        &mut virtual_ui,
+        player,
+        campaign_folder,
+        textures,
+        video_player,
+    );
+    ctx.data_mut(|d| d.remove::<Option<egui::LayerId>>(preview_id()));
+    let clip = target.intersect(ui.clip_rect());
+    ctx.graphics_mut(|g| {
+        let list = g.entry(layer);
+        let end = list.next_idx();
+        list.transform_range(start, end, transform);
+        let shapes: Vec<_> = list
+            .all_entries()
+            .skip(start.0)
+            .take(end.0 - start.0)
+            .cloned()
+            .collect();
+        for (offset, mut shape) in shapes.into_iter().enumerate() {
+            shape.clip_rect = shape.clip_rect.intersect(clip);
+            list.set(
+                egui::layers::ShapeIdx(start.0 + offset),
+                shape.clip_rect,
+                shape.shape,
+            );
+        }
+    });
+}
+
 pub fn draw_tv(
     ui: &mut egui::Ui,
     player: &PlayerState,
@@ -102,7 +183,7 @@ pub fn draw_tv(
 
     if scene_open {
         // Returning from a full-screen scene starts with the current picture.
-        let id = egui::Id::unique((ui.ctx().viewport_id().0, "tableside-tv-transition"));
+        let id = scene_id(ui, "tableside-tv-transition");
         ui.ctx().data_mut(|d| {
             d.insert_temp(
                 id,
@@ -144,7 +225,7 @@ pub fn draw_tv(
     } else if let Some(doom) = &player.box_of_doom {
         draw_box(ui, doom);
     } else {
-        let id = egui::Id::unique((ui.ctx().viewport_id().0, "tableside-tv-transition"));
+        let id = scene_id(ui, "tableside-tv-transition");
         let mut transition = ui
             .ctx()
             .data(|d| d.get_temp::<Transition>(id))
@@ -240,7 +321,11 @@ pub fn draw_tv(
         draw_hourglass(ui, glass);
     }
     if let Some(mark) = player.calendar_mark {
+        if preview_layer(ui.ctx()).is_some() {
+            crate::calendar_light::draw_on_layer(ui.ctx(), rect, mark, ui.layer_id());
+        } else {
         crate::calendar_light::draw(ui.ctx(), rect, mark);
+        }
     }
 }
 
@@ -680,7 +765,7 @@ fn draw_gallery(
     let Some(slide) = gallery.slides.get(gallery.index) else {
         return;
     };
-    let id = egui::Id::unique((ui.ctx().viewport_id().0, "tableside-gallery-slide"));
+    let id = scene_id(ui, "tableside-gallery-slide");
     let now = now_ms();
     let (previous, changed) = ui
         .ctx()
@@ -1251,4 +1336,77 @@ fn fit(bounds: Rect, size: Vec2) -> Rect {
     }
     let scale = (bounds.width() / size.x).min(bounds.height() / size.y);
     Rect::from_center_size(bounds.center(), size * scale)
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    fn texts(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>) {
+        match shape {
+            egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.pos)),
+            egui::Shape::Vec(v) => {
+                for s in v {
+                    texts(s, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn preview_draws_scaled_scenes_and_overlays_inside_its_bounds() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        let mut textures = TextureCache::new();
+        let mut video = VideoPlayer::new();
+        let preview = Rect::from_min_size(Pos2::new(20.0, 40.0), Vec2::new(320.0, 180.0));
+        let mut player = PlayerState::default();
+        player.box_of_doom = Some(tableside_core::player::PlayerBoxOfDoom {
+            dc: 15,
+            modifier: 0,
+            d20: Some(18),
+            total: Some(18),
+            success: Some(true),
+            label: "Box of Doom".into(),
+            started_at: now_ms(),
+        });
+        player.calendar_mark = Some(tableside_core::calendar::PlayerCalendarMark::Night);
+
+        for hourglass in [false, true] {
+            if hourglass {
+                player.hourglass = Some(tableside_core::player::PlayerHourglass {
+                    duration_ms: 60_000,
+                    remaining_ms: 60_000,
+                    running: true,
+                });
+            }
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 800.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    draw_preview(ui, preview, &player, None, &mut textures, &mut video, None);
+                },
+            );
+            let mut found = Vec::new();
+            for clipped in &output.shapes {
+                texts(&clipped.shape, &mut found);
+                assert!(
+                    preview.expand(0.1).contains_rect(clipped.clip_rect),
+                    "clip {:?} outside preview {:?}",
+                    clipped.clip_rect,
+                    preview
+                );
+            }
+            output.textures_delta.clear();
+            assert!(found.iter().any(|(t, _)| t == "NIGHT"), "{found:?}");
+            let expected = if hourglass { "01:00" } else { "Box of Doom" };
+            assert!(found.iter().any(|(t, _)| t == expected), "{found:?}");
+            for (text, pos) in &found {
+                assert!(preview.contains(*pos), "{text} at {pos:?}");
+            }
+        }
+    }
 }
