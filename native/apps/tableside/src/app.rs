@@ -1420,35 +1420,11 @@ if self.show_right {
             .frame(theme::panel(theme::bg(), 18))
             .show(ui, |ui| {
                 self.draw_digital_rain(ui);
-                if self.show_web {
-                ui.horizontal(|ui| {
-                    ui.label("DM web sheet");
-                    self.draw_web_sheet_toolbar(ui);
-                    if ui.button("Beyond").clicked() {
-                        self.web.go(tableside_core::beyond::BEYOND_HOME);
-                    }
-                    if let Some(error) = &self.web.error {
-                        ui.colored_label(Color32::LIGHT_RED, error);
-                    }
-                });
                 if !self.show_web {
                     self.web.place(None, 1.0);
-                    ctx.request_repaint();
-                    return;
                 }
-                self.web.ensure(frame, false);
-                let rect = ui.available_rect_before_wrap();
-                    ui.add(
-                        egui::EmbeddedView::new(egui::Id::new("dm-web"))
-                            .above()
-                            .size(rect.size()),
-                    );
-                self.web.place(Some(rect), ctx.pixels_per_point());
-                return;
-            } else {
-                self.web.place(None, 1.0);
-            }
             let Some(path) = self.open_path.clone() else {
+                self.web.place(None, 1.0);
                 ui.centered_and_justified(|ui| {
                     ui.label("Open a note from the file tree.");
                 });
@@ -1475,6 +1451,7 @@ if self.show_right {
                 ) && ui.button("Edit").clicked() {
                     self.editor = note_editor::EditorState::default();
                     self.editing = true;
+                    self.show_web = false;
                 }
                 let crawls = tableside_core::crawl::extract_crawls(&self.note_text);
                 if crawls.len() == 1 {
@@ -1567,6 +1544,32 @@ if self.show_right {
                 });
             });
             ui.separator();
+            if self.show_web {
+                ui.horizontal(|ui| {
+                    ui.label("DM web sheet");
+                    self.draw_web_sheet_toolbar(ui);
+                    if ui.button("Beyond").clicked() {
+                        self.web.go(tableside_core::beyond::BEYOND_HOME);
+                    }
+                    if let Some(error) = &self.web.error {
+                        ui.colored_label(Color32::LIGHT_RED, error);
+                    }
+                });
+                if !self.show_web {
+                    self.web.place(None, 1.0);
+                    ctx.request_repaint();
+                    return;
+                }
+                self.web.ensure(frame, false);
+                let rect = ui.available_rect_before_wrap();
+                    ui.add(
+                        egui::EmbeddedView::new(egui::Id::new("dm-web"))
+                            .above()
+                            .size(rect.size()),
+                    );
+                self.web.place(Some(rect), ctx.pixels_per_point());
+                return;
+            }
             // Saving may have renamed the note to match its title.
             let path = self.open_path.clone().unwrap_or(path);
             self.draw_heading_list(ui, &path);

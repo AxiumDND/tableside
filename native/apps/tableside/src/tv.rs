@@ -564,7 +564,7 @@ fn draw_map(
             ui.painter().text(
                 center,
                 egui::Align2::CENTER_CENTER,
-                token.label.chars().next().unwrap_or('?').to_string(),
+                tableside_core::map::token_initials(&token.label),
                 egui::FontId::proportional((radius * 0.9).max(12.0)),
                 Color32::WHITE,
             );
@@ -1570,10 +1570,11 @@ mod tests {
         let found = texts(&output);
         output.textures_delta.clear();
         let _ = std::fs::remove_dir_all(&folder);
-        assert!(!found.iter().any(|t| t == "B"));
+        assert!(!found.iter().any(|t| t == "B" || t == "BR"));
         assert!(found.iter().any(|t| t == "Bren"));
-        assert!(found.iter().any(|t| t == "L"));
-        assert!(found.iter().any(|t| t == "M"));
+        assert!(found.iter().any(|t| t == "LI"));
+        assert!(found.iter().any(|t| t == "MA"));
+        assert!(!found.iter().any(|t| t == "L" || t == "M"));
     }
 
     #[test]

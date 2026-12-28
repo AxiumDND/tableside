@@ -981,7 +981,7 @@ impl PlayerApp {
                     ui.painter().text(
                         center,
                         egui::Align2::CENTER_CENTER,
-                        token.label.chars().next().unwrap_or('?'),
+                        tableside_core::map::token_initials(&token.label),
                         egui::FontId::proportional(14.0),
                         Color32::WHITE,
                     );

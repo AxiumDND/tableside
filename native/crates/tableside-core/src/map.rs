@@ -888,6 +888,41 @@ pub fn creature_space_from_markdown(markdown: &str) -> CreatureSpace {
     CreatureSpace::parse(block.get("size").and_then(|v| v.as_str()).unwrap_or(""))
 }
 
+/// Two initials for a token that has no portrait, matching Electron.
+pub fn token_initials(label: &str) -> String {
+    let parts: Vec<&str> = label
+        .split_whitespace()
+        .filter(|part| !part.is_empty())
+        .collect();
+    if parts.len() >= 2 {
+        let initials: String = parts[..2]
+            .iter()
+            .filter_map(|part| part.chars().next())
+            .flat_map(char::to_uppercase)
+            .collect();
+        if initials.is_empty() {
+            "?".into()
+        } else {
+            initials
+        }
+    } else {
+        let compact: String = parts
+            .first()
+            .copied()
+            .unwrap_or("")
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .take(2)
+            .flat_map(char::to_uppercase)
+            .collect();
+        if compact.is_empty() {
+            "?".into()
+        } else {
+            compact
+        }
+    }
+}
+
 /// Resolve a token's explicit image or the portrait belonging to its sheet.
 pub fn token_portrait(
     campaign: &crate::campaign::Campaign,
@@ -1040,5 +1075,13 @@ pinsLocked: false
         });
         let saved = replace_map_fence(SAMPLE, &data);
         assert_eq!(extract_map_note(&saved).unwrap().tokens[0].label, "$5");
+    }
+
+    #[test]
+    fn token_initials_use_two_letters() {
+        assert_eq!(token_initials("Bren Oak"), "BO");
+        assert_eq!(token_initials("Lira"), "LI");
+        assert_eq!(token_initials("$5"), "5");
+        assert_eq!(token_initials("  "), "?");
     }
 }

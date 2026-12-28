@@ -940,17 +940,47 @@ async fn forbidden_player_action(State(handle): State<HostHandle>, headers: Head
     )
 }
 
-async fn download_page() -> Html<String> {
-    Html(download_html(None))
+async fn download_page(State(handle): State<HostHandle>, headers: HeaderMap) -> Html<String> {
+    Html(download_html(&handle, &headers, None))
 }
 
-async fn download_page_code(AxumPath(code): AxumPath<String>) -> Html<String> {
-    Html(download_html(Some(&code)))
+async fn download_page_code(
+    State(handle): State<HostHandle>,
+    headers: HeaderMap,
+    AxumPath(code): AxumPath<String>,
+) -> Html<String> {
+    Html(download_html(&handle, &headers, Some(&code)))
 }
 
-fn download_html(code: Option<&str>) -> String {
+fn html_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn download_table_link(handle: &HostHandle, headers: &HeaderMap, code: &str) -> String {
+    if let Some(host) = headers.get(header::HOST).and_then(|value| value.to_str().ok()) {
+        let host = host.trim();
+        if !host.is_empty() && !host.contains(['/', '\\', ' ', '<', '>']) {
+            return format!("https://{host}/t/{code}");
+        }
+    }
+    let inner = handle.inner.lock();
+    if inner.file.table_code == code {
+        table_link(&inner)
+    } else {
+        format_table_link("127.0.0.1", inner.port, code)
+    }
+}
+
+fn download_html(handle: &HostHandle, headers: &HeaderMap, code: Option<&str>) -> String {
     let link = code
-        .map(|code| format!("Paste this table link into Tableside Player: <code>/t/{code}</code>"))
+        .map(|code| {
+            let table = html_escape(&download_table_link(handle, headers, code));
+            format!("Paste this table link into Tableside Player: <code>{table}</code>")
+        })
         .unwrap_or_else(|| {
             "Ask the DM for the table link, then paste it into Tableside Player.".into()
         });
@@ -2102,6 +2132,8 @@ mod tests {
         )));
         assert!(page.contains("_x86_64.AppImage"));
         assert!(page.contains("_amd64.deb"));
+        assert!(page.contains(&format!("{origin}/t/{code}")));
+        assert!(!page.contains(&format!("<code>/t/{code}</code>")));
         assert!(!page.contains("<form"));
         assert!(!page.contains("<script"));
         host.stop().await;
