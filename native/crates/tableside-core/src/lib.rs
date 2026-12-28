@@ -5,6 +5,7 @@ pub mod audio;
 pub mod beyond;
 pub mod campaign;
 pub mod combat;
+pub mod combat_sheet;
 pub mod crawl;
 pub mod dice;
 pub mod fog;
