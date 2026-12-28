@@ -1522,7 +1522,7 @@ impl EditorState {
     }
 }
 
-fn import_portrait(folder: &Path, note: &str, source: &Path) -> std::io::Result<String> {
+pub(in crate::app) fn import_portrait(folder: &Path, note: &str, source: &Path) -> std::io::Result<String> {
     use std::io::Write;
     let bytes = fs::read(source)?;
     tableside_core::images::decode(&bytes).map_err(std::io::Error::other)?;
@@ -2144,7 +2144,75 @@ impl DmApp {
         }
     }
 
+    fn draw_start_here_look(&mut self, ui: &mut egui::Ui) {
+        theme::card(theme::line()).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(egui::RichText::new("Campaign look").family(theme::bold()).color(theme::gold()));
+            ui.label(
+                egui::RichText::new(
+                    "Saved in this folder and remembered when you open it. The player TV stays black. Treasure currencies are under Help & settings.",
+                )
+                .small()
+                .color(theme::muted()),
+            );
+            ui.add_space(4.0);
+            let current = self.console_theme();
+            ui.horizontal_wrapped(|ui| {
+                for (id, label, blurb) in tableside_core::settings::THEMES {
+                    if ui
+                        .selectable_label(current == id, label)
+                        .on_hover_text(blurb)
+                        .clicked()
+                    {
+                        self.set_pref("theme", serde_json::json!(id));
+                        if self.campaign.is_some() {
+                            self.set_campaign_pref("theme", serde_json::json!(id));
+                            if id == "scifi" {
+                                self.set_campaign_pref("holoPortraits", serde_json::json!(true));
+                            }
+                            if id == "matrix" {
+                                self.set_campaign_pref("digitalRain", serde_json::json!(true));
+                            }
+                        }
+                    }
+                }
+            });
+            if self.campaign.is_some() {
+                let current = self.console_theme();
+                if current == "scifi" {
+                    let mut on =
+                        self.console.campaign_prefs["holoPortraits"].as_bool() != Some(false);
+                    if ui.checkbox(&mut on, "Hologram portraits").changed() {
+                        self.set_campaign_pref("holoPortraits", serde_json::json!(on));
+                    }
+                    ui.label(
+                        egui::RichText::new("Player, NPC, beast, and gear art as a projector plate.")
+                            .small()
+                            .color(theme::muted()),
+                    );
+                }
+                if current == "matrix" {
+                    let mut on = self.console.campaign_prefs["digitalRain"].as_bool() != Some(false);
+                    if ui.checkbox(&mut on, "Falling code").changed() {
+                        self.set_campaign_pref("digitalRain", serde_json::json!(on));
+                    }
+                    ui.label(
+                        egui::RichText::new("Slow wallpaper in the file list and notes.")
+                            .small()
+                            .color(theme::muted()),
+                    );
+                }
+            }
+        });
+        ui.add_space(8.0);
+    }
+
     pub(super) fn draw_readable_note(&mut self, ui: &mut egui::Ui, path: &str) -> Option<String> {
+        if tableside_core::layout::is_start_here_path(path) {
+            self.draw_start_here_look(ui);
+        }
+        let sheet_art = tableside_core::combat_sheet::is_art_sheet_path(path);
+        let mut showed_art = false;
         if let Some(campaign) = self.campaign.as_ref() {
             use std::hash::{Hash, Hasher};
             let hide = theme::hide_bundled();
@@ -2195,14 +2263,51 @@ impl DmApp {
                             egui::StrokeKind::Inside,
                         );
                     }
-                    if response
-                        .on_hover_text("Click to select this image for the players")
-                        .clicked()
-                    {
+                    let hover = if sheet_art {
+                        "Click for art options or to select"
+                    } else {
+                        "Click to select this image for the players"
+                    };
+                    if response.on_hover_text(hover).clicked() {
                         self.selected_image = Some(art);
+                        if sheet_art {
+                            note_portrait::toggle(ui.ctx(), path);
+                        }
                     }
                     ui.add_space(8.0);
+                    showed_art = true;
                 }
+            }
+        }
+        if sheet_art && !showed_art {
+            let has_embedded = self.note_text.lines().any(|line| {
+                let t = line.trim();
+                t.starts_with("![[") || t.starts_with("![") || t.to_lowercase().contains("<img")
+            });
+            if !has_embedded {
+                let size = Vec2::new(160.0, 200.0);
+                let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+                ui.painter().rect_filled(rect, 4.0, theme::raised());
+                ui.painter().rect_stroke(
+                    rect,
+                    4.0,
+                    egui::Stroke::new(1.0, theme::line()),
+                    egui::StrokeKind::Inside,
+                );
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "Click to load art",
+                    egui::FontId::proportional(12.0),
+                    theme::muted(),
+                );
+                if response
+                    .on_hover_text("Click the blank to load art or pick campaign art")
+                    .clicked()
+                {
+                    note_portrait::toggle(ui.ctx(), path);
+                }
+                ui.add_space(8.0);
             }
         }
         let all = segments(&self.note_text);

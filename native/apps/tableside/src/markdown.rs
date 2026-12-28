@@ -905,6 +905,7 @@ struct Renderer<'a, 'b, 'c> {
     links: HashMap<(bool, String), Option<tableside_core::wiki::Resolved>>,
     images: HashMap<String, Option<String>>,
     inline: Option<&'b mut inline_edit::InlineEditor<'c>>,
+    portrait_click: bool,
 }
 
 impl Renderer<'_, '_, '_> {
@@ -1058,11 +1059,17 @@ impl Renderer<'_, '_, '_> {
                         egui::StrokeKind::Inside,
                     );
                 }
-                if response
-                    .on_hover_text("Click to select this image for the players")
-                    .clicked()
-                {
-                    *self.selected = Some(rel);
+                let portrait = self.portrait_click;
+                let hover = if portrait {
+                    "Click for art options or to select"
+                } else {
+                    "Click to select this image for the players"
+                };
+                if response.on_hover_text(hover).clicked() {
+                    *self.selected = Some(rel.clone());
+                    if portrait {
+                        super::note_portrait::toggle(ui.ctx(), self.note_path);
+                    }
                 }
                 return;
             }
@@ -1167,6 +1174,18 @@ impl Renderer<'_, '_, '_> {
         let rolls = combat_rolls::StatRolls::new(self.note_path, self.statblock_counter, text);
         theme::card(line()).show(ui, |ui| {
             ui.set_width(ui.available_width());
+            if self.campaign.is_some()
+                && tableside_core::combat_sheet::can_add_sheet_to_combat(self.note_path)
+            {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
+                    if ui.button("Add to combat").clicked() {
+                        combat_rolls::queue(
+                            ui.ctx(),
+                            combat_rolls::NoteAction::AddSheet(self.note_path.to_string()),
+                        );
+                    }
+                });
+            }
             rolls.last_result(ui);
             let lines: Vec<&str> = text.lines().collect();
             let mut section = String::new();
@@ -1487,6 +1506,7 @@ impl Renderer<'_, '_, '_> {
                             .map(|(_, b)| b.clone())
                             .collect();
                         let width = ui.available_width();
+                        self.portrait_click = true;
                         if width >= 560.0 {
                             let image_width = (width * 0.42).min(380.0);
                             ui.horizontal_top(|ui| {
@@ -1506,6 +1526,7 @@ impl Renderer<'_, '_, '_> {
                             self.image(ui, &image, width, 300.0);
                             self.blocks(ui, &rest, false);
                         }
+                        self.portrait_click = false;
                     } else {
                         self.blocks(ui, body, false);
                     }
@@ -1566,10 +1587,35 @@ impl Renderer<'_, '_, '_> {
                                 }
                             }
                         });
+                    } else if kind == "scene" {
+                        self.scene_body(ui, body);
                     } else {
                         self.blocks(ui, body, kind == "readaloud");
                     }
                     if kind == "combat" && self.campaign.is_some() {
+                        let body_text = source
+                            .map(|c| c.body(self.source))
+                            .unwrap_or_default();
+                        if let Some(campaign) = self.campaign {
+                            let missing = tableside_core::combat_sheet::missing_combatant_sheets(
+                                campaign, &body_text,
+                            );
+                            if !missing.is_empty() {
+                                ui.add_space(3.0);
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "Missing sheets: {} — create them under Party / NPCs / Bestiary or fix the wikilink names.",
+                                        missing
+                                            .iter()
+                                            .map(|name| format!("[[{name}]]"))
+                                            .collect::<Vec<_>>()
+                                            .join(" · ")
+                                    ))
+                                    .small()
+                                    .color(blood()),
+                                );
+                            }
+                        }
                         if let Some(encounter) = source.and_then(|c| {
                             tableside_core::combat_sheet::encounter_from_block(
                                 &c.title,
@@ -1595,6 +1641,53 @@ impl Renderer<'_, '_, '_> {
             });
         });
         ui.add_space(8.0);
+    }
+
+    fn scene_body(&mut self, ui: &mut egui::Ui, body: &[Block]) {
+        let start = body
+            .iter()
+            .position(|block| !matches!(block, Block::Line(line) if line.trim().is_empty()))
+            .unwrap_or(body.len());
+        let art = body.get(start).and_then(|block| match block {
+            Block::Line(line) => standalone_image(line),
+            _ => None,
+        });
+        if let Some(image) = art {
+            let rest: Vec<Block> = body
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != start)
+                .map(|(_, block)| block.clone())
+                .collect();
+            let width = ui.available_width();
+            if width >= 420.0 {
+                let art_width = 160.0;
+                let body_width = (width - art_width - ui.spacing().item_spacing.x).max(160.0);
+                ui.horizontal_top(|ui| {
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(body_width, 0.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.set_width(body_width);
+                            self.blocks(ui, &rest, false);
+                        },
+                    );
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(art_width, 0.0),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.set_width(art_width);
+                            self.image(ui, &image, art_width, 213.0);
+                        },
+                    );
+                });
+            } else {
+                self.blocks(ui, &rest, false);
+                self.image(ui, &image, width, 213.0);
+            }
+        } else {
+            self.blocks(ui, body, false);
+        }
     }
 
     fn blocks(&mut self, ui: &mut egui::Ui, blocks: &[Block], italic: bool) {
@@ -1950,6 +2043,7 @@ fn draw_internal<'a, 'b, 'c>(
         links,
         images,
         inline,
+        portrait_click: false,
     };
     let references = tableside_core::note_markup::References::collect(
         lines.iter().map(|line| line.text.as_str()),
@@ -1966,7 +2060,23 @@ fn draw_internal<'a, 'b, 'c>(
         REFERENCES.with(|r| std::mem::replace(&mut *r.borrow_mut(), references)),
     ));
     ui.push_id(("note", note_path, editable), |ui| {
+        if tableside_core::combat_sheet::is_npc_sheet(markdown, note_path)
+            && !tableside_core::combat_sheet::has_statblock(markdown)
+        {
+            let fallback =
+                tableside_core::combat_sheet::fallback_statblock_markdown(note_path, markdown);
+            renderer.statblock(ui, &fallback);
+        }
         renderer.blocks(ui, &blocks, false);
+        if let Some(campaign) = campaign {
+            super::note_portrait::draw_picker(
+                ui,
+                campaign,
+                note_path,
+                markdown,
+                renderer.textures,
+            );
+        }
     });
     ui.data_mut(|d| {
         d.insert_temp(
@@ -2460,5 +2570,59 @@ mod tests {
             &actions[1],
             NoteAction::Encounter(e) if e.title == "Gate" && !e.include_party && e.members == vec![("Cultist".to_string(), 1)]
         ));
+    }
+
+    #[test]
+    fn shows_fallback_rolls_and_add_to_combat_on_sheets() {
+        use combat_rolls::{take_actions, NoteAction};
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/greystead");
+        let ash = read_note(&root, "NPCs/Ash.md").unwrap();
+        let mut sheet = UiTest::new("NPCs/Ash.md", &ash, false);
+        assert!(sheet.has("Ash") || sheet.labels.iter().any(|(l, _)| l.contains("Ash")));
+        assert!(sheet.has("Add to combat"), "{:?}", sheet.labels);
+        assert!(
+            sheet.labels.iter().any(|(l, _)| l.starts_with("Initiative")),
+            "{:?}",
+            sheet.labels
+        );
+        sheet.click("Add to combat", 0);
+        let actions = take_actions(&sheet.ctx);
+        assert!(matches!(
+            &actions[..],
+            [NoteAction::AddSheet(path)] if path == "NPCs/Ash.md"
+        ));
+
+        let cultist = read_note(&root, "Bestiary/Cultist.md").unwrap();
+        let monster = UiTest::new("Bestiary/Cultist.md", &cultist, false);
+        assert!(monster.has("Add to combat"));
+    }
+
+    #[test]
+    fn lists_missing_sheets_on_combat_cards() {
+        let t = UiTest::new(
+            "Sessions/Test.md",
+            "[!combat] Ambush\n**Combatants:** [[Cultist]] · [[No Such Beast]] · party\n[!/combat]\n",
+            false,
+        );
+        assert!(
+            t.labels.iter().any(|(l, _)| l.contains("Missing sheets:") && l.contains("[[No Such Beast]]")),
+            "{:?}",
+            t.labels
+        );
+        assert!(t.has("Add to initiative"));
+    }
+
+    #[test]
+    fn places_scene_art_beside_the_opening_text() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/greystead");
+        let text = read_note(&root, "Sessions/Session 1 — Game Night Sheet.md").unwrap();
+        let t = UiTest::new("Sessions/Session 1 — Game Night Sheet.md", &text, false);
+        let woke = t
+            .labels
+            .iter()
+            .find(|(l, _)| l.contains("They woke here"))
+            .map(|(_, p)| *p);
+        assert!(woke.is_some(), "{:?}", t.labels.iter().map(|(l, _)| l).collect::<Vec<_>>());
     }
 }

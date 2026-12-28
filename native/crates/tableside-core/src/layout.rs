@@ -105,6 +105,17 @@ pub fn is_hidden_campaign_file(name: &str) -> bool {
         .any(|item| item.eq_ignore_ascii_case(name))
 }
 
+/// Notes under Start Here, Getting Started, or the Start alias.
+pub fn is_start_here_path(path: &str) -> bool {
+    let root = path
+        .replace('\\', "/")
+        .split('/')
+        .find(|part| !part.is_empty())
+        .unwrap_or("")
+        .to_string();
+    canonical_folder(&root) == "start here"
+}
+
 pub fn folder_matches_canonical(name: &str, canonical: &str) -> bool {
     if canonical == "gear" {
         matches!(
@@ -196,6 +207,9 @@ mod tests {
         assert_eq!(canonical_folder("PCs"), "party");
         assert_eq!(canonical_folder("Assets"), "maps");
         assert_eq!(canonical_folder("Start"), "start here");
+        assert!(is_start_here_path("Start Here/Overview.md"));
+        assert!(is_start_here_path("Getting Started/Welcome.md"));
+        assert!(!is_start_here_path("Sessions/Night.md"));
         assert!(should_hide_from_file_tree("campaign.json"));
         assert!(should_hide_from_file_tree("Templates"));
     }

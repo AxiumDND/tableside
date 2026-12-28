@@ -15,6 +15,7 @@ pub(in crate::app) struct NoteRoll {
 pub(in crate::app) enum NoteAction {
     Roll(NoteRoll),
     Encounter(Encounter),
+    AddSheet(String),
 }
 
 fn queue_id() -> egui::Id {

@@ -160,12 +160,26 @@ pub(super) fn show(
         })
         .unwrap_or((0, 0));
 
+    let insert_tab = ui.memory(|m| m.has_focus(id))
+        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab));
+
     let mut output = egui::TextEdit::multiline(text)
         .id(id)
         .desired_width(f32::INFINITY)
         .desired_rows(rows)
         .font(egui::TextStyle::Monospace)
+        .lock_focus(true)
         .show(ui);
+    if insert_tab {
+        let next = replace(text, previous, "  ");
+        output
+            .state
+            .cursor
+            .set_char_range(Some(cursor_range(next, next)));
+        output.state.clone().store(ui.ctx(), id);
+        output.response.mark_changed();
+        output.response.request_focus();
+    }
 
     let errors = checked(ui.ctx(), id, text, &custom.words);
     let painter = ui

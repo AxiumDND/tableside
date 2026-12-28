@@ -233,6 +233,14 @@ impl DmApp {
                         ctx.request_repaint();
                     }
                 }
+                NoteAction::AddSheet(path) => {
+                    if self.campaign.is_some() {
+                        self.apply_combat_action(CombatAction::AddCharacter(path));
+                        self.right = RightPanel::Combat;
+                        self.show_right = true;
+                        ctx.request_repaint();
+                    }
+                }
             }
         }
 

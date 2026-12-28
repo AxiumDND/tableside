@@ -1649,6 +1649,7 @@ if self.show_right {
         });
 
         self.apply_note_combat_actions(&ctx);
+        self.apply_note_portrait_actions(&ctx);
 
         if self.mode == TableMode::Vtt {
             egui::Window::new("Seats")
@@ -1732,6 +1733,8 @@ mod markdown;
 mod note_editor;
 #[path = "note_header.rs"]
 mod note_header;
+#[path = "note_portrait.rs"]
+mod note_portrait;
 #[path = "note_spelling.rs"]
 mod note_spelling;
 #[path = "web_sheet_ui.rs"]
