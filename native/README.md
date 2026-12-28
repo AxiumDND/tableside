@@ -13,7 +13,9 @@ Windows and Linux are the release targets. Campaign Tome is the icon for these p
 
 ## Editing notes in the DM console
 
-Open a note and choose **Edit**. **Blocks** lets you edit, insert, move, duplicate, and delete individual sections, with forms for character sheets, statblocks, and treasure. **Markdown** edits the whole note, and **Preview** shows the unsaved result. Use **Undo** and **Redo** to reverse changes, then **Save** to write the note or **Cancel** to discard the edits.
+Open a note and choose **Edit**. **Blocks** lets you edit, insert, move, duplicate, and delete individual sections, with forms for character sheets, statblocks, and treasure. **Markdown** edits the whole note, and **Preview** shows the unsaved result. Use **Undo** and **Redo** to reverse changes, then **Save** to write the note or **Cancel** to discard the edits. Switching notes or campaigns and closing the app also save unsaved edits. If saving fails, the app keeps the edits open.
+
+The DM console automatically reloads campaign files that change outside Tableside. If the open note changes on disk while it has unsaved edits, choose whether to load the disk version or keep your edits.
 
 ## Develop
 
