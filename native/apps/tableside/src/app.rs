@@ -1548,6 +1548,8 @@ if self.show_right {
             }
         });
 
+        self.apply_note_combat_actions(&ctx);
+
         if self.mode == TableMode::Vtt {
             egui::Window::new("Seats")
                 .default_pos([980.0, 80.0])

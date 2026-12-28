@@ -4,6 +4,8 @@ use super::*;
 mod cards;
 #[path = "markdown_inline.rs"]
 mod inline_edit;
+#[path = "markdown_combat.rs"]
+pub(super) mod combat_rolls;
 use crate::theme::{blood, line, moss, muted, raised};
 pub(super) use inline_edit::{InlineEditor, InlineSegment};
 
@@ -696,6 +698,7 @@ struct Renderer<'a, 'b, 'c> {
     selected: &'a mut Option<String>,
     follow: Option<String>,
     counter: usize,
+    statblock_counter: usize,
     hide_bundled: bool,
     bundled_image: Option<String>,
     source: &'a str,
@@ -939,10 +942,15 @@ impl Renderer<'_, '_, '_> {
     }
 
     fn statblock(&mut self, ui: &mut egui::Ui, text: &str) {
+        self.statblock_counter += 1;
+        let rolls = combat_rolls::StatRolls::new(self.note_path, self.statblock_counter, text);
         theme::card(line()).show(ui, |ui| {
             ui.set_width(ui.available_width());
+            rolls.last_result(ui);
             let lines: Vec<&str> = text.lines().collect();
             let mut section = String::new();
+            let mut action = String::new();
+            let mut summary_shown = false;
             for line in lines {
                 if line.trim().is_empty() {
                     continue;
@@ -982,10 +990,19 @@ impl Renderer<'_, '_, '_> {
                                                 }
                                                 Err(_) => raw.to_string(),
                                             };
-                                            ui.label(label);
+                                            match raw.parse::<i32>() {
+                                                Ok(n) => rolls.ability(ui, names[i], n, label),
+                                                Err(_) => {
+                                                    ui.label(label);
+                                                }
+                                            }
                                         });
                                     }
                                 });
+                                if !summary_shown {
+                                    rolls.summary(ui);
+                                    summary_shown = true;
+                                }
                             }
                             _ if value.is_empty() => {
                                 ui.add_space(4.0);
@@ -1014,6 +1031,7 @@ impl Renderer<'_, '_, '_> {
                 }
                 let item = t.strip_prefix("- ").unwrap_or(t);
                 if let Some(name) = item.strip_prefix("name:") {
+                    action = unquote_value(name);
                     ui.add_space(2.0);
                     self.rich(
                         ui,
@@ -1021,9 +1039,36 @@ impl Renderer<'_, '_, '_> {
                         TextStyle::default(),
                     );
                 } else if let Some(desc) = item.strip_prefix("desc:") {
-                    self.rich(ui, &unquote_value(desc), TextStyle::default());
+                    let desc = unquote_value(desc);
+                    self.rich(ui, &desc, TextStyle::default());
+                    if matches!(
+                        section.as_str(),
+                        "traits"
+                            | "actions"
+                            | "bonus_actions"
+                            | "bonusactions"
+                            | "reactions"
+                            | "legendary"
+                            | "legendary_actions"
+                            | "legendaryactions"
+                            | "lair_actions"
+                    ) {
+                        rolls.action(ui, &action, &desc);
+                    }
                 } else if let Some((key, value)) = item.split_once(':') {
                     let value = unquote_value(value);
+                    if matches!(section.as_str(), "saves" | "skills" | "skillsaves") {
+                        if let Ok(bonus) = value.trim_start_matches('+').parse::<i32>() {
+                            let name = field_name(key);
+                            let title = if section == "saves" {
+                                format!("{name} save")
+                            } else {
+                                name.clone()
+                            };
+                            rolls.d20_button(ui, format!("{name} {bonus:+}"), bonus, &title);
+                            continue;
+                        }
+                    }
                     let value = if matches!(section.as_str(), "saves" | "skills" | "skillsaves") {
                         value
                             .parse::<i32>()
@@ -1040,6 +1085,9 @@ impl Renderer<'_, '_, '_> {
                 } else {
                     self.rich(ui, item, TextStyle::default());
                 }
+            }
+            if !summary_shown {
+                rolls.summary(ui);
             }
         });
         ui.add_space(8.0);
@@ -1253,6 +1301,28 @@ impl Renderer<'_, '_, '_> {
                         });
                     } else {
                         self.blocks(ui, body, kind == "readaloud");
+                    }
+                    if kind == "combat" && self.campaign.is_some() {
+                        if let Some(encounter) = source.and_then(|c| {
+                            tableside_core::combat_sheet::encounter_from_block(
+                                &c.title,
+                                &c.body(self.source),
+                            )
+                        }) {
+                            ui.add_space(3.0);
+                            if ui
+                                .small_button("Add to initiative")
+                                .on_hover_text(
+                                    "Load this encounter into combat. Anyone already listed is skipped.",
+                                )
+                                .clicked()
+                            {
+                                combat_rolls::queue(
+                                    ui.ctx(),
+                                    combat_rolls::NoteAction::Encounter(encounter),
+                                );
+                            }
+                        }
                     }
                 }
             });
@@ -1553,6 +1623,7 @@ fn draw_internal<'a, 'b, 'c>(
         selected,
         follow: None,
         counter: 0,
+        statblock_counter: 0,
         hide_bundled: theme::hide_bundled()
             && tableside_core::files::has_bundled_portrait(markdown),
         bundled_image: None,
@@ -1868,5 +1939,97 @@ mod tests {
         t.click("Liked", 0);
         assert_eq!(t.changes, 0);
         assert_eq!(t.text, source);
+    }
+
+    #[test]
+    fn rolls_from_note_and_lookup_statblocks() {
+        use combat_rolls::{take_actions, NoteAction};
+        use tableside_core::dice::DiceMode;
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/greystead");
+        let text = read_note(&root, "Bestiary/Cultist.md").unwrap();
+        let mut t = UiTest::new("Bestiary/Cultist.md", &text, false);
+        for name in ["STR", "DEX", "CON", "INT", "WIS", "CHA"] {
+            assert!(
+                t.labels
+                    .iter()
+                    .any(|(l, _)| l.starts_with(&format!("{name} save "))),
+                "missing {name}: {:?}",
+                t.labels
+            );
+        }
+        t.click("12 (+1)", 0);
+        t.click("WIS save +2", 0);
+        t.click("Initiative +1", 0);
+        t.click("Deception +2", 0);
+        t.click("To hit 1d20+3", 0);
+        t.click("Crit", 0);
+        let actions = take_actions(&t.ctx);
+        let rolls: Vec<_> = actions
+            .into_iter()
+            .map(|a| match a {
+                NoteAction::Roll(r) => r,
+                other => panic!("unexpected action {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            rolls
+                .iter()
+                .map(|r| (r.expr.as_str(), r.source.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("1d20+1", "Cultist · DEX check"),
+                ("1d20+2", "Cultist · WIS save"),
+                ("1d20+1", "Cultist · Initiative"),
+                ("1d20+2", "Cultist · Deception"),
+                ("1d20+3", "Cultist · Ritual Sickle · To hit"),
+                ("1d4+1", "Cultist · Ritual Sickle · Critical Damage (Slashing)"),
+            ]
+        );
+        assert_eq!(rolls[5].mode, DiceMode::Crit);
+        combat_rolls::store_result(&t.ctx, rolls[0].block, "DEX check: 17 [16] +1".into());
+        t.frame(Vec::new());
+        assert!(t.has("DEX check: 17 [16] +1"));
+
+        let mut record = LookupRecord::default();
+        record.name = "Test Dragon".into();
+        record.kind = "monster".into();
+        record.data = serde_json::json!({
+            "name": "Test Dragon",
+            "scores": {"strength": 20},
+            "actions": [{"name": "Bite", "desc": "+8 to hit. Hit: 10 (2d6+3) piercing."}]
+        });
+        let mut lookup = UiTest::new("", &record.markdown(), false);
+        lookup.click("20 (+5)", 0);
+        lookup.click("Damage (Piercing) 2d6+3", 0);
+        let actions = take_actions(&lookup.ctx);
+        assert_eq!(actions.len(), 2);
+        assert!(matches!(
+            &actions[0],
+            NoteAction::Roll(r) if r.expr == "1d20+5" && r.source == "Test Dragon · STR check"
+        ));
+    }
+
+    #[test]
+    fn loads_alias_and_quoted_combat_blocks_from_notes() {
+        use combat_rolls::{take_actions, NoteAction};
+
+        let mut t = UiTest::new(
+            "Sessions/Test.md",
+            "[!encounter] Ambush\n**Combatants:** [[Wolf]] ×2 · party\n[!/encounter]\n\n> [!fight] Gate\n> **Combatants:** [[Cultist]]\n",
+            true,
+        );
+        t.click("Add to initiative", 0);
+        t.click("Add to initiative", 1);
+        let actions = take_actions(&t.ctx);
+        assert_eq!(actions.len(), 2);
+        assert!(matches!(
+            &actions[0],
+            NoteAction::Encounter(e) if e.title == "Ambush" && e.include_party && e.members == vec![("Wolf".to_string(), 2)]
+        ));
+        assert!(matches!(
+            &actions[1],
+            NoteAction::Encounter(e) if e.title == "Gate" && !e.include_party && e.members == vec![("Cultist".to_string(), 1)]
+        ));
     }
 }

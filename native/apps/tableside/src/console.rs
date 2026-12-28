@@ -1911,6 +1911,10 @@ impl DmApp {
         {
             self.set_pref("showDiceToPlayers", json!(show_dice));
         }
+        let mut sound = super::combat_panel::dice_sound_enabled(&self.console.prefs);
+        if ui.checkbox(&mut sound, "Play roll sound").changed() {
+            self.set_dice_sound(sound);
+        }
         let mut hold = self.console.prefs["boxOfDoomHoldSec"]
             .as_f64()
             .unwrap_or(15.0)

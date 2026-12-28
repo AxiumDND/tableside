@@ -64,6 +64,7 @@ enum CombatAction {
     AddSrd(Box<Combatant>),
     AddManual,
     AddEncounter(usize),
+    LoadEncounter(tableside_core::combat_sheet::Encounter),
     Remove(String),
 }
 
@@ -95,7 +96,18 @@ fn draw_faces(ui: &mut egui::Ui, result: &DiceResult) {
     }
 }
 
+pub(super) fn dice_sound_enabled(prefs: &serde_json::Value) -> bool {
+    prefs["diceCheckSound"].as_bool().unwrap_or(true)
+}
+
 impl DmApp {
+    pub(super) fn set_dice_sound(&mut self, enabled: bool) {
+        self.set_pref("diceCheckSound", serde_json::json!(enabled));
+        if self.console.prefs.get("boxOfDoomSound").is_some() {
+            self.set_pref("boxOfDoomSound", serde_json::json!(enabled));
+        }
+    }
+
     pub(super) fn roll(&mut self, expr: &str, show: bool) {
         self.roll_with(expr, DiceMode::Normal, "", show);
     }
@@ -106,7 +118,9 @@ impl DmApp {
                 self.combat_ui.dice_error.clear();
                 self.record_roll(result.clone(), source);
                 // Dice remain on the DM console and local TV.
-                self.trigger_sfx(super::display::dice_sound(result.faces.len()), false);
+                if dice_sound_enabled(&self.console.prefs) {
+                    self.trigger_sfx(super::display::dice_sound(result.faces.len()), false);
+                }
                 let show = show
                     && self.console.prefs["showDiceToPlayers"]
                         .as_bool()
@@ -156,8 +170,93 @@ impl DmApp {
         self.roll_with(expr, mode, "Dice tray", true);
     }
 
+    fn roll_from_note(&mut self, ctx: &egui::Context, roll: super::markdown::combat_rolls::NoteRoll) {
+        self.roll_with(&roll.expr, roll.mode, &roll.source, true);
+        let text = if !self.combat_ui.dice_error.is_empty() {
+            self.combat_ui.dice_error.clone()
+        } else if let Some(entry) = self.combat_ui.dice.first() {
+            format!(
+                "{}: {} {}",
+                roll.title, entry.result.total, entry.result.detail
+            )
+        } else {
+            return;
+        };
+        super::markdown::combat_rolls::store_result(ctx, roll.block, text);
+        ctx.request_repaint();
+    }
+
+    pub(super) fn apply_note_combat_actions(&mut self, ctx: &egui::Context) {
+        use super::markdown::combat_rolls::{take_actions, NoteAction, NoteRoll};
+
+        let pending_id = egui::Id::unique("note-pending-d20");
+        for action in take_actions(ctx) {
+            match action {
+                NoteAction::Roll(roll) => {
+                    let cleaned: String =
+                        roll.expr.chars().filter(|c| !c.is_whitespace()).collect();
+                    let cleaned = cleaned.to_lowercase();
+                    if roll.mode != DiceMode::Crit
+                        && (cleaned.starts_with("1d20") || cleaned.starts_with("d20"))
+                    {
+                        ctx.data_mut(|d| d.insert_temp(pending_id, roll));
+                    } else {
+                        self.roll_from_note(ctx, roll);
+                    }
+                }
+                NoteAction::Encounter(encounter) => {
+                    if self.campaign.is_some() {
+                        self.apply_combat_action(CombatAction::LoadEncounter(encounter));
+                        self.right = RightPanel::Combat;
+                        self.show_right = true;
+                        ctx.request_repaint();
+                    }
+                }
+            }
+        }
+
+        let Some(pending) = ctx.data(|d| d.get_temp::<NoteRoll>(pending_id)) else {
+            return;
+        };
+        let mut open = true;
+        let mut chosen = None;
+        let mut cancel = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        egui::Window::new("Roll d20")
+            .id(pending_id.with("window"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.label(egui::RichText::new(&pending.source).family(theme::bold()));
+                ui.label(&pending.expr);
+                ui.horizontal(|ui| {
+                    for (mode, label) in [
+                        (DiceMode::Normal, "Normal"),
+                        (DiceMode::Advantage, "Advantage"),
+                        (DiceMode::Disadvantage, "Disadvantage"),
+                    ] {
+                        if ui.button(label).clicked() {
+                            chosen = Some(mode);
+                        }
+                    }
+                });
+                if ui.button("Cancel").clicked() {
+                    cancel = true;
+                }
+            });
+        if let Some(mode) = chosen {
+            ctx.data_mut(|d| d.remove::<NoteRoll>(pending_id));
+            let mut roll = pending;
+            roll.mode = mode;
+            self.roll_from_note(ctx, roll);
+        } else if cancel || !open {
+            ctx.data_mut(|d| d.remove::<NoteRoll>(pending_id));
+        }
+    }
+
     pub(super) fn dice_panel_height(&self) -> f32 {
-        let mut height = 250.0;
+        let mut height = 272.0;
         if !self.combat_ui.dice.is_empty() {
             height += 30.0;
         }
@@ -189,12 +288,18 @@ impl DmApp {
                     }
                 });
             });
-            let mut show_dice = self.console.prefs["showDiceToPlayers"]
-                .as_bool()
-                .unwrap_or(true);
-            if ui.checkbox(&mut show_dice, "Show rolls to players").changed() {
-                self.set_pref("showDiceToPlayers", serde_json::json!(show_dice));
-            }
+            ui.horizontal_wrapped(|ui| {
+                let mut show_dice = self.console.prefs["showDiceToPlayers"]
+                    .as_bool()
+                    .unwrap_or(true);
+                if ui.checkbox(&mut show_dice, "Show rolls to players").changed() {
+                    self.set_pref("showDiceToPlayers", serde_json::json!(show_dice));
+                }
+                let mut sound = dice_sound_enabled(&self.console.prefs);
+                if ui.checkbox(&mut sound, "Play roll sound").changed() {
+                    self.set_dice_sound(sound);
+                }
+            });
             ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(&mut self.combat_ui.dice_mode, DiceMode::Normal, "Normal");
                 ui.selectable_value(&mut self.combat_ui.dice_mode, DiceMode::Advantage, "Adv")
@@ -513,9 +618,13 @@ impl DmApp {
             }
             CombatAction::AddEncounter(index) => {
                 let encounters = parse_encounters(&self.note_text);
-                let Some(encounter) = encounters.get(index) else {
+                let Some(encounter) = encounters.into_iter().nth(index) else {
                     return;
                 };
+                self.apply_combat_action(CombatAction::LoadEncounter(encounter));
+                return;
+            }
+            CombatAction::LoadEncounter(encounter) => {
                 if encounter.include_party {
                     self.add_party_to_combat();
                 }
@@ -1221,28 +1330,69 @@ impl DmApp {
                                 }
                             });
                         }
-                        for (key, title) in [("saves", "Saves"), ("skills", "Skills")] {
-                            if let Some(text) = block.get(key).and_then(|v| v.as_str()) {
-                                let mods = parse_mods(text);
-                                if !mods.is_empty() {
-                                    ui.label(
-                                        egui::RichText::new(title).small().color(theme::muted()),
-                                    );
-                                    ui.horizontal_wrapped(|ui| {
-                                        for (name, bonus) in mods {
-                                            if ui
-                                                .small_button(format!("{name} {bonus:+}"))
-                                                .clicked()
-                                            {
-                                                sheet_roll = Some((
-                                                    d20_expr(bonus),
-                                                    mode,
-                                                    format!("{} · {name}", viewed.name),
-                                                ));
-                                            }
-                                        }
-                                    });
+                        ui.label(egui::RichText::new("Saves").small().color(theme::muted()));
+                        ui.horizontal_wrapped(|ui| {
+                            let mut saves: Vec<(String, i32)> =
+                                tableside_core::combat_sheet::saving_throws(&block)
+                                    .into_iter()
+                                    .map(|(name, bonus)| (name.to_string(), bonus))
+                                    .collect();
+                            if let Some(text) = block.get("saves").and_then(|v| v.as_str()) {
+                                for (name, bonus) in parse_mods(text) {
+                                    let lower = name.to_lowercase();
+                                    if !matches!(
+                                        lower.as_str(),
+                                        "str"
+                                            | "dex"
+                                            | "con"
+                                            | "int"
+                                            | "wis"
+                                            | "cha"
+                                            | "strength"
+                                            | "dexterity"
+                                            | "constitution"
+                                            | "intelligence"
+                                            | "wisdom"
+                                            | "charisma"
+                                    ) {
+                                        saves.push((name, bonus));
+                                    }
                                 }
+                            }
+                            for (name, bonus) in saves {
+                                if ui
+                                    .small_button(format!("{name} {bonus:+}"))
+                                    .on_hover_text(format!("Roll {name} save"))
+                                    .clicked()
+                                {
+                                    sheet_roll = Some((
+                                        d20_expr(bonus),
+                                        mode,
+                                        format!("{} · {name} save", viewed.name),
+                                    ));
+                                }
+                            }
+                        });
+                        if let Some(text) = block.get("skills").and_then(|v| v.as_str()) {
+                            let mods = parse_mods(text);
+                            if !mods.is_empty() {
+                                ui.label(
+                                    egui::RichText::new("Skills").small().color(theme::muted()),
+                                );
+                                ui.horizontal_wrapped(|ui| {
+                                    for (name, bonus) in mods {
+                                        if ui
+                                            .small_button(format!("{name} {bonus:+}"))
+                                            .clicked()
+                                        {
+                                            sheet_roll = Some((
+                                                d20_expr(bonus),
+                                                mode,
+                                                format!("{} · {name}", viewed.name),
+                                            ));
+                                        }
+                                    }
+                                });
                             }
                         }
                         for (key, title) in [
@@ -1557,4 +1707,38 @@ fn campaign_condition(row: &Combatant, system: SystemId) -> Option<String> {
         };
     }
     None
+}
+
+#[cfg(test)]
+mod dice_sound_tests {
+    use super::*;
+
+    #[test]
+    fn dice_sound_preference_is_persisted_independently() {
+        let dir = std::env::temp_dir().join(format!(
+            "tableside-dice-sound-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let settings = tableside_core::settings::app_settings(&dir);
+        assert!(dice_sound_enabled(&settings));
+        tableside_core::settings::save_setting(&dir, "diceCheckSound", serde_json::json!(false))
+            .unwrap();
+        tableside_core::settings::save_setting(
+            &dir,
+            "showDiceToPlayers",
+            serde_json::json!(true),
+        )
+        .unwrap();
+        let settings = tableside_core::settings::app_settings(&dir);
+        assert!(!dice_sound_enabled(&settings));
+        assert_eq!(settings["showDiceToPlayers"], serde_json::json!(true));
+        tableside_core::settings::save_setting(&dir, "diceCheckSound", serde_json::json!(true))
+            .unwrap();
+        assert!(dice_sound_enabled(&tableside_core::settings::app_settings(
+            &dir
+        )));
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

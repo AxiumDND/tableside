@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "note_combat_editor.rs"]
+mod combat_editor;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 enum Mode {
     #[default]
@@ -1720,12 +1723,22 @@ impl DmApp {
         let path = self.open_path.clone().unwrap_or_default();
         let mut follow = None;
         let mut requested = None;
+        let mut ensure_monster: Option<(usize, LookupRecord)> = None;
+        if selected_index.is_some_and(|i| {
+            let s = &all[i];
+            matches!(s.kind, Kind::Callout | Kind::Quoted) && canonical(&s.name) == "combat"
+        }) {
+            if let Some(system) = self.campaign.as_ref().map(|c| c.system) {
+                self.ensure_card_lookup(system);
+            }
+        }
         egui::ScrollArea::vertical()
             .id_salt(("editor-inline", &path))
                     .show(ui, |ui| {
                 let editor = &mut self.editor;
                 let note_text = self.note_text.as_str();
                 let campaign = &self.campaign;
+                let lookup = &self.lookup;
                 let open_path = &self.open_path;
                 let scroll_to_selected = std::mem::take(&mut editor.scroll_to_selected);
                 let selected = editor.selected;
@@ -1789,7 +1802,9 @@ impl DmApp {
                         let treasure = callout
                             && canonical(&s.name) == "treasure"
                             && treasure_sections(&content).is_some();
-                        let structured = sheet || treasure || s.kind == Kind::Statblock;
+                        let combat = callout && canonical(&s.name) == "combat";
+                        let structured =
+                            sheet || treasure || combat || s.kind == Kind::Statblock;
                         ui.push_id(("block-editor", s.start), |ui| {
                             if sheet {
                                 let lines: Vec<String> =
@@ -1829,6 +1844,21 @@ impl DmApp {
                                 if let Some(next) = treasure_editor(ui, &content) {
                                 action =
                                     Some((index, Action::Change(set_body(&note_text, s, &next))));
+                                }
+                            } else if combat {
+                                if let Some(next) = combat_editor::combat_editor(
+                                    ui,
+                                    &content,
+                                    campaign.as_ref(),
+                                    lookup,
+                                ) {
+                                    action = Some((
+                                        index,
+                                        Action::Change(set_body(&note_text, s, &next.body)),
+                                    ));
+                                    if let Some(record) = next.monster {
+                                        ensure_monster = Some((index, record));
+                                    }
                                 }
                             } else if s.kind == Kind::Statblock {
                                 if let Some(next) = statblock_editor(ui, &content) {
@@ -1975,6 +2005,53 @@ impl DmApp {
                         Err(error) => {
                             self.status = format!("Could not load the portrait: {error}");
                         }
+                    }
+                }
+            }
+        }
+
+        if let Some((index, record)) = ensure_monster {
+            if let Some(campaign) = self.campaign.as_ref() {
+                let result = tableside_core::files::save_lookup(
+                    campaign,
+                    "bestiary",
+                    None,
+                    &record.name,
+                    &record.markdown(),
+                    "",
+                    theme::hide_bundled(),
+                );
+                match result {
+                    Ok((saved, _)) => {
+                        self.reload_campaign();
+                        // Use the saved sheet's name when it differs from the lookup record.
+                        if let Some(campaign) = self.campaign.as_ref() {
+                            let resolved = tableside_core::combat_sheet::find_character(
+                                campaign,
+                                &record.name,
+                            );
+                            if resolved.is_none_or(|c| c.relative_path != saved) {
+                                if let Some(c) = campaign
+                                    .bestiary
+                                    .iter()
+                                    .find(|c| c.relative_path == saved)
+                                {
+                                    if let Some((_, Action::Change(text))) = action.as_mut() {
+                                        let s = &all[index];
+                                        let mut fields =
+                                            tableside_core::combat_sheet::CombatFields::parse(
+                                                &body(&self.note_text, s),
+                                            );
+                                        fields.add(&c.name);
+                                        *text = set_body(&self.note_text, s, &fields.serialize());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        self.status = format!("Could not add {}: {error}", record.name);
+                        action = None;
                     }
                 }
             }

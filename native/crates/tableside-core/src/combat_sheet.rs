@@ -584,11 +584,48 @@ fn parse_encounter(title: &str, body: &str) -> Option<Encounter> {
     Some(encounter)
 }
 
+/// Parse a single combat callout body, for loading it directly from a note.
+pub fn encounter_from_block(title: &str, body: &str) -> Option<Encounter> {
+    let title = title.trim();
+    parse_encounter(if title.is_empty() { "Combat" } else { title }, body)
+}
+
+fn strip_quote_levels(mut line: &str, levels: usize) -> Option<&str> {
+    for _ in 0..levels {
+        let rest = line.trim_start().strip_prefix('>')?;
+        line = rest.strip_prefix(' ').unwrap_or(rest);
+    }
+    Some(line)
+}
+
+fn combat_opening(line: &str) -> Option<(usize, bool, String)> {
+    let mut rest = line;
+    let mut depth = 0;
+    loop {
+        let t = rest.trim();
+        if let Some(c) = regex!(r"(?i)^\[!(?:combat|encounter|fight)\](.*)$").captures(t) {
+            let title = c[1].trim().trim_start_matches(['+', '-']).trim();
+            return Some((
+                depth,
+                depth > 0,
+                if title.is_empty() {
+                    "Combat".into()
+                } else {
+                    title.into()
+                },
+            ));
+        }
+        rest = strip_quote_levels(rest, 1)?;
+        depth += 1;
+    }
+}
+
 /// Find combat callouts and Combat / Encounter sections in a note.
 pub fn parse_encounters(markdown: &str) -> Vec<Encounter> {
     let mut out: Vec<Encounter> = Vec::new();
     let mut active: Option<(String, String)> = None;
     let mut section: Option<(String, String)> = None;
+    let mut active_quotes: Option<usize> = None;
     let flush = |item: Option<(String, String)>, out: &mut Vec<Encounter>| {
         if let Some((title, body)) = item {
             if let Some(e) = parse_encounter(&title, &body) {
@@ -597,22 +634,28 @@ pub fn parse_encounters(markdown: &str) -> Vec<Encounter> {
         }
     };
     for line in markdown.lines() {
-        let t = line.trim();
-        let lower = t.to_lowercase();
-        if lower.starts_with("[!combat]") {
+        if let Some(depth) = active_quotes {
+            if let Some(inner) = strip_quote_levels(line, depth) {
+                if let Some((_, body)) = active.as_mut() {
+                    body.push_str(inner);
+                    body.push('\n');
+                }
+                continue;
+            }
             flush(active.take(), &mut out);
-            let title = t["[!combat]".len()..].trim();
-            active = Some((
-                if title.is_empty() {
-                    "Combat".into()
-                } else {
-                    title.into()
-                },
-                String::new(),
-            ));
+            active_quotes = None;
+        }
+        let t = line.trim();
+        if let Some((depth, quoted, title)) = combat_opening(t) {
+            flush(active.take(), &mut out);
+            active = Some((title, String::new()));
+            active_quotes = quoted.then_some(depth);
             continue;
         }
-        if lower == "[!/combat]" {
+        if regex!(r"(?i)^\[!/(?:combat|encounter|fight)\]$").is_match(t)
+            || (active.is_some()
+                && regex!(r"(?i)^\[!end(?:combat|encounter|fight)?\]$").is_match(t))
+        {
             flush(active.take(), &mut out);
             continue;
         }
@@ -637,6 +680,131 @@ pub fn parse_encounters(markdown: &str) -> Vec<Encounter> {
     flush(active.take(), &mut out);
     flush(section.take(), &mut out);
     out
+}
+
+/// Fields shown by the structured combat block editor.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CombatFields {
+    pub include_party: bool,
+    pub foes: Vec<(String, usize)>,
+    pub notes: String,
+}
+
+impl CombatFields {
+    pub fn parse(body: &str) -> Self {
+        let normalized = body.replace('\r', "");
+        let lines: Vec<&str> = normalized.split('\n').collect();
+        let index = lines.iter().position(|l| roster_line(l).is_some());
+        let mut fields = Self {
+            include_party: true,
+            foes: Vec::new(),
+            notes: normalized.trim().to_string(),
+        };
+        if let Some(index) = index {
+            if let Some(e) = parse_encounter("Combat", lines[index]) {
+                fields.include_party = e.include_party;
+                fields.foes = e.members;
+            }
+            // Preserve any content written before the roster as notes.
+            let before = lines[..index].join("\n");
+            let after = lines[index + 1..].join("\n");
+            fields.notes = [before.trim(), after.trim()]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n");
+        } else if let Some(e) = parse_encounter("Combat", body) {
+            // Legacy blocks list their combatants as wikilinks.
+            fields.foes = e.members;
+        }
+        fields.foes.retain(|(name, _)| {
+            !name.eq_ignore_ascii_case("monster name") && !name.eq_ignore_ascii_case("npc name")
+        });
+        fields
+    }
+
+    pub fn add(&mut self, name: &str) {
+        let name = name.trim();
+        if name.is_empty() {
+            return;
+        }
+        if let Some((_, count)) = self
+            .foes
+            .iter_mut()
+            .find(|(n, _)| n.to_lowercase() == name.to_lowercase())
+        {
+            *count = (*count + 1).min(100);
+        } else {
+            self.foes.push((name.to_string(), 1));
+        }
+    }
+
+    pub fn serialize(&self) -> String {
+        let mut parts: Vec<String> = self
+            .foes
+            .iter()
+            .filter(|(name, _)| {
+                let name = name.trim();
+                !name.is_empty()
+                    && !name.eq_ignore_ascii_case("monster name")
+                    && !name.eq_ignore_ascii_case("npc name")
+            })
+            .map(|(name, count)| {
+                if *count > 1 {
+                    format!("[[{}]] ×{count}", name.trim())
+                } else {
+                    format!("[[{}]]", name.trim())
+                }
+            })
+            .collect();
+        if self.include_party || self.foes.is_empty() {
+            parts.push("party".into());
+        }
+        let line = format!("**Combatants:** {}", parts.join(" · "));
+        let notes = self.notes.trim();
+        if notes.is_empty() {
+            line
+        } else {
+            format!("{line}\n\n{notes}")
+        }
+    }
+}
+
+/// All six saving throws. Abilities without an explicit save use their ability modifier.
+pub fn saving_throws(block: &Value) -> Vec<(&'static str, i32)> {
+    let explicit: Vec<(String, i32)> = match block.get("saves") {
+        Some(Value::String(text)) => parse_mods(text),
+        Some(Value::Object(map)) => map
+            .iter()
+            .filter_map(|(k, v)| {
+                let n = v
+                    .as_i64()
+                    .map(|n| n as i32)
+                    .or_else(|| v.as_str().and_then(leading_number))?;
+                Some((k.clone(), n))
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    ABILITIES
+        .iter()
+        .map(|(full, short)| {
+            let saved = explicit
+                .iter()
+                .rev()
+                .find(|(name, _)| {
+                    name.eq_ignore_ascii_case(full) || name.eq_ignore_ascii_case(short)
+                })
+                .map(|(_, n)| *n);
+            let score = block
+                .get("scores")
+                .and_then(|s| s.get(*full))
+                .and_then(|v| v.as_f64())
+                .map(|v| v as i32)
+                .unwrap_or(10);
+            (*short, saved.unwrap_or_else(|| ability_mod(score)))
+        })
+        .collect()
 }
 
 pub fn ability_scores(block: &Value) -> Vec<(&'static str, i32)> {
@@ -755,6 +923,94 @@ pub fn toggle_condition(list: &mut Vec<String>, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_combat_aliases_and_quoted_encounters() {
+        let text = concat!(
+            "[!encounter] Ambush\n**Combatants:** [[Wolf]] ×2 · party\n[!/encounter]\n",
+            "[!FIGHT] Gate\n**Combatants:** [[Cultist]]\n[!/combat]\n",
+            "> [!combat] Quoted\n> **Combatants:** [[Wolf]]\n>\n> Notes\n",
+            "After the quote [[Cultist]]\n",
+            "> [!encounter] Quoted encounter\n> **Combatants:** [[Cultist]] ×3 · party\n",
+            "\n",
+            "> [!fight] Quoted fight\n> **Combatants:** [[Wolf]]\n",
+            "\n",
+            "> [!note] Not a fight\n> **Combatants:** [[Cultist]]\n",
+            "\n## Combat — Legacy\n**Combatants:** [[Cultist]] · party\n"
+        );
+        let encounters = parse_encounters(text);
+        let titles: Vec<&str> = encounters.iter().map(|e| e.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Ambush",
+                "Gate",
+                "Quoted",
+                "Quoted encounter",
+                "Quoted fight",
+                "Combat — Legacy"
+            ]
+        );
+        assert_eq!(encounters[0].members, vec![("Wolf".into(), 2)]);
+        assert!(encounters[0].include_party);
+        assert!(!encounters[1].include_party);
+        assert_eq!(encounters[2].members, vec![("Wolf".into(), 1)]);
+        assert!(!encounters[2].include_party);
+        assert_eq!(encounters[3].members, vec![("Cultist".into(), 3)]);
+        assert!(encounters[3].include_party);
+    }
+
+    #[test]
+    fn edits_structured_combat_fields() {
+        let mut fields = CombatFields::parse(
+            "**Combatants:** [[Wolf]] ×2 · [[Cultist]] · party\r\n\r\n- Telegraph: howls",
+        );
+        assert!(fields.include_party);
+        assert_eq!(
+            fields.foes,
+            vec![("Wolf".into(), 2), ("Cultist".into(), 1)]
+        );
+        assert_eq!(fields.notes, "- Telegraph: howls");
+        fields.include_party = false;
+        fields.add("wolf");
+        fields.foes.remove(1);
+        let saved = fields.serialize();
+        assert_eq!(saved, "**Combatants:** [[Wolf]] ×3\n\n- Telegraph: howls");
+        assert_eq!(CombatFields::parse(&saved), fields);
+
+        let template = CombatFields::parse("**Combatants:** [[Monster Name]] · party");
+        assert!(template.foes.is_empty());
+        assert_eq!(template.serialize(), "**Combatants:** party");
+
+        let legacy = CombatFields::parse("Intro\n\nCombatants: [[Wolf]], [[Cultist]]\n\nEnd");
+        assert_eq!(legacy.foes.len(), 2);
+        assert_eq!(legacy.notes, "Intro\n\nEnd");
+        let linked = CombatFields::parse("Fight [[Wolf]] and [[Cultist]].");
+        assert_eq!(linked.foes.len(), 2);
+    }
+
+    #[test]
+    fn saving_throws_default_to_ability_modifiers() {
+        let block = statblock_from_markdown(
+            "```statblock\nname: Test\nstats: [16, 8, 12, 10, 14, 6]\nsaves:\n  - wis: 5\n  - strength: 0\n```",
+            "Test",
+        );
+        assert_eq!(
+            saving_throws(&block),
+            vec![
+                ("STR", 0),
+                ("DEX", -1),
+                ("CON", 1),
+                ("INT", 0),
+                ("WIS", 5),
+                ("CHA", -2)
+            ]
+        );
+        let object = json!({"scores": {"dexterity": 14}, "saves": {"DEX": 4, "charisma": 3}});
+        assert_eq!(saving_throws(&object)[1], ("DEX", 4));
+        assert_eq!(saving_throws(&object)[5], ("CHA", 3));
+        assert_eq!(saving_throws(&json!({})).len(), 6);
+    }
 
     #[test]
     fn reads_sheet_initiative_and_actions() {

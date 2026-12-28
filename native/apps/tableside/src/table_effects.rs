@@ -115,9 +115,10 @@ impl DmApp {
             self.host.set_player_state(player.clone());
         }
 
-        let mut sound = self.console.prefs["boxOfDoomSound"].as_bool().unwrap_or(true);
+        let mut sound = super::combat_panel::dice_sound_enabled(&self.console.prefs)
+            && self.console.prefs["boxOfDoomSound"].as_bool().unwrap_or(true);
         if ui.checkbox(&mut sound, "Play sound on Roll").changed() {
-            self.set_pref("boxOfDoomSound", serde_json::json!(sound));
+            self.set_dice_sound(sound);
         }
 
         ui.horizontal_wrapped(|ui| {
