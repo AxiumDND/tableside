@@ -10,8 +10,20 @@ pub struct SceneBlock {
 pub fn extract_scenes(markdown: &str) -> Vec<SceneBlock> {
     let mut scenes = Vec::new();
     let mut current: Option<SceneBlock> = None;
+    let mut quoted = false;
+    let comments = regex::Regex::new(r"(?s)<!--.*?-->").unwrap();
+    let markdown = comments.replace_all(markdown, "");
     for raw in markdown.lines() {
+        if quoted && !raw.trim_start().starts_with('>') {
+            if let Some(block) = current.take() {
+                scenes.push(block);
+            }
+            quoted = false;
+        }
         let line = raw.trim().trim_start_matches('>').trim();
+        if line.starts_with("//") {
+            continue;
+        }
         if let Some(rest) = line.strip_prefix("[!") {
             if let Some(end) = rest.find(']') {
                 let raw_kind = rest[..end]
@@ -27,10 +39,15 @@ pub fn extract_scenes(markdown: &str) -> Vec<SceneBlock> {
                     _ => raw_kind,
                 };
                 let title = rest[end + 1..].trim().to_string();
-                if rest.starts_with('/') {
+                let legacy_close = line.eq_ignore_ascii_case("[!end]")
+                    || current.as_ref().is_some_and(|block| {
+                        line.eq_ignore_ascii_case(&format!("[!end{}]", block.kind))
+                    });
+                if rest.starts_with('/') || legacy_close {
                     if let Some(block) = current.take() {
                         scenes.push(block);
                     }
+                    quoted = false;
                     continue;
                 }
                 if matches!(
@@ -45,6 +62,7 @@ pub fn extract_scenes(markdown: &str) -> Vec<SceneBlock> {
                         title,
                         lines: Vec::new(),
                     });
+                    quoted = raw.trim_start().starts_with('>');
                     continue;
                 }
             }
@@ -125,6 +143,16 @@ fn wiki_target(line: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quoted_scenes_end_before_private_notes_and_omit_comments() {
+        let md = "> [!legend] Tale\n> Public story.\n> // author note\n> <!-- hidden\n> secret -->\n\nGM only: the mayor did it.\n\n> [!gallery] Art\n> ![[One.png]]\n![[Secret.png]]\n\n[!crawl] Opening\nStart.\n[!end]\nPrivate ending.";
+        let scenes = extract_scenes(md);
+        assert_eq!(scenes.len(), 3);
+        assert_eq!(scene_body(&scenes[0]).trim(), "Public story.");
+        assert_eq!(scene_images(&scenes[1]), vec!["One.png"]);
+        assert_eq!(scene_body(&scenes[2]).trim(), "Start.");
+    }
 
     #[test]
     fn reads_greystead_style_legend_and_gallery() {

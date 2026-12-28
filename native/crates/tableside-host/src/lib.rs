@@ -318,6 +318,27 @@ impl HostHandle {
         let _ = inner.store.save(&inner.file);
     }
 
+    /// Player character tokens on the map currently shared with players.
+    pub fn assignable_tokens(&self) -> Vec<tableside_core::vtt::VttMapTokenOption> {
+        let inner = self.inner.lock();
+        inner
+            .live_map
+            .as_ref()
+            .map(|map| {
+                map.data
+                    .tokens
+                    .iter()
+                    .filter(|token| token.kind == tableside_core::map::TokenKind::Pc)
+                    .map(|token| tableside_core::vtt::VttMapTokenOption {
+                        id: token.id.clone(),
+                        label: token.label.clone(),
+                        kind: "pc".into(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub fn rotate_link(&self) -> HostStatus {
         let mut inner = self.inner.lock();
         inner.file.table_code = accounts::new_table_code();

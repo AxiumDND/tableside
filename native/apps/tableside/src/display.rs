@@ -140,8 +140,6 @@ impl DmApp {
         let d20 = (rand::random::<u8>() % 20 + 1) as i32;
         {
             let mut player = self.player.lock();
-            player.crawl = None;
-            player.clear_scenes();
             player.box_of_doom = Some(PlayerBoxOfDoom {
                 dc: 15,
                 modifier: 0,
@@ -150,6 +148,7 @@ impl DmApp {
                 success: Some(d20 >= 15),
                 label: "Box of Doom".into(),
                 started_at: now_ms(),
+                second_d20: None,
             });
         }
         self.publish_player();
@@ -569,7 +568,7 @@ impl DmApp {
                     .as_f64()
                     .map(|sec| (sec.clamp(3.0, 120.0) * 1000.0) as i64 + 2450)
                     .unwrap_or(15_000);
-                if doom.started_at > 0 && now - doom.started_at >= hold {
+                if doom.d20.is_some() && doom.started_at > 0 && now - doom.started_at >= hold {
                     player.box_of_doom = None;
                     changed = true;
                 }
@@ -590,7 +589,7 @@ impl DmApp {
         if advance {
             self.advance_gallery(1);
         }
-        if chime {
+        if chime && self.console.prefs["hourglassSound"].as_bool().unwrap_or(true) {
             self.trigger_sfx(HOURGLASS_CHIME, true);
         }
         if changed {
@@ -640,6 +639,11 @@ impl DmApp {
                 .clicked()
             {
                 self.toggle_hourglass();
+            }
+            if let Some(glass) = &state.hourglass {
+                if ui.button("Reset hourglass").clicked() {
+                    self.show_waiting_hourglass(glass.duration_ms);
+                }
             }
         }
     }

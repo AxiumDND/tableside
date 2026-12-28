@@ -515,6 +515,7 @@ impl DmApp {
             return;
         };
         let before = self.map_snapshot().unwrap();
+        let initial_camera = self.map_editor.camera();
         let mut changed = false;
         let mut delete_selected = false;
         let mut combat_tokens: Option<Vec<String>> = None;
@@ -969,7 +970,7 @@ impl DmApp {
             return;
         };
 
-        let camera_before = self.map_editor.camera();
+        let camera_before = initial_camera;
         self.draw_map_canvas(ui, &tex);
         if camera_before != self.map_editor.camera() {
             self.publish_shown_map();

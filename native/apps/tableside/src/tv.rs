@@ -178,8 +178,7 @@ pub fn draw_tv(
         || player.gallery.is_some()
         || player.video.is_some()
         || player.phone.is_some()
-        || player.hyperspace.is_some()
-        || player.box_of_doom.is_some();
+        || player.hyperspace.is_some();
 
     if scene_open {
         // Returning from a full-screen scene starts with the current picture.
@@ -222,8 +221,6 @@ pub fn draw_tv(
         draw_phone(ui, phone, campaign_folder, textures);
     } else if let Some(jump) = &player.hyperspace {
         draw_hyperspace(ui, jump, campaign_folder, textures);
-    } else if let Some(doom) = &player.box_of_doom {
-        draw_box(ui, doom);
     } else {
         let id = scene_id(ui, "tableside-tv-transition");
         let mut transition = ui
@@ -295,6 +292,9 @@ pub fn draw_tv(
         if let Some(handout) = &player.handout {
             draw_handout(ui, handout, player.image_src.is_none());
         }
+    }
+    if let Some(doom) = &player.box_of_doom {
+        draw_box(ui, doom);
     }
     if let Some(dice) = &player.dice {
         let elapsed = now - dice.started_at;
@@ -913,7 +913,7 @@ fn draw_phone(
 fn draw_box(ui: &mut egui::Ui, doom: &tableside_core::player::PlayerBoxOfDoom) {
     let rect = ui.max_rect();
     ui.painter()
-        .rect_filled(rect, 0.0, Color32::from_rgb(0x0C, 0x08, 0x08));
+        .rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(0x0C, 0x08, 0x08, 190));
     ui.painter().text(
         Pos2::new(rect.center().x, rect.min.y + 56.0),
         egui::Align2::CENTER_CENTER,
@@ -949,6 +949,19 @@ fn draw_box(ui: &mut egui::Ui, doom: &tableside_core::player::PlayerBoxOfDoom) {
         egui::FontId::proportional(72.0),
         Color32::WHITE,
     );
+    if let Some(other) = doom.second_d20 {
+        let second = die.translate(Vec2::new(die.width() + 32.0, 24.0));
+        let second = Rect::from_center_size(second.center(), die.size() * 0.6);
+        ui.painter()
+            .rect_filled(second, 12.0, Color32::from_rgb(0x3A, 0x30, 0x30));
+        ui.painter().text(
+            second.center(),
+            egui::Align2::CENTER_CENTER,
+            other.to_string(),
+            egui::FontId::proportional(40.0),
+            Color32::GRAY,
+        );
+    }
     let signed = if doom.modifier >= 0 {
         format!("+ {}", doom.modifier)
     } else {
@@ -1370,7 +1383,8 @@ mod preview_tests {
             success: Some(true),
             label: "Box of Doom".into(),
             started_at: now_ms(),
-        });
+            second_d20: None,
+            });
         player.calendar_mark = Some(tableside_core::calendar::PlayerCalendarMark::Night);
 
         for hourglass in [false, true] {

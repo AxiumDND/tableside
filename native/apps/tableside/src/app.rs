@@ -1156,6 +1156,16 @@ impl eframe::App for DmApp {
                             ui.ctx().copy_text(link);
                         }
                     });
+                    if ui
+                        .button("Rotate table link")
+                        .on_hover_text(
+                            "Old links stop working. Usernames and passwords still work on the new link.",
+                        )
+                        .clicked()
+                    {
+                        self.host.rotate_link();
+                        self.status = "Table link rotated.".into();
+                    }
                 }
                 self.draw_public_host(ui);
                 ui.label(self.host.status().setup_note);
@@ -1452,7 +1462,7 @@ if self.show_right {
                         ui.close();
                     }
                     if ui.button("Box of Doom").clicked() {
-                        self.roll_box_of_doom();
+                        self.open_box_of_doom(ui.ctx());
                         ui.close();
                     }
                 });
@@ -1557,16 +1567,24 @@ if self.show_right {
                                 self.host.remove_seat(&seat.id);
                             }
                         });
-                        if let Some(map) = &self.map_data {
-                            ui.horizontal(|ui| {
-                                for token in &map.tokens {
-                                    if ui.small_button(format!("Assign {}", token.label)).clicked()
-                                    {
-                                        self.host.assign_token(&seat.id, Some(token.id.clone()));
-                                    }
+                        let tokens = self.host.assignable_tokens();
+                        ui.horizontal_wrapped(|ui| {
+                            for token in &tokens {
+                                let assigned =
+                                    seat.assigned_token_id.as_deref() == Some(token.id.as_str());
+                                if ui
+                                    .selectable_label(assigned, format!("Assign {}", token.label))
+                                    .clicked()
+                                {
+                                    self.host.assign_token(&seat.id, Some(token.id.clone()));
                                 }
-                            });
-                        }
+                            }
+                            if seat.assigned_token_id.is_some()
+                                && ui.small_button("Unassign").clicked()
+                            {
+                                self.host.assign_token(&seat.id, None);
+                            }
+                        });
                     }
                 });
         }
@@ -1700,3 +1718,6 @@ pub(crate) mod display;
 mod quick_links;
 #[path = "file_preview.rs"]
 mod file_preview;
+
+#[path = "table_effects.rs"]
+mod table_effects;

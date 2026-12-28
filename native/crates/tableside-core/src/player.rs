@@ -186,6 +186,8 @@ pub struct PlayerBoxOfDoom {
     pub label: String,
     #[serde(default)]
     pub started_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub second_d20: Option<i32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -265,6 +267,22 @@ impl PlayerState {
                     }
                     conditions.push(label);
                 }
+                if system == SystemId::V5 {
+                    let willpower = c.willpower.or(c.max_willpower).unwrap_or(0);
+                    let max_willpower = c.max_willpower.unwrap_or(willpower);
+                    let health = format!("Health {}/{}", c.hp, c.max_hp);
+                    if condition.is_some() {
+                        conditions.insert(0, health);
+                    } else {
+                        conditions.push(format!("WP {willpower}/{max_willpower}"));
+                        conditions.push(format!("Hunger {}", c.hunger.unwrap_or(0).clamp(0, 5)));
+                        conditions.push(health);
+                    }
+                    if condition.is_some() {
+                        conditions.push(format!("WP {willpower}/{max_willpower}"));
+                        conditions.push(format!("Hunger {}", c.hunger.unwrap_or(0).clamp(0, 5)));
+                    }
+                }
                 InitiativeSnapshot {
                     id: c.id.clone(),
                     name: c.name.clone(),
@@ -274,6 +292,9 @@ impl PlayerState {
                 }
             })
             .collect();
+        if let Some(turn) = self.initiative.iter().position(|entry| entry.active) {
+            self.initiative.rotate_left(turn);
+        }
         self.sync_token_conditions(combat, system);
     }
 
