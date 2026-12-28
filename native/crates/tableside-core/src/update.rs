@@ -234,4 +234,43 @@ mod tests {
         );
         assert!(update_offer(&beta, NativeApp::Player, PackageKind::Nsis, "1.9.0").is_none());
     }
+
+    #[test]
+    fn compatibility_manifests_preserve_updates_on_every_platform() {
+        for (tag, current, expected) in [
+            ("v1.8.44", "1.9.0", false),
+            ("v1.9.0", "1.9.0", false),
+            ("v1.9.1", "1.9.0", true),
+        ] {
+            let version = release_version(tag);
+            let mut names = vec!["latest.yml".to_string(), "latest-linux.yml".to_string()];
+            for prefix in ["Tableside", "Tableside-Player"] {
+                for suffix in ["x64-setup.exe", "amd64.deb", "x86_64.AppImage"] {
+                    let name = format!("{prefix}_{version}_{suffix}");
+                    names.push(format!("{name}.sig"));
+                    names.push(name);
+                }
+            }
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            for prerelease in [false, true] {
+                let r = release(tag, &refs, prerelease);
+                for (app, prefix) in [
+                    (NativeApp::Dm, "Tableside"),
+                    (NativeApp::Player, "Tableside-Player"),
+                ] {
+                    for (kind, suffix) in [
+                        (PackageKind::Nsis, "x64-setup.exe"),
+                        (PackageKind::Deb, "amd64.deb"),
+                        (PackageKind::AppImage, "x86_64.AppImage"),
+                    ] {
+                        let offer = update_offer(&r, app, kind, current);
+                        assert_eq!(offer.is_some(), expected && !prerelease);
+                        if let Some(offer) = offer {
+                            assert_eq!(offer.asset_name, format!("{prefix}_{version}_{suffix}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

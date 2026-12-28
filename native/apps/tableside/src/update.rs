@@ -294,4 +294,39 @@ mod tests {
         let electron = release("v1.8.44", &["Tableside-Setup-1.8.44.exe"]);
         assert!(matches!(decide(&electron), UpdateCheck::NoNativeRelease));
     }
+
+    #[test]
+    fn compatibility_manifests_do_not_cause_repeated_updates_or_downgrades() {
+        fn with_manifests(version: &str) -> NativeRelease {
+            let mut names = vec!["latest.yml".to_string(), "latest-linux.yml".to_string()];
+            for prefix in ["Tableside", "Tableside-Player"] {
+                for suffix in ["x64-setup.exe", "amd64.deb", "x86_64.AppImage"] {
+                    let name = format!("{prefix}_{version}_{suffix}");
+                    names.push(format!("{name}.sig"));
+                    names.push(name);
+                }
+            }
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            release(&format!("v{version}"), &refs)
+        }
+
+        let current = with_manifests(APP_VERSION);
+        assert!(matches!(decide(&current), UpdateCheck::Current));
+
+        let mut older = with_manifests("1.8.44");
+        assert!(matches!(decide(&older), UpdateCheck::Current));
+        older.prerelease = true;
+        assert!(matches!(decide(&older), UpdateCheck::Current));
+
+        let mut newer = with_manifests("9.9.9");
+        match decide(&newer) {
+            UpdateCheck::Available(offer) => {
+                assert!(offer.asset_name.starts_with("Tableside_9.9.9_"));
+                assert!(offer.signature_url.is_some());
+            }
+            other => panic!("expected a newer native update, got {other:?}"),
+        }
+        newer.prerelease = true;
+        assert!(matches!(decide(&newer), UpdateCheck::Current));
+    }
 }

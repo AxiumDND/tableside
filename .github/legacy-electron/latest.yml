@@ -1,0 +1,8 @@
+version: 1.8.44
+files:
+  - url: ../v1.8.44/Tableside-Setup-1.8.44.exe
+    sha512: 3E+MRRGJpS3T8wYX772pCWnin0Ts8njOSAXM3BLKNwqwiKSmFGr3gQtSIabBfEb81nq/EXzzyoDMVGS8UAdgMg==
+    size: 227346416
+path: ../v1.8.44/Tableside-Setup-1.8.44.exe
+sha512: 3E+MRRGJpS3T8wYX772pCWnin0Ts8njOSAXM3BLKNwqwiKSmFGr3gQtSIabBfEb81nq/EXzzyoDMVGS8UAdgMg==
+releaseDate: '2026-12-27T21:57:24.075Z'

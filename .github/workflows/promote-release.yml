@@ -15,13 +15,29 @@ jobs:
   promote:
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
       - name: Promote tag to stable Latest
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.tag }}
         run: |
+          set -euo pipefail
           if [[ ! "$TAG" =~ ^v[0-9] ]]; then
             echo "Expected a v* tag such as v1.8.10"
             exit 1
+          fi
+          kind="$(node scripts/native-release.mjs kind "$TAG")"
+          if [ "$kind" = native ]; then
+            # Verify against the public key embedded in the tagged release.
+            git fetch --depth=1 origin "refs/tags/$TAG"
+            git show FETCH_HEAD:native/updater.pub > "$RUNNER_TEMP/updater.pub"
+            mkdir -p "$RUNNER_TEMP/release-assets"
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release-assets"
+            node scripts/native-release.mjs verify "$TAG" "$RUNNER_TEMP/release-assets" "$RUNNER_TEMP/updater.pub"
+            node scripts/native-release.mjs verify-legacy "$RUNNER_TEMP/release-assets"
           fi
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest

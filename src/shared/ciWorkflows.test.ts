@@ -34,16 +34,16 @@ describe('CI workflows', () => {
     const releaseChecks = jobBody(workflow('release.yml'), 'checks')
     expect(runCommands(releaseChecks)).toEqual(runCommands(prChecks))
     expect(releaseChecks).toMatch(/node-version: 22/)
-    expect(jobBody(workflow('release.yml'), 'windows')).toMatch(/needs: checks/)
-    expect(jobBody(workflow('release.yml'), 'linux')).toMatch(/needs: checks/)
+    expect(jobBody(workflow('release.yml'), 'windows')).toMatch(/needs: \[checks, release-type\]/)
+    expect(jobBody(workflow('release.yml'), 'linux')).toMatch(/needs: \[checks, release-type\]/)
     expect(runCommands(jobBody(workflow('release.yml'), 'linux'))).toContain('npm run dist:linux')
   })
 
   it('finds jobs when workflow YAML uses CRLF line endings', () => {
     const crlf = workflow('release.yml').replace(/\n/g, '\r\n')
     expect(runCommands(jobBody(crlf, 'checks'))).toContain('npm run lint')
-    expect(jobBody(crlf, 'windows')).toMatch(/needs: checks/)
-    expect(jobBody(crlf, 'linux')).toMatch(/needs: checks/)
+    expect(jobBody(crlf, 'windows')).toMatch(/needs: \[checks, release-type\]/)
+    expect(jobBody(crlf, 'linux')).toMatch(/needs: \[checks, release-type\]/)
   })
 
   it('publishes every v* tag as a pre-release until it is promoted', () => {
@@ -51,6 +51,34 @@ describe('CI workflows', () => {
     expect(publish).toMatch(/needs:\s*\[windows,\s*linux\]/)
     expect(publish).toMatch(/prerelease:\s*true/)
     expect(publish).toMatch(/make_latest:\s*false/)
+  })
+
+  it('publishes native DM and player packages only after verifying their signatures', () => {
+    const yaml = workflow('release.yml')
+    expect(jobBody(yaml, 'release-type')).toContain('native-release.mjs preflight')
+    for (const platform of ['windows', 'linux']) {
+      expect(jobBody(yaml, platform)).toContain("if: needs.release-type.outputs.kind == 'electron'")
+      const native = jobBody(yaml, `native-${platform}`)
+      expect(native).toMatch(/needs: \[checks, release-type\]/)
+      expect(native).toContain("if: needs.release-type.outputs.kind == 'native'")
+      expect(native).toContain('secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY')
+      expect(native).toContain('secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD')
+      expect(native).toContain('is required to publish a native release')
+      const verify = native.indexOf(`native-release.mjs collect "$GITHUB_REF_NAME" ${platform}`)
+      expect(verify).toBeGreaterThan(-1)
+      expect(native.indexOf('actions/upload-artifact')).toBeGreaterThan(verify)
+    }
+    const publish = jobBody(yaml, 'publish-native')
+    expect(publish).toMatch(/needs: \[release-type, native-windows, native-linux\]/)
+    expect(publish).toMatch(/prerelease:\s*true/)
+    expect(publish).toMatch(/make_latest:\s*false/)
+    const verify = publish.indexOf('native-release.mjs verify')
+    expect(verify).toBeGreaterThan(-1)
+    expect(publish.indexOf('softprops/action-gh-release')).toBeGreaterThan(verify)
+
+    const promote = workflow('promote-release.yml')
+    expect(promote.indexOf('native-release.mjs verify')).toBeGreaterThan(-1)
+    expect(promote.indexOf('gh release edit')).toBeGreaterThan(promote.indexOf('native-release.mjs verify'))
   })
 
   it('promotes a chosen tag to GitHub Latest', () => {

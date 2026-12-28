@@ -1,0 +1,12 @@
+version: 1.8.44
+files:
+  - url: ../v1.8.44/Tableside-1.8.44.AppImage
+    sha512: 12IdVBoNc9d0NdpL7aHkSbbwW1rYQ5VcQKOmnNlknwJkuGxJ5y0R8lPahK00dVLBDrNv+CUDbU1E/csYOr89BA==
+    size: 215297595
+    blockMapSize: 224847
+  - url: ../v1.8.44/Tableside-1.8.44.deb
+    sha512: EBapmHBjYR1csnxdDUGOuoHB+HOsbRV8bHYCtpHtZj8gCtxgGjCwrYMpkthzbEtyYwnTkA8Sb4olvFFsiEGVUw==
+    size: 200951516
+path: ../v1.8.44/Tableside-1.8.44.AppImage
+sha512: 12IdVBoNc9d0NdpL7aHkSbbwW1rYQ5VcQKOmnNlknwJkuGxJ5y0R8lPahK00dVLBDrNv+CUDbU1E/csYOr89BA==
+releaseDate: '2026-12-27T21:55:47.899Z'
