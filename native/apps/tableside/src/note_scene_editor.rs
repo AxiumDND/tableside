@@ -1,6 +1,6 @@
 use super::*;
-use tableside_core::scene_edit::SceneEdit;
 use tableside_core::scene_edit::MediaKind;
+use tableside_core::scene_edit::SceneEdit;
 
 #[derive(Clone)]
 enum Request {

@@ -1848,11 +1848,11 @@ impl DmApp {
                             if scene_editor::is_scene(s) {
                                 if let Some(next) = scene_editor::draw(
                                     ui,
-                                    &self.note_text,
+                                    note_text,
                                     s,
-                                    self.campaign.as_ref(),
-                                    self.open_path.as_deref().unwrap_or(""),
-                                    &mut self.textures,
+                                    campaign.as_ref(),
+                                    open_path.as_deref().unwrap_or(""),
+                                    textures,
                                 ) {
                                     action = Some((index, Action::Change(next)));
                                 }

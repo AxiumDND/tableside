@@ -5,7 +5,9 @@ use std::io::Result;
 use std::ops::Range;
 use std::path::Path;
 
-use crate::files::{self, art_folder, checked_path, error, extension, join_rel, parent, re, stem, unique_name};
+use crate::files::{
+    self, art_folder, checked_path, error, extension, join_rel, parent, re, stem, unique_name,
+};
 use crate::layout::{is_audio_ext, is_image_ext};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,7 +153,8 @@ pub fn import_media(root: &Path, note: &str, source: &Path, kind: MediaKind) -> 
             .open(&dest)
         {
             Ok(mut out) => {
-                let copied = fs::File::open(source).and_then(|mut input| std::io::copy(&mut input, &mut out));
+                let copied = fs::File::open(source)
+                    .and_then(|mut input| std::io::copy(&mut input, &mut out));
                 if let Err(e) = copied {
                     drop(out);
                     let _ = fs::remove_file(&dest);
