@@ -77,7 +77,7 @@ impl DmApp {
         self.console.search_cache = None;
         self.status = "Saved.".into();
         self.sync_note_web();
-        self.open_note_web_sheet();
+        self.show_web = true;
         Ok(())
     }
 
