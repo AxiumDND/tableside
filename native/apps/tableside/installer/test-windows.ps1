@@ -85,4 +85,12 @@ Run-Installer $dm[0].FullName
 Assert (Test-Path (Join-Path $newDirectory 'Tableside.exe')) 'Native reinstall succeeds'
 Assert ((Get-FileHash $settings).Hash -eq $settingsHash) 'Settings preserved after reinstall'
 
+$bundledFFmpeg = Join-Path $newDirectory 'ffmpeg\ffmpeg.exe'
+Assert (Test-Path $bundledFFmpeg) 'Native DM includes FFmpeg'
+foreach ($notice in @('NOTICE.txt', 'LGPL-3.0.txt', 'GPL-3.0.txt')) {
+    Assert (Test-Path (Join-Path $newDirectory "ffmpeg\$notice")) "Native DM includes FFmpeg $notice"
+}
+& $bundledFFmpeg -hide_banner -version
+Assert ($LASTEXITCODE -eq 0) 'Installed FFmpeg runs'
+
 Write-Output 'Windows migration integration test passed.'

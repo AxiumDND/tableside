@@ -37,5 +37,7 @@ pack_one() {
   )
 }
 
+node "$root/ffmpeg/fetch.mjs"
 pack_one apps/tableside
 pack_one apps/tableside-player
+node "$root/ffmpeg/verify-packages.mjs"
