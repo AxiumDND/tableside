@@ -65,6 +65,7 @@ impl DmApp {
             .collapsible(false)
             .resizable(false)
             .default_width(320.0)
+            .default_pos(ctx.content_rect().center() - egui::vec2(160.0, 100.0))
             .show(ctx, |ui| self.box_of_doom_controls(ui, &mut settings));
         settings.open = open;
         ctx.data_mut(|d| d.insert_temp(settings_id(), settings));

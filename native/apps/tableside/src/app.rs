@@ -484,6 +484,7 @@ impl DmApp {
             }
         }
         self.record_note_disk();
+        self.sync_token_spaces();
     }
 
     fn save_note(&mut self) {
