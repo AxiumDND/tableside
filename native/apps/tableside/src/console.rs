@@ -60,7 +60,7 @@ enum Dialog {
 
 pub(super) struct ConsoleState {
     pub(super) prefs: Value,
-    campaign_prefs: Value,
+    pub(super) campaign_prefs: Value,
     dialog: Option<Dialog>,
     dialog_error: String,
     dialog_focus: bool,
@@ -71,8 +71,8 @@ pub(super) struct ConsoleState {
     expanded: HashSet<String>,
     collapsed: HashSet<String>,
     revealed: Option<String>,
-    currencies: Vec<Currency>,
-    campaign_name: String,
+    pub(super) currencies: Vec<Currency>,
+    pub(super) campaign_name: String,
     lookup: lookup_panel::LookupState,
     last_layout: Option<(bool, bool, String)>,
     last_mode: Option<bool>,
@@ -470,11 +470,13 @@ impl DmApp {
         self.host.set_player_state(player.clone());
     }
 
-    fn clear_open_file(&mut self) {
+    pub(super) fn clear_open_file(&mut self) {
         self.open_path = None;
         self.note_text.clear();
         self.note_dirty = false;
         self.editing = false;
+        self.file_sync.conflict = false;
+        self.map_editor.dirty = false;
         self.map_data = None;
         self.fog_cells.clear();
         self.selected_image = None;
@@ -492,17 +494,8 @@ impl DmApp {
         };
         self.console.campaign_prefs = settings::campaign_settings(&campaign.folder);
         if let Some(path) = self.open_path.clone() {
-            if !campaign.folder.join(&path).exists() {
-                self.clear_open_file();
-            } else if !self.note_dirty {
-                let editing = self.editing;
-                let selected = self.selected_image.clone();
-                self.navigating_history = true;
-                self.open_file(&path);
-                self.navigating_history = false;
-                self.editing = editing;
-                self.selected_image = selected;
-            }
+            let folder = campaign.folder.clone();
+            self.refresh_open_file(&folder, &path);
         }
     }
 
@@ -1439,9 +1432,7 @@ impl DmApp {
     fn submit_dialog(&mut self, dialog: &Dialog) -> std::io::Result<bool> {
         if let Dialog::DiscardEdits = dialog {
             if let Some(path) = self.open_path.clone() {
-                self.navigating_history = true;
-                self.open_file(&path);
-                self.navigating_history = false;
+                self.discard_and_reopen(&path);
             }
             return Ok(true);
         }

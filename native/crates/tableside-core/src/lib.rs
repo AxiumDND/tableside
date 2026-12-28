@@ -22,6 +22,7 @@ pub mod settings;
 pub mod update;
 pub mod version;
 pub mod vtt;
+pub mod watch;
 
 pub use accounts::{AccountFile, AccountStore, StoredAccount};
 pub use campaign::{load_campaign, Campaign, CampaignTreeNode};
