@@ -1421,14 +1421,7 @@ if self.show_right {
                     egui::ScrollArea::vertical()
                         .id_salt(("reading", &path))
                         .show(ui, |ui| {
-                    follow = draw_markdown(
-                        ui,
-                        &self.note_text,
-                        self.campaign.as_ref(),
-                        &path,
-                        &mut self.textures,
-                        &mut self.selected_image,
-                    );
+                    follow = self.draw_interactive_note(ui, &path);
                 });
                 if let Some(target) = follow {
                     self.open_file(&target);

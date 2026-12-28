@@ -1,4 +1,7 @@
 use super::*;
+
+#[path = "markdown_cards.rs"]
+mod cards;
 use crate::theme::{blood, line, moss, muted, raised};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -8,11 +11,13 @@ enum Block {
         kind: String,
         title: String,
         body: Vec<Block>,
+        source: Option<tableside_core::note_cards::Callout>,
     },
     Code {
         lang: String,
         text: String,
     },
+    Shop(usize),
 }
 
 fn canonical(kind: &str) -> String {
@@ -71,6 +76,10 @@ fn unquote(line: &str) -> String {
 }
 
 fn strip_comments(markdown: &str) -> Vec<String> {
+    source_lines(markdown).into_iter().map(|l| l.text).collect()
+}
+
+fn source_lines(markdown: &str) -> Vec<SourceLine> {
     let mut result = Vec::new();
     let mut fence = false;
     let mut comment = false;
@@ -81,14 +90,24 @@ fn strip_comments(markdown: &str) -> Vec<String> {
             start = end + 2;
         }
     }
-    for line in &lines[start..] {
+    for (index, line) in lines.iter().enumerate().skip(start) {
         if !comment && line.trim_start().starts_with("```") {
             fence = !fence;
-            result.push((*line).to_string());
+            result.push(SourceLine {
+                text: (*line).to_string(),
+                index,
+                quotes: 0,
+                shop: ShopMark::None,
+            });
             continue;
         }
         if fence {
-            result.push((*line).to_string());
+            result.push(SourceLine {
+                text: (*line).to_string(),
+                index,
+                quotes: 0,
+                shop: ShopMark::None,
+            });
             continue;
         }
         let mut rest = *line;
@@ -118,22 +137,85 @@ fn strip_comments(markdown: &str) -> Vec<String> {
         if out.trim_start().starts_with("//") {
             continue;
         }
-        result.push(out);
+        result.push(SourceLine {
+            text: out,
+            index,
+            quotes: 0,
+            shop: ShopMark::None,
+        });
     }
     result
 }
 
+#[derive(Debug, Clone)]
+struct SourceLine {
+    text: String,
+    index: usize,
+    quotes: usize,
+    shop: ShopMark,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+enum ShopMark {
+    #[default]
+    None,
+    Start(usize),
+    Skip,
+}
+
+impl std::ops::Deref for SourceLine {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
+
+impl SourceLine {
+    fn unquoted(&self) -> Self {
+        Self {
+            text: unquote(&self.text),
+            index: self.index,
+            quotes: self.quotes + 1,
+            shop: self.shop,
+        }
+    }
+}
+
 fn parse(lines: &[String]) -> Vec<Block> {
+    let lines: Vec<SourceLine> = lines
+        .iter()
+        .enumerate()
+        .map(|(index, text)| SourceLine {
+            text: text.clone(),
+            index,
+            quotes: 0,
+            shop: ShopMark::None,
+        })
+        .collect();
+    parse_source(&lines)
+}
+
+fn parse_source(lines: &[SourceLine]) -> Vec<Block> {
     let mut index = 0;
     parse_until(lines, &mut index, None)
 }
 
-fn parse_until(lines: &[String], index: &mut usize, closing: Option<&str>) -> Vec<Block> {
+fn parse_until(lines: &[SourceLine], index: &mut usize, closing: Option<&str>) -> Vec<Block> {
     let mut blocks = Vec::new();
     while *index < lines.len() {
         let line = &lines[*index];
         let trimmed = line.trim();
+        let start_index = line.index;
         *index += 1;
+
+        match line.shop {
+            ShopMark::Start(shop) => {
+                blocks.push(Block::Shop(shop));
+                continue;
+            }
+            ShopMark::Skip => continue,
+            ShopMark::None => {}
+        }
 
         if trimmed.starts_with("```") {
             let lang = trimmed.trim_start_matches('`').trim().to_lowercase();
@@ -144,7 +226,7 @@ fn parse_until(lines: &[String], index: &mut usize, closing: Option<&str>) -> Ve
                 if next.trim().starts_with("```") {
                     break;
                 }
-                body.push(next.as_str());
+                body.push(next.text.as_str());
             }
             blocks.push(Block::Code {
                 lang,
@@ -166,7 +248,24 @@ fn parse_until(lines: &[String], index: &mut usize, closing: Option<&str>) -> Ve
                 .any(|l| close_marker(l).as_deref() == Some(kind.as_str()));
             if has_close {
                 let body = parse_until(lines, index, Some(&kind));
-                blocks.push(Block::Callout { kind, title, body });
+                let last = &lines[*index - 1];
+                let closed = *index > 0
+                    && last.index > start_index
+                    && close_marker(last).as_deref() == Some(kind.as_str());
+                let source = closed.then(|| tableside_core::note_cards::Callout {
+                    kind: kind.clone(),
+                    title: title.clone(),
+                    start: start_index,
+                    end: last.index + 1,
+                    body_quotes: line.quotes,
+                    quoted: false,
+                });
+                blocks.push(Block::Callout {
+                    kind,
+                    title,
+                    body,
+                    source,
+                });
             } else {
                 // Keep the remaining note readable if a closing marker is missing.
                 if !title.is_empty() {
@@ -181,19 +280,28 @@ fn parse_until(lines: &[String], index: &mut usize, closing: Option<&str>) -> Ve
             if let Some((kind, title)) = open_marker(&first) {
                 let mut body = Vec::new();
                 while *index < lines.len() && lines[*index].trim_start().starts_with('>') {
-                    body.push(unquote(&lines[*index]));
+                    body.push(lines[*index].unquoted());
                     *index += 1;
                 }
+                let source = Some(tableside_core::note_cards::Callout {
+                    kind: kind.clone(),
+                    title: title.clone(),
+                    start: start_index,
+                    end: lines[*index - 1].index + 1,
+                    body_quotes: line.quotes + 1,
+                    quoted: true,
+                });
                 blocks.push(Block::Callout {
                     kind,
                     title,
-                    body: parse(&body),
+                    body: parse_source(&body),
+                    source,
                 });
                 continue;
             }
-            let mut body = vec![first];
+            let mut body = vec![line.unquoted()];
             while *index < lines.len() && lines[*index].trim_start().starts_with('>') {
-                let next = unquote(&lines[*index]);
+                let next = lines[*index].unquoted();
                 if open_marker(&next).is_some() {
                     break;
                 }
@@ -203,12 +311,13 @@ fn parse_until(lines: &[String], index: &mut usize, closing: Option<&str>) -> Ve
             blocks.push(Block::Callout {
                 kind: "quote".into(),
                 title: String::new(),
-                body: parse(&body),
+                body: parse_source(&body),
+                source: None,
             });
             continue;
         }
 
-        blocks.push(Block::Line(line.clone()));
+        blocks.push(Block::Line(line.text.clone()));
     }
     blocks
 }
@@ -226,6 +335,8 @@ struct Span {
 #[derive(Debug, Clone, PartialEq)]
 enum Link {
     Note(String),
+    Markdown(String),
+    Embed(String),
     Url(String),
 }
 
@@ -274,15 +385,18 @@ fn parse_inline(text: &str, format: Format, out: &mut Vec<Span>) {
         if let Some(after) = rest.strip_prefix("![[").or_else(|| rest.strip_prefix("[[")) {
             if let Some(end) = after.find("]]") {
                 let raw = &after[..end];
-                let label = raw
-                    .split('|')
-                    .nth(1)
-                    .unwrap_or_else(|| raw.split('|').next().unwrap_or(raw));
+                let parsed = tableside_core::wiki::parse(raw);
+                let embed = rest.starts_with("![[");
                 out.push(Span {
-                    text: label.trim().to_string(),
+                    text: parsed.label,
                     bold: format.bold,
                     italic: format.italic,
-                    link: Some(Link::Note(raw.to_string())),
+                    strike: format.strike,
+                    link: Some(if embed {
+                        Link::Embed(raw.to_string())
+                    } else {
+                        Link::Note(raw.to_string())
+                    }),
                     ..Default::default()
                 });
                 i = text.len() - after.len() + end + 2;
@@ -300,7 +414,7 @@ fn parse_inline(text: &str, format: Format, out: &mut Vec<Span>) {
                     let link = if target.starts_with("https://") || target.starts_with("http://") {
                         Link::Url(target.to_string())
                     } else {
-                        Link::Note(target.to_string())
+                        Link::Markdown(target.to_string())
                     };
                     out.push(Span {
                         text: plain(label),
@@ -531,6 +645,15 @@ struct Renderer<'a> {
     counter: usize,
     hide_bundled: bool,
     bundled_image: Option<String>,
+    source: &'a str,
+    editable: bool,
+    lookup: &'a [LookupRecord],
+    change: Option<cards::Change>,
+    load_lookup: bool,
+    shops: Vec<tableside_core::shop::Shop>,
+    currencies: std::cell::OnceCell<Vec<tableside_core::settings::Currency>>,
+    links: HashMap<(bool, String), Option<tableside_core::wiki::Resolved>>,
+    images: HashMap<String, Option<String>>,
 }
 
 impl Renderer<'_> {
@@ -560,13 +683,50 @@ impl Renderer<'_> {
                     rich = rich.monospace().background_color(raised());
                 }
                 match span.link {
-                    Some(Link::Note(target)) => {
+                    Some(Link::Embed(target)) => {
+                        let image = self.campaign.and_then(|c| {
+                            tableside_core::wiki::resolve_image(c, self.note_path, &target)
+                        });
+                        if image.is_some() {
+                            self.image(ui, &target, 160.0, 160.0);
+                        } else {
+                            let resolved = self.campaign.and_then(|c| {
+                                tableside_core::wiki::resolve(c, &target, self.note_path)
+                            });
+                            if let Some(resolved) = resolved {
+                                self.note_link(ui, rich, resolved);
+                            } else {
+                                ui.label(rich.color(muted()));
+                            }
+                        }
+                    }
+                    Some(link @ (Link::Note(_) | Link::Markdown(_))) => {
+                        let (markdown, target) = match link {
+                            Link::Markdown(t) => (true, t),
+                            Link::Note(t) => (false, t),
+                            _ => unreachable!(),
+                        };
+                        let campaign = self.campaign;
+                        let from = self.note_path;
                         let resolved = self
-                            .campaign
-                            .and_then(|campaign| resolve_note_link(campaign, &target));
-                        if let Some(path) = resolved {
-                            if ui.link(rich.color(gold())).on_hover_text(&path).clicked() {
-                                self.follow = Some(path);
+                            .links
+                            .entry((markdown, target.clone()))
+                            .or_insert_with(|| {
+                                campaign.and_then(|c| {
+                                    if markdown {
+                                        tableside_core::wiki::resolve_markdown(c, &target, from)
+                                    } else {
+                                        tableside_core::wiki::resolve(c, &target, from)
+                                    }
+                                })
+                            })
+                            .clone();
+                        if let Some(resolved) = resolved {
+                            if resolved.kind == tableside_core::wiki::LinkKind::Image && !markdown {
+                                let name = resolved.path.clone();
+                                self.image(ui, &name, 160.0, 160.0);
+                            } else {
+                                self.note_link(ui, rich, resolved);
                             }
                         } else {
                             ui.label(rich.color(gold()));
@@ -593,8 +753,16 @@ impl Renderer<'_> {
         if self.hide_bundled && self.bundled_image.as_deref() == Some(name) {
             return;
         }
-        let resolved = resolve_map_image(campaign, self.note_path, name)
-            .or_else(|| resolve_campaign_media(campaign, name));
+        let from = self.note_path;
+        let resolved = self
+            .images
+            .entry(name.to_string())
+            .or_insert_with(|| {
+                tableside_core::wiki::resolve_image(campaign, from, name)
+                    .or_else(|| resolve_map_image(campaign, from, name))
+                    .or_else(|| resolve_campaign_media(campaign, name))
+            })
+            .clone();
         if let Some(rel) = resolved {
             if let Some(tex) = self.textures.get(ui.ctx(), &campaign.folder.join(&rel)) {
                 let size = tex.resolution_vec2();
@@ -823,13 +991,23 @@ impl Renderer<'_> {
         ui.add_space(8.0);
     }
 
-    fn callout(&mut self, ui: &mut egui::Ui, kind: &str, title: &str, body: &[Block]) {
+    fn callout(
+        &mut self,
+        ui: &mut egui::Ui,
+        kind: &str,
+        title: &str,
+        body: &[Block],
+        source: Option<&tableside_core::note_cards::Callout>,
+    ) {
         if matches!(kind, "text" | "prose") {
             self.blocks(ui, body, false);
             return;
         }
         self.counter += 1;
         let id = (self.note_path.to_string(), self.counter);
+        if !title.is_empty() {
+            self.scroll_to_heading(ui, title);
+        }
         let accent = match kind {
             "gmonly" | "danger" => blood(),
             "combat" | "warning" => Color32::from_rgb(0xD9, 0x9A, 0x55),
@@ -895,6 +1073,13 @@ impl Renderer<'_> {
                 } else if kind == "quote" {
                     self.blocks(ui, body, true);
                 } else {
+                    let special = source.filter(|c| {
+                        self.campaign.is_some() && matches!(c.kind.as_str(), "party" | "treasure")
+                    });
+                    if let Some(card) = special {
+                        self.special_card(ui, card, body);
+                        return;
+                    }
                     let label = block_label(kind);
                     let color = if accent == line() { gold() } else { accent };
                     ui.horizontal_wrapped(|ui| {
@@ -951,7 +1136,13 @@ impl Renderer<'_> {
             let block = &blocks[i];
             i += 1;
             match block {
-                Block::Callout { kind, title, body } => self.callout(ui, kind, title, body),
+                Block::Callout {
+                    kind,
+                    title,
+                    body,
+                    source,
+                } => self.callout(ui, kind, title, body, source.as_ref()),
+                Block::Shop(index) => self.shop_card(ui, *index),
                 Block::Code { lang, text } => {
                     if lang == "statblock" {
                         self.statblock(ui, text);
@@ -999,6 +1190,7 @@ impl Renderer<'_> {
                     }
                     if let Some((level, title)) = heading_line(t) {
                         ui.add_space(if level <= 2 { 8.0 } else { 4.0 });
+                        self.scroll_to_heading(ui, title);
                         self.rich(
                             ui,
                             title,
@@ -1086,6 +1278,17 @@ fn field_name(key: &str) -> String {
     }
 }
 
+type LinkCache = (
+    HashMap<(bool, String), Option<tableside_core::wiki::Resolved>>,
+    HashMap<String, Option<String>>,
+);
+
+pub(super) struct DrawOutput {
+    pub follow: Option<String>,
+    pub change: Option<cards::Change>,
+    pub load_lookup: bool,
+}
+
 pub(super) fn draw(
     ui: &mut egui::Ui,
     markdown: &str,
@@ -1094,7 +1297,68 @@ pub(super) fn draw(
     textures: &mut TextureCache,
     selected: &mut Option<String>,
 ) -> Option<String> {
-    let blocks = parse(&strip_comments(markdown));
+    draw_with(ui, markdown, campaign, note_path, textures, selected, None).follow
+}
+
+pub(super) fn draw_with(
+    ui: &mut egui::Ui,
+    markdown: &str,
+    campaign: Option<&Campaign>,
+    note_path: &str,
+    textures: &mut TextureCache,
+    selected: &mut Option<String>,
+    editable_lookup: Option<&[LookupRecord]>,
+) -> DrawOutput {
+    let mut lines = source_lines(markdown);
+    let mut shops = Vec::new();
+    if let Some(c) = campaign {
+        if c.system == SystemId::Dnd5e && tableside_core::shop::is_shop_note(note_path, markdown) {
+            shops = tableside_core::shop::shops(markdown);
+            for (index, shop) in shops.iter().enumerate() {
+                if let Some(section) = &shop.stock {
+                    for line in &mut lines {
+                        if line.index == section.start_line {
+                            line.shop = ShopMark::Start(index);
+                        } else if line.index > section.start_line && line.index < section.end_line {
+                            line.shop = ShopMark::Skip;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut blocks = parse_source(&lines);
+    for (index, shop) in shops.iter().enumerate() {
+        if shop.stock.is_none() {
+            blocks.push(Block::Shop(index));
+        }
+    }
+    let editable = editable_lookup.is_some();
+    let cache_id = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        note_path.hash(&mut h);
+        if let Some(c) = campaign {
+            c.folder.hash(&mut h);
+            c.files.hash(&mut h);
+            fn hash_tree(
+                nodes: &[CampaignTreeNode],
+                h: &mut std::collections::hash_map::DefaultHasher,
+            ) {
+                for n in nodes {
+                    n.relative_path.hash(h);
+                    if let Some(children) = &n.children {
+                        hash_tree(children, h);
+                    }
+                }
+            }
+            hash_tree(&c.tree, &mut h);
+        }
+        egui::Id::unique(("markdown-link-cache", h.finish()))
+    };
+    let (links, images) = ui
+        .data(|d| d.get_temp::<LinkCache>(cache_id))
+        .unwrap_or_default();
     let mut renderer = Renderer {
         campaign,
         note_path,
@@ -1105,11 +1369,34 @@ pub(super) fn draw(
         hide_bundled: theme::hide_bundled()
             && tableside_core::files::has_bundled_portrait(markdown),
         bundled_image: None,
+        source: markdown,
+        editable,
+        lookup: editable_lookup.unwrap_or(&[]),
+        change: None,
+        load_lookup: false,
+        shops,
+        currencies: std::cell::OnceCell::new(),
+        links,
+        images,
     };
-    ui.push_id(("note", note_path), |ui| {
+    ui.push_id(("note", note_path, editable), |ui| {
         renderer.blocks(ui, &blocks, false);
     });
-    renderer.follow
+    ui.data_mut(|d| {
+        d.insert_temp(
+            cache_id,
+            (
+                std::mem::take(&mut renderer.links),
+                std::mem::take(&mut renderer.images),
+            ) as LinkCache,
+        )
+    });
+    cards::clear_pending_heading(ui.ctx(), note_path);
+    DrawOutput {
+        follow: renderer.follow,
+        change: renderer.change,
+        load_lookup: renderer.load_lookup,
+    }
 }
 
 #[cfg(test)]
@@ -1190,5 +1477,208 @@ mod tests {
             }
         });
         output.textures_delta.clear();
+    }
+
+    struct UiTest {
+        ctx: egui::Context,
+        campaign: Campaign,
+        path: String,
+        text: String,
+        editable: bool,
+        textures: TextureCache,
+        selected: Option<String>,
+        labels: Vec<(String, Pos2)>,
+        follow: Option<String>,
+        changes: usize,
+    }
+
+    impl UiTest {
+        fn new(path: &str, text: &str, editable: bool) -> Self {
+            let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/greystead");
+            let ctx = egui::Context::default();
+            theme::apply(&ctx);
+            let mut test = Self {
+                ctx,
+                campaign: load_campaign(&root).unwrap(),
+                path: path.into(),
+                text: text.into(),
+                editable,
+                textures: TextureCache::new(),
+                selected: None,
+                labels: Vec::new(),
+                follow: None,
+                changes: 0,
+            };
+            test.frame(Vec::new());
+            test.frame(Vec::new());
+            test
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>) {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 2400.0))),
+                events,
+                ..Default::default()
+            };
+            let lookup: Vec<LookupRecord> = Vec::new();
+            let mut output = self.ctx.run_ui(input, |ui| {
+                let out = draw_with(
+                    ui,
+                    &self.text,
+                    Some(&self.campaign),
+                    &self.path,
+                    &mut self.textures,
+                    &mut self.selected,
+                    self.editable.then_some(lookup.as_slice()),
+                );
+                if let Some(change) = out.change {
+                    self.text = change.markdown;
+                    self.changes += 1;
+                }
+                if out.follow.is_some() {
+                    self.follow = out.follow;
+                }
+            });
+            output.textures_delta.clear();
+            self.labels.clear();
+            fn collect(shape: &egui::Shape, labels: &mut Vec<(String, Pos2)>) {
+                match shape {
+                    egui::Shape::Text(t) => {
+                        let center = t.pos + t.galley.rect.center().to_vec2();
+                        labels.push((t.galley.text().to_string(), center));
+                    }
+                    egui::Shape::Vec(v) => {
+                        for s in v {
+                            collect(s, labels);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for clipped in &output.shapes {
+                collect(&clipped.shape, &mut self.labels);
+            }
+        }
+
+        fn has(&self, label: &str) -> bool {
+            self.labels.iter().any(|(l, _)| l == label)
+        }
+
+        fn click(&mut self, label: &str, nth: usize) {
+            let pos = self
+                .labels
+                .iter()
+                .filter(|(l, _)| l == label)
+                .nth(nth)
+                .unwrap_or_else(|| panic!("missing {label:?} #{nth}; labels: {:?}", self.labels))
+                .1;
+            self.frame(vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                self.frame(vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                }]);
+            }
+            self.frame(vec![egui::Event::PointerGone]);
+        }
+    }
+
+    #[test]
+    fn follows_wiki_links_to_notes_and_headings() {
+        let mut t = UiTest::new(
+            "Sessions/Test.md",
+            "[[Bren Oak|the fighter]] and [[#Ending]]\n\n## Ending",
+            true,
+        );
+        t.click("the fighter", 0);
+        assert_eq!(t.follow.as_deref(), Some("Party/PC — Bren Oak.md"));
+    }
+
+    #[test]
+    fn edits_the_selected_party_card_through_the_ui() {
+        let source = "[!party] First\r\n- [[Marta Fenn]]\r\n[!party] Second\r\n- [[Bren Oak]]\r\n[!/party]\r\n[!/party]\r\n";
+        let mut t = UiTest::new("Sessions/Test.md", source, true);
+        assert!(t.has("Human (Medium)"), "{:?}", t.labels);
+        t.click("Edit", 1);
+        t.click("Add NPC…", 0);
+        let npc = tableside_core::note_cards::npc_notes(&tableside_core::wiki::notes(&t.campaign))
+            .into_iter()
+            .next()
+            .unwrap();
+        t.click(
+            &format!("{}    NPC", tableside_core::wiki::display_name(&npc.stem)),
+            0,
+        );
+        assert_eq!(t.changes, 1);
+        assert!(t
+            .text
+            .starts_with("[!party] First\r\n- [[Marta Fenn]]\r\n[!party] Second\r\n"));
+        let second = t.text.split("[!party] Second").nth(1).unwrap();
+        assert!(second.contains(&npc.stem), "{}", t.text);
+
+        t.click("Edit", 0);
+        t.click("Remove", 0);
+        assert!(!t.text.starts_with("[!party] First\r\n- [[Marta Fenn]]"));
+    }
+
+    #[test]
+    fn adds_treasure_items_and_changes_shop_stock_through_the_ui() {
+        let source = "[!treasure] One\n**Coin:** 1 gp\n[!/treasure]\n[!treasure] Two\n**Coin:** 2 gp\n[!/treasure]\n";
+        let mut t = UiTest::new("Sessions/Test.md", source, true);
+        t.click("Edit", 1);
+        t.click("Add item…", 0);
+        t.campaign.tree.push(CampaignTreeNode {
+            name: "Test Rope.md".into(),
+            relative_path: "Gear/Equipment/Test Rope.md".into(),
+            kind: "file".into(),
+            ext: Some(".md".into()),
+            children: None,
+        });
+        t.frame(Vec::new());
+        let hits = tableside_core::note_cards::search_treasure(
+            "",
+            &tableside_core::wiki::notes(&t.campaign),
+            &[],
+        );
+        let first = &hits[0];
+        let label = format!(
+            "{}    {} · Gear",
+            first.name,
+            if first.magic { "Magic" } else { "Mundane" }
+        );
+        t.click(&label, 0);
+        let (one, two) = t.text.split_once("[!treasure] Two").unwrap();
+        assert!(!one.contains(&format!("[[{}]]", first.name)));
+        assert!(two.contains(&format!("[[{}]]", first.name)), "{}", t.text);
+
+        let mut shop = UiTest::new(
+            "Places/The Grey Mare.md",
+            "[!shop]\n| **Type** | Tavern |\n| **Standing** | Neutral |\n[!/shop]\n\n## Stock\n\n| Item | Price | Notes |\n|---|---|---|\n| Rope | 1 gp | |\n| Torch | 1 cp | |\n",
+            true,
+        );
+        shop.click("Remove", 0);
+        assert!(!shop.text.contains("| Rope |"));
+        assert!(shop.text.contains("| Torch |"));
+        shop.click("Liked", 0);
+        assert!(shop.text.contains("| **Standing** | Liked |"));
+        shop.click("Reroll stock", 0);
+        assert!(shop.text.contains("## Services"));
+        assert_eq!(shop.changes, 3);
+    }
+
+    #[test]
+    fn previews_render_cards_without_mutating_controls() {
+        let source = "[!party]\n- [[Marta Fenn]]\n[!/party]\n[!treasure]\n**Coin:** 1 gp\n[!/treasure]\n## Stock\n| Item | Price | Notes |\n|---|---|---|\n| Rope | 1 gp | |\n";
+        let mut t = UiTest::new("Places/Shop.md", source, false);
+        assert!(t.has("Marta Fenn"));
+        assert!(t.has("Rope"));
+        for control in ["Edit", "Remove", "Reroll stock", "Add item…"] {
+            assert!(!t.has(control), "unexpected control {control}");
+        }
+        t.click("Liked", 0);
+        assert_eq!(t.changes, 0);
+        assert_eq!(t.text, source);
     }
 }

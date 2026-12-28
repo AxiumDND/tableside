@@ -17,15 +17,18 @@ pub mod handout;
 pub mod layout;
 pub mod lookup;
 pub mod map;
+pub mod note_cards;
 pub mod paths;
 pub mod player;
 pub mod quick_links;
 pub mod scenes;
 pub mod settings;
+pub mod shop;
 pub mod update;
 pub mod version;
 pub mod vtt;
 pub mod watch;
+pub mod wiki;
 
 pub use accounts::{AccountFile, AccountStore, StoredAccount};
 pub use campaign::{load_campaign, Campaign, CampaignTreeNode};

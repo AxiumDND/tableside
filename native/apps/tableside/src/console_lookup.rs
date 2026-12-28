@@ -44,6 +44,12 @@ impl DmApp {
         }
     }
 
+    pub(in crate::app) fn ensure_card_lookup(&mut self, system: SystemId) {
+        if self.console.lookup.system != Some(system) {
+            self.load_lookup(system);
+        }
+    }
+
     pub(super) fn reload_books(&mut self) {
         self.lookup.retain(|r| {
             // Bundled records are identified by their system source.
