@@ -1025,6 +1025,21 @@ impl eframe::App for DmApp {
                     }
             });
             if self.mode == TableMode::Vtt {
+                ui.horizontal(|ui| {
+                    if ui.button("Share table").clicked() {
+                        match self.runtime.block_on(self.host.share(share_port())) {
+                            Ok(status) => {
+                                self.status = status
+                                    .table_link
+                                    .unwrap_or_else(|| "Sharing.".into());
+                            }
+                            Err(error) => self.status = format!("Could not share: {error}"),
+                        }
+                    }
+                    if ui.button("End share").clicked() {
+                        self.host.end_share();
+                    }
+                });
                 let status = self.host.status();
                 ui.label(status.host_detail);
                 if let Some(link) = status.table_link {
