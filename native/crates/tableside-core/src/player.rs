@@ -48,6 +48,10 @@ pub struct PlayerCrawl {
     pub started_at: i64,
     #[serde(default)]
     pub preface: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo_src: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_src: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -92,6 +96,10 @@ pub struct PlayerState {
     pub box_of_doom: Option<PlayerBoxOfDoom>,
     #[serde(default)]
     pub hourglass: Option<PlayerHourglass>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handout: Option<crate::handout::PlayerHandout>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_pad_pct: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -101,6 +109,8 @@ pub struct PlayerLegend {
     pub body: String,
     pub look: String,
     pub started_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_src: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -116,6 +126,12 @@ pub struct PlayerGallery {
     pub title: String,
     pub slides: Vec<PlayerGallerySlide>,
     pub index: usize,
+    #[serde(default)]
+    pub interval_sec: u32,
+    #[serde(default)]
+    pub no_loop: bool,
+    #[serde(default)]
+    pub show_title: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -123,6 +139,8 @@ pub struct PlayerGallery {
 pub struct PlayerVideo {
     pub title: String,
     pub src: String,
+    #[serde(default)]
+    pub muted: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -130,12 +148,22 @@ pub struct PlayerVideo {
 pub struct PlayerPhone {
     pub title: String,
     pub photo_src: Option<String>,
+    #[serde(default)]
+    pub answered: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayerHyperspace {
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ship_src: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planet_src: Option<String>,
+    #[serde(default)]
+    pub started_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrived_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -147,6 +175,8 @@ pub struct PlayerBoxOfDoom {
     pub total: Option<i32>,
     pub success: Option<bool>,
     pub label: String,
+    #[serde(default)]
+    pub started_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -176,6 +206,8 @@ impl Default for PlayerState {
             hyperspace: None,
             box_of_doom: None,
             hourglass: None,
+            handout: None,
+            image_pad_pct: None,
         }
     }
 }
@@ -197,6 +229,7 @@ impl PlayerState {
         self.phone = None;
         self.hyperspace = None;
         self.box_of_doom = None;
+        self.handout = None;
     }
 
     pub fn apply_combat(&mut self, combat: &CombatState, system: SystemId) {
