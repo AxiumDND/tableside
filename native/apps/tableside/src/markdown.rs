@@ -71,6 +71,11 @@ fn canonical(kind: &str) -> String {
         "item" | "equipment" => "gear",
         "location" | "site" => "place",
         "summary" => "abstract",
+        "calendar" | "almanac" | "datebook" => "calendar",
+        "inn" | "store" => "shop",
+        "tale" | "chronicle" => "legend",
+        "body" => "text",
+        "toc" | "contents" => "links",
         _ => return kind,
     }
     .to_string()
@@ -85,21 +90,42 @@ fn valid_kind(kind: &str) -> bool {
 
 fn open_marker(line: &str) -> Option<(String, String)> {
     let line = line.trim();
+    if close_marker(line).is_some() {
+        return None;
+    }
     let rest = line.strip_prefix("[!")?;
     let end = rest.find(']')?;
     let kind = &rest[..end];
-    if !valid_kind(kind) {
+    if !valid_kind(kind) || kind.to_lowercase().starts_with("end") {
         return None;
     }
     let title = rest[end + 1..].trim_start_matches(['+', '-']).trim();
     Some((canonical(kind), title.to_string()))
 }
 
+/// Closing marker type. An empty type is the legacy `[!end]` marker,
+/// which closes the innermost callout.
 fn close_marker(line: &str) -> Option<String> {
     let line = line.trim();
     let inner = line.strip_prefix("[!")?.strip_suffix(']')?;
-    let kind = inner.strip_prefix('/')?;
-    valid_kind(kind).then(|| canonical(kind))
+    if let Some(kind) = inner.strip_prefix('/') {
+        return valid_kind(kind).then(|| canonical(kind));
+    }
+    let lower = inner.to_lowercase();
+    let rest = lower.strip_prefix("end")?;
+    if rest.is_empty() {
+        Some(String::new())
+    } else if rest.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
+        Some(canonical(rest))
+    } else {
+        None
+    }
+}
+
+fn closes(line: &str, kind: &str) -> bool {
+    close_marker(line).is_some_and(|close| close.is_empty() || close == kind)
 }
 
 fn unquote(line: &str) -> String {
@@ -236,6 +262,15 @@ fn parse_source(lines: &[SourceLine]) -> Vec<Block> {
 }
 
 fn parse_until(lines: &[SourceLine], index: &mut usize, closing: Option<&str>) -> Vec<Block> {
+    parse_until_closed(lines, index, closing, &mut false)
+}
+
+fn parse_until_closed(
+    lines: &[SourceLine],
+    index: &mut usize,
+    closing: Option<&str>,
+    was_closed: &mut bool,
+) -> Vec<Block> {
     let mut blocks = Vec::new();
     while *index < lines.len() {
         let line = &lines[*index];
@@ -274,51 +309,37 @@ fn parse_until(lines: &[SourceLine], index: &mut usize, closing: Option<&str>) -
             continue;
         }
 
-        if let Some(kind) = close_marker(trimmed) {
-            if closing == Some(kind.as_str()) {
+        if close_marker(trimmed).is_some() {
+            if closing.is_some_and(|kind| closes(trimmed, kind)) {
+                *was_closed = true;
                 return blocks;
             }
             continue;
         }
 
         if let Some((kind, title)) = open_marker(trimmed) {
-            let has_close = lines[*index..]
-                .iter()
-                .any(|l| close_marker(l).as_deref() == Some(kind.as_str()));
-            if has_close {
-                let body = parse_until(lines, index, Some(&kind));
-                let last = &lines[*index - 1];
-                let closed = *index > 0
-                    && last.index > start_index
-                    && close_marker(last).as_deref() == Some(kind.as_str());
-                let source = closed.then(|| tableside_core::note_cards::Callout {
-                    kind: kind.clone(),
-                    title: title.clone(),
-                    start: start_index,
-                    end: last.index + 1,
-                    body_quotes: line.quotes,
-                    quoted: false,
-                });
-                push_block(
-                    &mut blocks,
-                    start_index,
-                    Block::Callout {
+            // An unclosed callout contains the rest of the note, as in Electron.
+            let mut closed = false;
+            let body = parse_until_closed(lines, index, Some(&kind), &mut closed);
+            let last = &lines[*index - 1];
+            let source = closed.then(|| tableside_core::note_cards::Callout {
+                kind: kind.clone(),
+                title: title.clone(),
+                start: start_index,
+                end: last.index + 1,
+                body_quotes: line.quotes,
+                quoted: false,
+            });
+            push_block(
+                &mut blocks,
+                start_index,
+                Block::Callout {
                     kind,
                     title,
                     body,
                     source,
-                    },
-                );
-            } else {
-                // Keep the remaining note readable if a closing marker is missing.
-                if !title.is_empty() {
-                    push_block(
-                        &mut blocks,
-                        start_index,
-                        Block::Line(format!("**{title}**")),
-                    );
-                }
-            }
+                },
+            );
             continue;
         }
 
@@ -392,7 +413,18 @@ enum Link {
     Note(String),
     Markdown(String),
     Embed(String),
+    Image(String),
+    HtmlImage(String),
     Url(String),
+}
+
+thread_local! {
+    static REFERENCES: std::cell::RefCell<tableside_core::note_markup::References> =
+        std::cell::RefCell::new(Default::default());
+}
+
+fn reference(text: &str) -> Option<(usize, &str, String, bool)> {
+    REFERENCES.with(|r| r.borrow().parse(text))
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -459,14 +491,48 @@ fn parse_inline(text: &str, format: Format, out: &mut Vec<Span>) {
             }
         }
 
+        if let Some((len, src)) = tableside_core::note_markup::html_image(rest) {
+            out.push(Span {
+                text: src.clone(),
+                link: Some(Link::HtmlImage(src)),
+                ..Default::default()
+            });
+            i += len;
+            continue;
+        }
+
+        if let Some((len, label, target, image)) = reference(rest) {
+            let link = if image {
+                Link::Image(target)
+            } else if target.starts_with("https://") || target.starts_with("http://") {
+                Link::Url(target)
+            } else {
+                Link::Markdown(target)
+            };
+            out.push(Span {
+                text: plain(label),
+                bold: format.bold,
+                italic: format.italic,
+                strike: format.strike,
+                link: Some(link),
+                ..Default::default()
+            });
+            i += len;
+            continue;
+        }
+
         if rest.starts_with('[') || rest.starts_with("![") {
             let offset = usize::from(rest.starts_with('!'));
             if let Some(mid) = rest[offset + 1..].find("](") {
                 let mid = mid + offset + 1;
                 if let Some(end) = rest[mid + 2..].find(')') {
                     let label = &rest[offset + 1..mid];
-                    let target = &rest[mid + 2..mid + 2 + end];
-                    let link = if target.starts_with("https://") || target.starts_with("http://") {
+                    let raw_target = &rest[mid + 2..mid + 2 + end];
+                    let cleaned = tableside_core::note_markup::destination(raw_target);
+                    let target = cleaned.as_str();
+                    let link = if offset == 1 {
+                        Link::Image(target.to_string())
+                    } else if target.starts_with("https://") || target.starts_with("http://") {
                         Link::Url(target.to_string())
                     } else {
                         Link::Markdown(target.to_string())
@@ -621,6 +687,71 @@ fn is_table_separator(line: &str) -> bool {
         })
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Heading {
+    pub text: String,
+    pub level: usize,
+}
+
+pub(super) fn headings(markdown: &str) -> Vec<Heading> {
+    source_lines(markdown)
+        .iter()
+        .scan(false, |fence, line| {
+            if line.trim_start().starts_with("```") {
+                *fence = !*fence;
+                return Some(None);
+            }
+            Some((!*fence).then_some(line))
+        })
+        .flatten()
+        .filter_map(|line| {
+            let (level, title) = heading_line(line)?;
+            if level > 3 {
+                return None;
+            }
+            let text: String = title
+                .chars()
+                .filter(|c| !matches!(c, '#' | '*' | '_' | '`'))
+                .collect();
+            Some(Heading {
+                text: text.trim().to_string(),
+                level,
+            })
+        })
+        .collect()
+}
+
+#[derive(Clone)]
+pub(super) struct HeadingJump {
+    pub path: String,
+    pub id: String,
+    pub occurrence: usize,
+}
+
+pub(super) fn request_heading_jump(
+    ctx: &egui::Context,
+    path: &str,
+    headings: &[Heading],
+    index: usize,
+) {
+    let id = tableside_core::wiki::heading_id(&headings[index].text);
+    let occurrence = headings[..index]
+        .iter()
+        .filter(|h| tableside_core::wiki::heading_id(&h.text) == id)
+        .count();
+    ctx.data_mut(|d| {
+        d.insert_temp(
+            egui::Id::unique("note-header-heading-jump"),
+            HeadingJump {
+                path: path.to_string(),
+                id,
+                occurrence,
+            },
+        )
+    });
+    ctx.request_repaint();
+}
+
 fn heading_line(line: &str) -> Option<(usize, &str)> {
     let line = line.trim();
     let count = line.chars().take_while(|c| *c == '#').count();
@@ -633,14 +764,26 @@ fn heading_line(line: &str) -> Option<(usize, &str)> {
 
 fn standalone_image(line: &str) -> Option<String> {
     let line = line.trim();
+    if let Some((len, src)) = tableside_core::note_markup::html_image(line) {
+        if len == line.len() {
+            return Some(src);
+        }
+    }
     if let Some(inner) = line.strip_prefix("![[").and_then(|s| s.strip_suffix("]]")) {
         if !inner.contains("]]") {
             return Some(inner.split('|').next().unwrap_or(inner).trim().to_string());
         }
     }
+    if line.starts_with("![") {
+        if let Some((len, _, target, true)) = reference(line) {
+            if len == line.len() {
+                return Some(target);
+            }
+        }
+    }
     if let Some(inner) = line.strip_prefix("![").and_then(|s| s.strip_suffix(')')) {
         if let Some((_, target)) = inner.split_once("](") {
-            return Some(target.trim().to_string());
+            return Some(tableside_core::note_markup::destination(target));
         }
     }
     None
@@ -740,6 +883,20 @@ impl Renderer<'_, '_, '_> {
                     rich = rich.monospace().background_color(raised());
                 }
                 match span.link {
+                    Some(Link::Image(target)) => {
+                        self.image(ui, &target, 160.0, 160.0);
+                    }
+                    Some(Link::HtmlImage(target)) => {
+                        let found = self.campaign.is_some_and(|c| {
+                            tableside_core::wiki::resolve_image(c, self.note_path, &target)
+                                .or_else(|| resolve_map_image(c, self.note_path, &target))
+                                .or_else(|| resolve_campaign_media(c, &target))
+                                .is_some()
+                        });
+                        if found {
+                            self.image(ui, &target, 160.0, 160.0);
+                        }
+                    }
                     Some(Link::Embed(target)) => {
                         let image = self.campaign.and_then(|c| {
                             tableside_core::wiki::resolve_image(c, self.note_path, &target)
@@ -1190,6 +1347,52 @@ impl Renderer<'_, '_, '_> {
             self.links_card(ui, title, source);
             return;
         }
+        if kind == "calendar" {
+            fn collect<'x>(blocks: &'x [Block], out: &mut Vec<&'x str>) {
+                for block in blocks {
+                    match block {
+                        Block::Line(line) => out.push(line),
+                        Block::Editable { body, .. } => collect(body, out),
+                        _ => {}
+                    }
+                }
+            }
+            let mut lines = Vec::new();
+            collect(body, &mut lines);
+            let text = lines.join("\n");
+            let calendar = tableside_core::calendar::parse_block(&text);
+            let label =
+                tableside_core::calendar::format(&calendar.definition, calendar.now).full_label();
+            theme::card(line()).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    egui::RichText::new("CALENDAR")
+                        .family(theme::bold())
+                        .size(12.0)
+                        .color(gold()),
+                );
+                ui.label(
+                    egui::RichText::new(if title.is_empty() {
+                        "Campaign calendar".to_string()
+                    } else {
+                        plain(title)
+                    })
+                    .family(theme::bold())
+                    .color(gold()),
+                );
+                ui.add_space(3.0);
+                ui.label(egui::RichText::new(label).size(16.0).color(ink()));
+                ui.label(
+                    egui::RichText::new(
+                        "Advance hours and days from the Quick bar. This block is the in-world clock.",
+                    )
+                    .size(13.0)
+                    .color(muted()),
+                );
+            });
+            ui.add_space(8.0);
+            return;
+        }
         let accent = match kind {
             "gmonly" | "danger" => blood(),
             "combat" | "warning" => Color32::from_rgb(0xD9, 0x9A, 0x55),
@@ -1373,7 +1576,26 @@ impl Renderer<'_, '_, '_> {
                         ui.add_space(3.0);
                         continue;
                     }
+                    if let Some((label, target)) = tableside_core::note_markup::definition(line) {
+                        if REFERENCES.with(|r| r.borrow().get(label).is_some()) {
+                            if target.is_empty() && matches!(blocks.get(i), Some(Block::Line(_))) {
+                                i += 1;
+                            }
+                            continue;
+                        }
+                    }
                     if let Some(image) = standalone_image(t) {
+                        if tableside_core::note_markup::html_image(t).is_some() {
+                            let found = self.campaign.is_some_and(|c| {
+                                tableside_core::wiki::resolve_image(c, self.note_path, &image)
+                                    .or_else(|| resolve_map_image(c, self.note_path, &image))
+                                    .or_else(|| resolve_campaign_media(c, &image))
+                                    .is_some()
+                            });
+                            if !found {
+                                continue;
+                            }
+                        }
                         let width = ui.available_width();
                         self.image(ui, &image, width, 420.0);
                         ui.add_space(4.0);
@@ -1399,6 +1621,33 @@ impl Renderer<'_, '_, '_> {
                     if let Some((level, title)) = heading_line(t) {
                         ui.add_space(if level <= 2 { 8.0 } else { 4.0 });
                         self.scroll_to_heading(ui, title);
+                        if self.editable && level <= 3 {
+                            let key = egui::Id::unique("note-header-heading-jump");
+                            if let Some(mut jump) = ui.data(|d| d.get_temp::<HeadingJump>(key)) {
+                                let cleaned: String = title
+                                    .chars()
+                                    .filter(|c| !matches!(c, '#' | '*' | '_' | '`'))
+                                    .collect();
+                                if jump.path == self.note_path
+                                    && jump.id == tableside_core::wiki::heading_id(cleaned.trim())
+                                {
+                                    if jump.occurrence == 0 {
+                                        let rect = ui.available_rect_before_wrap();
+                                        ui.scroll_to_rect(
+                                            Rect::from_min_size(
+                                                rect.min,
+                                                Vec2::new(rect.width(), 24.0),
+                                            ),
+                                            Some(egui::Align::TOP),
+                                        );
+                                        ui.data_mut(|d| d.remove::<HeadingJump>(key));
+                                    } else {
+                                        jump.occurrence -= 1;
+                                        ui.data_mut(|d| d.insert_temp(key, jump));
+                                    }
+                                }
+                            }
+                        }
                         self.rich(
                             ui,
                             title,
@@ -1638,6 +1887,20 @@ fn draw_internal<'a, 'b, 'c>(
         images,
         inline,
     };
+    let references = tableside_core::note_markup::References::collect(
+        lines.iter().map(|line| line.text.as_str()),
+    );
+    struct RestoreReferences(Option<tableside_core::note_markup::References>);
+    impl Drop for RestoreReferences {
+        fn drop(&mut self) {
+            if let Some(previous) = self.0.take() {
+                REFERENCES.with(|r| *r.borrow_mut() = previous);
+            }
+        }
+    }
+    let _restore = RestoreReferences(Some(
+        REFERENCES.with(|r| std::mem::replace(&mut *r.borrow_mut(), references)),
+    ));
     ui.push_id(("note", note_path, editable), |ui| {
         renderer.blocks(ui, &blocks, false);
     });
@@ -1651,6 +1914,9 @@ fn draw_internal<'a, 'b, 'c>(
         )
     });
     cards::clear_pending_heading(ui.ctx(), note_path);
+    if editable {
+        ui.data_mut(|d| d.remove::<HeadingJump>(egui::Id::unique("note-header-heading-jump")));
+    }
     DrawOutput {
         follow: renderer.follow,
         change: renderer.change,
@@ -1710,8 +1976,92 @@ mod tests {
                 text: "[!pc]\n**literal**".into()
             }
         );
-        assert!(blocks.contains(&Block::Line("Still visible".into())));
+        assert!(matches!(
+            &blocks[1],
+            Block::Callout { kind, title, body, source: None }
+                if kind == "note" && title == "Missing end"
+                    && body == &vec![Block::Line("Still visible".into())]
+        ));
         assert!(!format!("{blocks:?}").contains("Hidden"));
+    }
+
+    #[test]
+    fn renders_legacy_callout_closings_and_unclosed_outer_blocks() {
+        let text = "[!scene] Inn\n[!readaloud]\nWelcome\n[!end]\n[!gmonly]\nSecret\n[!endsecret]\n[!end]\nAfter";
+        let blocks = parse(&strip_comments(text));
+        match &blocks[0] {
+            Block::Callout {
+                kind, body, source, ..
+            } => {
+                assert_eq!(kind, "scene");
+                assert_eq!(body.len(), 2);
+                assert!(source.is_some());
+            }
+            other => panic!("expected scene, got {other:?}"),
+        }
+        assert_eq!(blocks[1], Block::Line("After".into()));
+
+        let unclosed = parse(&strip_comments("[!scene]\n[!note]\nInner\n[!end]"));
+        assert!(matches!(
+            &unclosed[0],
+            Block::Callout { kind, source: None, .. } if kind == "scene"
+        ));
+    }
+
+    #[test]
+    fn renders_calendar_html_images_and_reference_links() {
+        let mut test = UiTest::new(
+            "Sessions/Test.md",
+            "[!calendar]\ntype: gregorian\nyear: 2024\nmonth: March\nday: 5\nhour: 9\n[!/calendar]\n\nSee [the rules][Rules] and [rules][].\n\n[rules]: https://example.com/rules \"Rules\"",
+            false,
+        );
+        test.frame(Vec::new());
+        assert!(test.labels.iter().any(|(l, _)| l == "Campaign calendar"));
+        assert!(test
+            .labels
+            .iter()
+            .any(|(l, _)| l.contains("March 2024") || l.contains("March")));
+        assert!(test.labels.iter().any(|(l, _)| l == "the rules"));
+        assert!(!test.labels.iter().any(|(l, _)| l.contains("[rules]:")));
+
+        let image = test
+            .campaign
+            .files
+            .iter()
+            .find(|f| f.to_lowercase().ends_with(".png") || f.to_lowercase().ends_with(".webp"))
+            .cloned()
+            .expect("sample image");
+        let refs = tableside_core::note_markup::References::collect([
+            "[pic]: <Art/Picture.png>",
+            "```",
+            "[hidden]: nowhere",
+            "```",
+        ]);
+        assert_eq!(refs.get("PIC"), Some("Art/Picture.png"));
+        assert_eq!(refs.get("hidden"), None);
+        REFERENCES.with(|r| *r.borrow_mut() = refs);
+        assert_eq!(
+            standalone_image("![Picture][pic]"),
+            Some("Art/Picture.png".into())
+        );
+        assert_eq!(
+            inline("[pic]")[0].link,
+            Some(Link::Markdown("Art/Picture.png".into()))
+        );
+        REFERENCES.with(|r| *r.borrow_mut() = Default::default());
+        let html = format!("<img src=\"{image}\" alt=\"Art\">");
+        assert_eq!(standalone_image(&html), Some(image.clone()));
+        assert_eq!(
+            inline(&format!("Look {html}"))[1].link,
+            Some(Link::HtmlImage(image))
+        );
+    }
+
+    #[test]
+    fn lists_headings_for_navigation() {
+        let list = headings("# Cave\n## **Mouth**\n#### Deep\n```\n## Code\n```\n### Trap");
+        let texts: Vec<_> = list.iter().map(|h| (h.level, h.text.as_str())).collect();
+        assert_eq!(texts, vec![(1, "Cave"), (2, "Mouth"), (3, "Trap")]);
     }
 
     #[test]

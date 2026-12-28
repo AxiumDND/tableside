@@ -23,6 +23,7 @@ pub(super) struct EditorState {
     scroll_to_selected: bool,
     return_to_reading: bool,
     pub(super) popup_open: bool,
+    requested_history: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1587,7 +1588,31 @@ fn inline_segments(all: &[Segment]) -> Vec<markdown::InlineSegment> {
 }
 
 impl DmApp {
+    pub(super) fn record_editor_change(&mut self, before: &str) {
+        self.editor.record(before, false);
+    }
+
+    fn editor_history(&mut self, redo: bool) {
+        let next = if redo {
+            self.editor.redo.pop()
+        } else {
+            self.editor.undo.pop()
+        };
+        if let Some(next) = next {
+            let current = std::mem::replace(&mut self.note_text, next);
+            if redo {
+                self.editor.undo.push(current);
+            } else {
+                self.editor.redo.push(current);
+            }
+            self.note_dirty = true;
+            self.editor.last_edit = None;
+            self.editor.confirm_delete = false;
+        }
+    }
+
     pub(super) fn draw_note_editor(&mut self, ui: &mut egui::Ui) {
+        note_spelling::configure(ui.ctx(), &self.data_dir);
         if self.editor.path != self.open_path {
             self.editor = EditorState {
                 path: self.open_path.clone(),
@@ -1657,20 +1682,26 @@ impl DmApp {
         match self.editor.mode {
             Mode::Source => {
                 let before = self.note_text.clone();
+                let mut requested = None;
                 egui::ScrollArea::vertical()
                     .id_salt("editor-source")
                     .show(ui, |ui| {
-                        let response = ui.add(
-                            egui::TextEdit::multiline(&mut self.note_text)
-                                .desired_width(f32::INFINITY)
-                                .desired_rows(30)
-                                .font(egui::TextStyle::Monospace),
+                        let output = note_spelling::show(
+                            ui,
+                            &mut self.note_text,
+                            "source",
+                            30,
+                            Some((!self.editor.undo.is_empty(), !self.editor.redo.is_empty())),
                         );
-                        if response.changed() {
+                        requested = output.history;
+                        if output.response.changed() {
                             self.editor.record(&before, true);
                             self.note_dirty = true;
                         }
                     });
+                if let Some(redo) = requested {
+                    self.editor_history(redo);
+                }
                 return;
             }
             Mode::Preview => {
@@ -1874,16 +1905,17 @@ impl DmApp {
                         };
 
                             let mut markdown_editor = |ui: &mut egui::Ui| {
-                                if ui
-                                    .add(
-                                        egui::TextEdit::multiline(&mut content)
-                                            .id_salt("block-markdown")
-                                            .desired_width(f32::INFINITY)
-                                        .desired_rows(rows)
-                                            .font(egui::TextStyle::Monospace),
-                                    )
-                                    .changed()
-                                {
+                                let output = note_spelling::show(
+                                    ui,
+                                    &mut content,
+                                    "block-markdown",
+                                    rows,
+                                    Some((!editor.undo.is_empty(), !editor.redo.is_empty())),
+                                );
+                                if let Some(redo) = output.history {
+                                    editor.requested_history = Some(redo);
+                                }
+                                if output.response.changed() {
                                     action = Some((
                                         index,
                                     Action::Change(set_body(&note_text, s, &content)),
@@ -2075,6 +2107,9 @@ impl DmApp {
             if !coalesce && self.editor.selected.is_some() {
                 self.editor.scroll_to_selected = true;
         }
+        }
+        if let Some(redo) = self.editor.requested_history.take() {
+            self.editor_history(redo);
         }
         if done && self.editor.return_to_reading {
             if self.note_dirty {

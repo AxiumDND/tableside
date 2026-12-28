@@ -1100,9 +1100,10 @@ impl DmApp {
         match write_note(&campaign.folder, path, &change.markdown) {
             Ok(()) => {
                 self.note_text = change.markdown;
-                self.record_note_disk();
                 self.status = "Saved.".into();
-                if created {
+                self.follow_saved_title();
+                self.record_note_disk();
+                if created || self.open_path.as_deref() != Some(path) {
                     self.reload_campaign();
                 }
             }

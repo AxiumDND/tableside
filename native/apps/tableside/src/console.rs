@@ -342,6 +342,10 @@ impl DmApp {
         }
     }
 
+    pub(super) fn console_request_discard(&mut self) {
+        self.show_dialog(Dialog::DiscardEdits);
+    }
+
     fn show_dialog(&mut self, dialog: Dialog) {
         self.console.dialog = Some(dialog);
         self.console.dialog_error.clear();
@@ -1719,11 +1723,8 @@ impl DmApp {
                     });
                 egui::CollapsingHeader::new("Quick start")
                     .default_open(false)
-                    .show(ui, |ui| {
-                        ui.label("Use Campaign to create, open, or switch campaigns. Right-click a folder in Files, or use Add, to create notes from templates and import files.");
-                        ui.label("Press Ctrl+F to find files and note text. Open Lookup to browse rules, spells, monsters, and equipment for this campaign's game system.");
-                        ui.label("Select an image in a note and press Alt+S to show it to players. Press Alt+X to clear the player screen.");
-                    });
+                    .show(ui, |ui| help::draw(ui, "Quick start"));
+                help::draw_additional(ui);
                 egui::CollapsingHeader::new("Updates")
                     .default_open(false)
                     .show(ui, |ui| {
@@ -1733,6 +1734,7 @@ impl DmApp {
                             self.start_update_check(true);
                         }
                     });
+                help::footer(ui);
             });
     }
 

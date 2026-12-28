@@ -370,6 +370,11 @@ impl DmApp {
         if !self.save_before_leaving() {
             return;
         }
+        let upgrade_error = if folder.is_dir() {
+            tableside_core::template_upgrade::upgrade(&folder).err()
+        } else {
+            None
+        };
         match load_campaign(&folder) {
             Ok(campaign) => {
                 let switching = self
@@ -423,7 +428,12 @@ impl DmApp {
                     );
                 }
                 remember_open_campaign(&self.data_dir, &folder, self.open_path.as_deref());
-                self.status = "Campaign open.".into();
+                self.status = match upgrade_error {
+                    Some(error) => {
+                        format!("Campaign open. Could not upgrade its templates: {error}")
+                    }
+                    None => "Campaign open.".into(),
+                };
             }
             Err(error) => self.status = format!("Could not open that folder: {error}"),
         }
@@ -446,6 +456,14 @@ impl DmApp {
             }
             self.note_history.push(relative.to_string());
             self.history_index = self.note_history.len() - 1;
+        }
+        if self.show_web
+            && self.open_path.as_deref() != Some(relative)
+            && self
+                .current_web_sheet()
+                .is_some_and(|url| url == self.web.url)
+        {
+            self.show_web = false;
         }
         self.open_path = Some(relative.to_string());
         if let Some(folder) = self
@@ -506,6 +524,7 @@ impl DmApp {
                 self.map_editor.dirty = false;
                 self.editing = false;
                 self.editor = note_editor::EditorState::default();
+                self.follow_saved_title();
                 self.record_note_disk();
                 self.reload_campaign();
             }
@@ -1065,7 +1084,7 @@ impl eframe::App for DmApp {
                 }
                 self.draw_dm_tool_header(ui);
                 if ui.selectable_label(self.show_web, "Web sheet").clicked() {
-                    self.show_web = !self.show_web;
+                    self.toggle_web_sheet();
                 }
             });
             ui.separator();
@@ -1359,6 +1378,7 @@ if self.show_right {
                 if self.show_web {
                 ui.horizontal(|ui| {
                     ui.label("DM web sheet");
+                    self.draw_web_sheet_toolbar(ui);
                     if ui.button("Beyond").clicked() {
                         self.web.go(tableside_core::beyond::BEYOND_HOME);
                     }
@@ -1391,7 +1411,11 @@ if self.show_right {
                         self.save_note();
                     }
                     if ui.button("Cancel").clicked() {
-                        self.discard_and_reopen(&path);
+                        if self.note_dirty || self.map_editor.dirty {
+                            self.console_request_discard();
+                        } else {
+                            self.discard_and_reopen(&path);
+                        }
                     }
                 } else if is_note_ext(
                     &Path::new(&path)
@@ -1437,6 +1461,13 @@ if self.show_right {
                         });
                     }
                 }
+                self.draw_heading_toggle(ui, &path);
+                if let Some(current) = self.open_path.clone() {
+                    self.draw_web_sheet_controls(ui, &current);
+                }
+                if let Some(current) = self.open_path.clone() {
+                    self.draw_stock_art_menu(ui, &current);
+                }
                 self.draw_display_controls(ui);
                 if self.player.lock().gallery.is_some() {
                     if ui.button("Prev slide").clicked() {
@@ -1470,12 +1501,18 @@ if self.show_right {
                 });
             });
             ui.separator();
+            // Saving may have renamed the note to match its title.
+            let path = self.open_path.clone().unwrap_or(path);
+            self.draw_heading_list(ui, &path);
             self.draw_note_conflict(ui);
             if self.open_path.is_none() {
                 return;
             }
             if file_preview::supports(&path) {
                 self.draw_file_preview(ui, &path);
+                return;
+            }
+            if self.draw_legacy_character(ui, &path) {
                 return;
             }
             if self.map_data.is_some() && !self.editing {
@@ -1526,12 +1563,9 @@ if self.show_right {
                 self.draw_note_editor(ui);
                 self.editor.popup_open = ui.ctx().any_popup_open();
             } else if self.editing {
-                let response = ui.add(
-                    egui::TextEdit::multiline(&mut self.note_text)
-                        .desired_width(f32::INFINITY)
-                        .desired_rows(30)
-                        .font(egui::TextStyle::Monospace),
-                );
+                note_spelling::configure(ui.ctx(), &self.data_dir);
+                let response =
+                    note_spelling::show(ui, &mut self.note_text, "map-source", 30, None).response;
                 if response.changed() {
                     self.note_dirty = true;
                 }
@@ -1614,6 +1648,14 @@ mod map_editor;
 mod markdown;
 #[path = "note_editor.rs"]
 mod note_editor;
+#[path = "note_header.rs"]
+mod note_header;
+#[path = "note_spelling.rs"]
+mod note_spelling;
+#[path = "web_sheet_ui.rs"]
+mod web_sheet_ui;
+#[path = "help.rs"]
+mod help;
 
 fn draw_markdown(
     ui: &mut egui::Ui,

@@ -24,6 +24,19 @@ pub(super) struct QuickState {
     timer_minutes: u32,
 }
 
+impl QuickState {
+    pub(super) fn remap_path(&mut self, from: &str, to: &str) {
+        if self.calendar_path == from {
+            self.calendar_path = to.to_string();
+        }
+        if let Some(draft) = self.settings.as_mut() {
+            if draft.path == from {
+                draft.path = to.to_string();
+            }
+        }
+    }
+}
+
 pub(super) struct CalendarDraft {
     folder: PathBuf,
     path: String,
