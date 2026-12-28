@@ -14,7 +14,6 @@ use tableside_core::campaign::{
     resolve_note_link, sample_revision, save_combat, write_note, Campaign, CampaignTreeNode,
 };
 use tableside_core::combat::{Combatant, CombatantKind};
-use tableside_core::crawl::extract_crawl;
 use tableside_core::fog::{decode_fog, encode_fog, fog_size_of, paint_fog_disk, DEFAULT_FOG_SIZE};
 use tableside_core::layout::SystemId;
 use tableside_core::layout::{is_image_ext, is_note_ext};
@@ -69,24 +68,43 @@ enum MapTool {
 
 pub struct TextureCache {
     inner: HashMap<PathBuf, egui::TextureHandle>,
+    animations: HashMap<PathBuf, crate::animation::AnimatedTexture>,
 }
 
 impl TextureCache {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             inner: HashMap::new(),
+            animations: HashMap::new(),
         }
     }
 
     pub fn get(&mut self, ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
         if let Some(tex) = self.inner.get(path) {
+            if let Some(animation) = self.animations.get_mut(path) {
+                if animation.texture.id() == tex.id() {
+                    animation.update(ctx);
+                }
+            }
             return Some(tex.clone());
         }
-        let bytes = fs::read(path).ok()?;
-        let image = image::load_from_memory(&bytes).ok()?.to_rgba8();
-        let size = [image.width() as usize, image.height() as usize];
-        let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
-        let tex = ctx.load_texture(path.to_string_lossy(), color, Default::default());
+        let bytes = if let Some(url) = tableside_core::remote_images::url_for_path(path) {
+            let repaint = ctx.clone();
+            let cached = tableside_core::remote_images::cached_or_fetch(&url, move || {
+                repaint.request_repaint();
+                repaint.request_repaint_of(egui::ViewportId::from_hash_of("tableside-tv"));
+            })?;
+            fs::read(cached).ok()?
+        } else {
+            fs::read(path).ok()?
+        };
+        let (tex, animation) =
+            crate::animation::AnimatedTexture::load(ctx, &path.to_string_lossy(), &bytes)?;
+        self.animations
+            .retain(|key, _| key != path && self.inner.contains_key(key));
+        if let Some(animation) = animation {
+            self.animations.insert(path.to_path_buf(), animation);
+        }
         self.inner.insert(path.to_path_buf(), tex.clone());
         Some(tex)
     }
@@ -156,6 +174,7 @@ pub struct DmApp {
     file_sync: file_sync::FileSync,
     dm_tools: dm_tools::ToolsState,
     quick: quick_links::QuickState,
+    file_preview: file_preview::FilePreview,
 }
 
 impl DmApp {
@@ -240,7 +259,9 @@ impl DmApp {
             file_sync: file_sync::FileSync::default(),
             dm_tools: dm_tools::ToolsState::default(),
             quick: quick_links::QuickState::default(),
+            file_preview: file_preview::FilePreview::default(),
         };
+        app.init_window_state(cc);
         app.restore_or_open_sample();
         app.tick_file_sync(&cc.egui_ctx);
         app.init_console(&cc.egui_ctx);
@@ -368,6 +389,11 @@ impl DmApp {
         if !self.save_before_leaving() {
             return;
         }
+        let upgrade_error = if folder.is_dir() {
+            tableside_core::template_upgrade::upgrade(&folder).err()
+        } else {
+            None
+        };
         match load_campaign(&folder) {
             Ok(campaign) => {
                 let switching = self
@@ -421,7 +447,12 @@ impl DmApp {
                     );
                 }
                 remember_open_campaign(&self.data_dir, &folder, self.open_path.as_deref());
-                self.status = "Campaign open.".into();
+                self.status = match upgrade_error {
+                    Some(error) => {
+                        format!("Campaign open. Could not upgrade its templates: {error}")
+                    }
+                    None => "Campaign open.".into(),
+                };
             }
             Err(error) => self.status = format!("Could not open that folder: {error}"),
         }
@@ -444,6 +475,14 @@ impl DmApp {
             }
             self.note_history.push(relative.to_string());
             self.history_index = self.note_history.len() - 1;
+        }
+        if self.show_web
+            && self.open_path.as_deref() != Some(relative)
+            && self
+                .current_web_sheet()
+                .is_some_and(|url| url == self.web.url)
+        {
+            self.show_web = false;
         }
         self.open_path = Some(relative.to_string());
         if let Some(folder) = self
@@ -482,6 +521,7 @@ impl DmApp {
             }
         }
         self.record_note_disk();
+        self.sync_token_spaces();
     }
 
     fn save_note(&mut self) {
@@ -503,6 +543,7 @@ impl DmApp {
                 self.map_editor.dirty = false;
                 self.editing = false;
                 self.editor = note_editor::EditorState::default();
+                self.follow_saved_title();
                 self.record_note_disk();
                 self.reload_campaign();
             }
@@ -652,12 +693,13 @@ impl DmApp {
             self.status = "Could not show that map to players.".into();
         }
         let image = self.selected_image.clone().or_else(|| {
-            first_wiki_image(&self.note_text).and_then(|name| {
-                self.open_path.as_ref().and_then(|note| {
-                    self.campaign
-                        .as_ref()
-                        .and_then(|campaign| resolve_map_image(campaign, note, &name))
-                })
+            self.open_path.as_ref().and_then(|note| {
+                tableside_core::artwork::note_artwork(
+                    &campaign,
+                    note,
+                    &self.note_text,
+                    theme::hide_bundled(),
+                )
             })
         });
         if let Some(rel) = image {
@@ -890,12 +932,13 @@ impl DmApp {
 
 impl eframe::App for DmApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.flush_window_state();
         if !self.file_sync.allow_close {
             self.save_before_leaving();
         }
     }
 
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         #[cfg(target_os = "linux")]
         while gtk::events_pending() {
             gtk::main_iteration_do(false);
@@ -930,6 +973,8 @@ impl eframe::App for DmApp {
         self.tick_file_sync(ctx);
         self.poll_updates();
         self.tick_display();
+        self.tick_window_state(ctx, frame);
+        self.sync_file_preview();
         self.sync_quick_calendar(ctx);
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
     }
@@ -1017,7 +1062,11 @@ impl eframe::App for DmApp {
                     ui.image((icon.id(), Vec2::splat(28.0)));
                 }
                 theme::heading(ui, APP_NAME, 23.0);
-                ui.label(egui::RichText::new(format!("v{APP_VERSION}")).small().color(theme::muted()));
+                    ui.label(
+                        egui::RichText::new(format!("v{APP_VERSION}"))
+                            .small()
+                            .color(theme::muted()),
+                    );
                 ui.separator();
                 if ui
                     .selectable_label(self.mode == TableMode::Table, "Table mode")
@@ -1041,7 +1090,11 @@ impl eframe::App for DmApp {
                     .unwrap_or_else(|| "No campaign".into());
                 ui.label(egui::RichText::new(campaign_name).family(theme::bold()));
                 self.draw_campaign_menu(ui);
-                if ui.selectable_label(self.show_right && self.right == RightPanel::Settings, "Settings")
+                    if ui
+                        .selectable_label(
+                            self.show_right && self.right == RightPanel::Settings,
+                            "Settings",
+                        )
                     .on_hover_text("Help & settings (Ctrl+,)")
                     .clicked()
                 {
@@ -1070,7 +1123,7 @@ impl eframe::App for DmApp {
                 }
                 self.draw_dm_tool_header(ui);
                 if ui.selectable_label(self.show_web, "Web sheet").clicked() {
-                    self.show_web = !self.show_web;
+                    self.toggle_web_sheet();
                 }
             });
             ui.separator();
@@ -1163,6 +1216,16 @@ impl eframe::App for DmApp {
                             ui.ctx().copy_text(link);
                         }
                     });
+                    if ui
+                        .button("Rotate table link")
+                        .on_hover_text(
+                            "Old links stop working. Usernames and passwords still work on the new link.",
+                        )
+                        .clicked()
+                    {
+                        self.host.rotate_link();
+                        self.status = "Table link rotated.".into();
+                    }
                 }
                 self.draw_public_host(ui);
                 ui.label(self.host.status().setup_note);
@@ -1173,7 +1236,11 @@ impl eframe::App for DmApp {
                         "Campaign open." | "Opened the last campaign from this PC."
                     )
             {
-                ui.label(egui::RichText::new(&self.status).small().color(theme::muted()));
+                    ui.label(
+                        egui::RichText::new(&self.status)
+                            .small()
+                            .color(theme::muted()),
+                    );
             }
         });
         self.draw_quick_links(ui);
@@ -1196,29 +1263,29 @@ if self.show_left {
                         if ui.small_button("Hide").on_hover_text("Hide player preview").clicked() {
                             self.set_pref("showPlayerPreview", serde_json::json!(false));
                         }
+                        if ui.small_button("Clear").on_hover_text("Clear the player screen").clicked() {
+                            self.clear_display();
+                        }
                     });
+                let width = ui.available_width();
                 let (preview, _) = ui.allocate_exact_size(
-                    Vec2::new(ui.available_width(), 140.0),
+                    Vec2::new(width, width * 9.0 / 16.0),
                     Sense::hover(),
                 );
                 let state = self.player.lock().clone();
                 let folder = self.campaign.as_ref().map(|c| c.folder.clone());
-                let painter = ui.painter().with_clip_rect(preview);
-                painter.rect_filled(preview, 4.0, Color32::BLACK);
-                    if let (Some(folder), Some(src)) =
-                        (folder.as_deref(), state.image_src.as_deref())
-                    {
-                    if let Some(rel) = tableside_core::paths::parse_tabledm_file(src) {
-                        if let Some(tex) = self.textures.get(ui.ctx(), &folder.join(rel)) {
-                            painter.image(
-                                tex.id(),
-                                preview.shrink(4.0),
-                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                Color32::WHITE,
-                            );
-                        }
-                    }
-                }
+                ui.painter()
+                    .with_clip_rect(preview.intersect(ui.clip_rect()))
+                    .rect_filled(preview, 0.0, Color32::BLACK);
+                crate::tv::draw_preview(
+                    ui,
+                    preview,
+                    &state,
+                    folder.as_deref(),
+                    &mut self.textures,
+                    &mut self.video,
+                    self.console.classic_style.clone(),
+                );
                 let caption = if let Some(legend) = &state.legend {
                     legend.title.clone()
                 } else if let Some(crawl) = &state.crawl {
@@ -1244,13 +1311,13 @@ if self.show_left {
                 } else {
                     state.campaign_title.clone()
                 };
-                painter.text(
-                    preview.center(),
-                    egui::Align2::CENTER_CENTER,
-                    caption,
-                    egui::FontId::proportional(16.0),
-                    theme::TV_GOLD,
-                );
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(&caption).small().color(theme::muted()),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(&caption);
                 ui.horizontal_wrapped(|ui| {
                     if ui
                         .button(if self.show_tv {
@@ -1283,7 +1350,7 @@ if self.show_left {
                                     )
                                     .clicked()
                                 {
-                                    self.display_ui.monitor = Some(monitor);
+                                    self.choose_monitor(monitor, ui.ctx());
                                     self.show_tv = true;
                                     ui.close();
                                 }
@@ -1350,6 +1417,7 @@ if self.show_right {
                 if self.show_web {
                 ui.horizontal(|ui| {
                     ui.label("DM web sheet");
+                    self.draw_web_sheet_toolbar(ui);
                     if ui.button("Beyond").clicked() {
                         self.web.go(tableside_core::beyond::BEYOND_HOME);
                     }
@@ -1382,15 +1450,40 @@ if self.show_right {
                         self.save_note();
                     }
                     if ui.button("Cancel").clicked() {
-                        self.discard_and_reopen(&path);
+                        if self.note_dirty || self.map_editor.dirty {
+                            self.console_request_discard();
+                        } else {
+                            self.discard_and_reopen(&path);
+                        }
                     }
-                } else if ui.button("Edit").clicked() {
+                } else if is_note_ext(
+                    &Path::new(&path)
+                        .extension()
+                        .map(|e| format!(".{}", e.to_string_lossy()))
+                        .unwrap_or_default(),
+                ) && ui.button("Edit").clicked() {
                     self.editor = note_editor::EditorState::default();
                     self.editing = true;
                 }
-                    if extract_crawl(&self.note_text).is_some() && ui.button("Play crawl").clicked()
-                    {
-                    self.play_crawl();
+                let crawls = tableside_core::crawl::extract_crawls(&self.note_text);
+                if crawls.len() == 1 {
+                    if ui.button("Play crawl").clicked() {
+                        self.play_crawl();
+                    }
+                } else if crawls.len() > 1 {
+                    ui.menu_button("Play crawl", |ui| {
+                        for (index, (crawl, _)) in crawls.iter().enumerate() {
+                            let label = if crawl.title.is_empty() {
+                                format!("Crawl {}", index + 1)
+                            } else {
+                                crawl.title.clone()
+                            };
+                            if ui.push_id(("play-crawl", index), |ui| ui.button(label)).inner.clicked() {
+                                self.play_crawl_at(index);
+                                ui.close();
+                            }
+                        }
+                    });
                 }
                 let scenes = extract_scenes(&self.note_text);
                 for kind in ["legend", "gallery", "video", "phone", "hyperspace"] {
@@ -1423,6 +1516,13 @@ if self.show_right {
                         });
                     }
                 }
+                self.draw_heading_toggle(ui, &path);
+                if let Some(current) = self.open_path.clone() {
+                    self.draw_web_sheet_controls(ui, &current);
+                }
+                if let Some(current) = self.open_path.clone() {
+                    self.draw_stock_art_menu(ui, &current);
+                }
                 self.draw_display_controls(ui);
                 if self.player.lock().gallery.is_some() {
                     if ui.button("Prev slide").clicked() {
@@ -1450,14 +1550,24 @@ if self.show_right {
                         ui.close();
                     }
                     if ui.button("Box of Doom").clicked() {
-                        self.roll_box_of_doom();
+                        self.open_box_of_doom(ui.ctx());
                         ui.close();
                     }
                 });
             });
             ui.separator();
+            // Saving may have renamed the note to match its title.
+            let path = self.open_path.clone().unwrap_or(path);
+            self.draw_heading_list(ui, &path);
             self.draw_note_conflict(ui);
             if self.open_path.is_none() {
+                return;
+            }
+            if file_preview::supports(&path) {
+                self.draw_file_preview(ui, &path);
+                return;
+            }
+            if self.draw_legacy_character(ui, &path) {
                 return;
             }
             if self.map_data.is_some() && !self.editing {
@@ -1489,7 +1599,13 @@ if self.show_right {
                     return;
                 }
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new(format!("Selected image: {}", display_file_name(&image))).color(theme::muted()));
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Selected image: {}",
+                                display_file_name(&image)
+                            ))
+                            .color(theme::muted()),
+                        );
                     if ui.button("Show to players").clicked() {
                         self.show_to_players();
                     }
@@ -1502,12 +1618,9 @@ if self.show_right {
                 self.draw_note_editor(ui);
                 self.editor.popup_open = ui.ctx().any_popup_open();
             } else if self.editing {
-                let response = ui.add(
-                    egui::TextEdit::multiline(&mut self.note_text)
-                        .desired_width(f32::INFINITY)
-                        .desired_rows(30)
-                        .font(egui::TextStyle::Monospace),
-                );
+                note_spelling::configure(ui.ctx(), &self.data_dir);
+                let response =
+                    note_spelling::show(ui, &mut self.note_text, "map-source", 30, None).response;
                 if response.changed() {
                     self.note_dirty = true;
                 }
@@ -1516,13 +1629,15 @@ if self.show_right {
                     egui::ScrollArea::vertical()
                         .id_salt(("reading", &path))
                         .show(ui, |ui| {
-                    follow = self.draw_interactive_note(ui, &path);
+                    follow = self.draw_readable_note(ui, &path);
                 });
                 if let Some(target) = follow {
                     self.open_file(&target);
                 }
             }
         });
+
+        self.apply_note_combat_actions(&ctx);
 
         if self.mode == TableMode::Vtt {
             egui::Window::new("Seats")
@@ -1545,16 +1660,24 @@ if self.show_right {
                                 self.host.remove_seat(&seat.id);
                             }
                         });
-                        if let Some(map) = &self.map_data {
-                            ui.horizontal(|ui| {
-                                for token in &map.tokens {
-                                    if ui.small_button(format!("Assign {}", token.label)).clicked()
-                                    {
-                                        self.host.assign_token(&seat.id, Some(token.id.clone()));
-                                    }
+                        let tokens = self.host.assignable_tokens();
+                        ui.horizontal_wrapped(|ui| {
+                            for token in &tokens {
+                                let assigned =
+                                    seat.assigned_token_id.as_deref() == Some(token.id.as_str());
+                                if ui
+                                    .selectable_label(assigned, format!("Assign {}", token.label))
+                                    .clicked()
+                                {
+                                    self.host.assign_token(&seat.id, Some(token.id.clone()));
                                 }
-                            });
-                        }
+                            }
+                            if seat.assigned_token_id.is_some()
+                                && ui.small_button("Unassign").clicked()
+                            {
+                                self.host.assign_token(&seat.id, None);
+                            }
+                        });
                     }
                 });
         }
@@ -1580,6 +1703,14 @@ mod map_editor;
 mod markdown;
 #[path = "note_editor.rs"]
 mod note_editor;
+#[path = "note_header.rs"]
+mod note_header;
+#[path = "note_spelling.rs"]
+mod note_spelling;
+#[path = "web_sheet_ui.rs"]
+mod web_sheet_ui;
+#[path = "help.rs"]
+mod help;
 
 fn draw_markdown(
     ui: &mut egui::Ui,
@@ -1593,6 +1724,9 @@ fn draw_markdown(
 }
 
 fn display_file_name(path: &str) -> String {
+    if let Some(url) = tableside_core::remote_images::url_for_path(Path::new(path)) {
+        return url;
+    }
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     let stem = name
         .strip_suffix(".md")
@@ -1686,3 +1820,10 @@ pub(crate) mod display;
 
 #[path = "quick_links.rs"]
 mod quick_links;
+#[path = "file_preview.rs"]
+mod file_preview;
+
+#[path = "table_effects.rs"]
+mod table_effects;
+#[path = "window_state.rs"]
+pub(crate) mod window_state;

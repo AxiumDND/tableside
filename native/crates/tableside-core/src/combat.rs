@@ -259,11 +259,14 @@ impl CombatState {
                 _ => "dead".into(),
             });
         }
-        if combatant.hp * 2 < combatant.max_hp {
-            return Some(match system {
-                crate::layout::SystemId::Pf2e => "Wounded".into(),
-                _ => "Bloodied".into(),
-            });
+        if matches!(combatant.kind, CombatantKind::Npc | CombatantKind::Monster)
+            && combatant.hp * 2 < combatant.max_hp
+        {
+            return match system {
+                crate::layout::SystemId::Pf2e => Some("Wounded".into()),
+                crate::layout::SystemId::V5 => None,
+                crate::layout::SystemId::Dnd5e => Some("Bloodied".into()),
+            };
         }
         None
     }

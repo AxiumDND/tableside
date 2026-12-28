@@ -4,15 +4,27 @@ use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 use tableside_core::calendar::PlayerCalendarMark;
 
 pub fn draw(ctx: &egui::Context, rect: Rect, mark: PlayerCalendarMark) {
+    draw_on_layer(
+        ctx,
+        rect,
+        mark,
+        egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::unique("player-calendar-light"),
+        ),
+    );
+}
+
+pub fn draw_on_layer(
+    ctx: &egui::Context,
+    rect: Rect,
+    mark: PlayerCalendarMark,
+    layer: egui::LayerId,
+) {
     if !rect.is_positive() {
         return;
     }
-    let painter = ctx
-        .layer_painter(egui::LayerId::new(
-            egui::Order::Foreground,
-            egui::Id::unique("player-calendar-light"),
-        ))
-        .with_clip_rect(rect);
+    let painter = ctx.layer_painter(layer).with_clip_rect(rect);
     let icon = (rect.height() * 0.078).clamp(32.0, 120.0);
     let font_size = (rect.height() * 0.014).clamp(10.0, 18.0);
     let text = Color32::from_rgb(0xF4, 0xE6, 0xC3);

@@ -272,7 +272,7 @@ fn tv_overlay_reuses_settled_frames_and_releases_finished_throws() {
     let output = run(Some(200));
     assert!(!output.shapes.is_empty());
     let scene = ctx
-        .data(|d| d.get_temp::<Arc<Mutex<Scene>>>(cache_id()))
+        .data(|d| d.get_temp::<Arc<Mutex<Scene>>>(cache_id(&ctx)))
         .unwrap();
     assert_eq!(scene.lock().dice.len(), 3);
     run(Some(2000));
@@ -282,7 +282,7 @@ fn tv_overlay_reuses_settled_frames_and_releases_finished_throws() {
     assert_eq!(scene.lock().rendered, Some((THROW_MS, 640, 360)));
     run(None);
     assert!(ctx
-        .data(|d| d.get_temp::<Arc<Mutex<Scene>>>(cache_id()))
+        .data(|d| d.get_temp::<Arc<Mutex<Scene>>>(cache_id(&ctx)))
         .is_none());
 }
 

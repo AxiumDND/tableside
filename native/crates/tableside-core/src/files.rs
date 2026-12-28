@@ -651,6 +651,9 @@ pub fn create_note(campaign: &Campaign, options: NewNote<'_>) -> Result<String> 
     );
     let sanitized = sanitize_name(options.name);
     let title = strip_md(&sanitized).to_string();
+    if template == "nightsheet" {
+        crate::template_upgrade::refresh_night_sheet(root)?;
+    }
     let mut body = if template == "blank" {
         format!("# {}\n", display_title(&title))
     } else {
@@ -740,6 +743,76 @@ pub fn create_note(campaign: &Campaign, options: NewNote<'_>) -> Result<String> 
     }
     write_new(&dir.join(&file), body.as_bytes())?;
     Ok(join_rel(options.folder, &file))
+}
+
+/// Stock artwork category for an existing place, shop, or faction sheet.
+pub fn sheet_stock_group(path: &str, markdown: &str) -> Option<&'static str> {
+    if !is_note_ext(&extension(path)) {
+        return None;
+    }
+    if crate::wiki::path_has_folder(path, "factions") {
+        return Some("faction");
+    }
+    if crate::wiki::path_has_folder(path, "places") {
+        return Some(if crate::shop::looks_like_shop(markdown) {
+            "shop"
+        } else {
+            "place"
+        });
+    }
+    let kind = re(r"(?m)^\s*(?:>\s*)?\[!(place|location|site|shop|inn|store|faction)\]")
+        .captures(&markdown.to_lowercase())?
+        .get(1)?
+        .as_str()
+        .to_string();
+    Some(match kind.as_str() {
+        "faction" => "faction",
+        "shop" | "inn" | "store" => "shop",
+        _ => "place",
+    })
+}
+
+/// Copy bundled stock artwork into the campaign and return the updated sheet.
+pub fn apply_stock_art(
+    root: &Path,
+    system: SystemId,
+    path: &str,
+    markdown: &str,
+    id: &str,
+) -> Result<String> {
+    let group = sheet_stock_group(path, markdown)
+        .ok_or_else(|| error("This sheet does not use stock artwork"))?;
+    if !stock_art(group).iter().any(|item| item.id == id) {
+        return Err(error("Choose stock artwork for this type of sheet"));
+    }
+    let source = find_resource_art("stock-art", id)
+        .ok_or_else(|| error(format!("Stock artwork was not found: {id}")))?;
+    let bytes = fs::read(&source)?;
+    let art_dir = checked_path(root, &art_folder(parent(path)))?;
+    fs::create_dir_all(&art_dir)?;
+    let base = format!(
+        "{}{}",
+        sanitize_name(&display_title(&stem(path))),
+        extension(&source.to_string_lossy()).to_lowercase()
+    );
+    let existing = art_dir.join(&base);
+    let name = if fs::read(&existing).ok().as_deref() == Some(bytes.as_slice()) {
+        base
+    } else {
+        let name = unique_name(&art_dir, &base);
+        write_new(&art_dir.join(&name), &bytes)?;
+        name
+    };
+    let mut next = set_portrait(markdown, &name);
+    if system == SystemId::Dnd5e && crate::shop::looks_like_shop(markdown) {
+        let title = &crate::shop::catalog(id).title;
+        next = re(r"(?i)(\|\s*\*\*Type\*\*\s*\|\s*)([^|]*)(\|)")
+            .replace(&next, |caps: &regex::Captures<'_>| {
+                format!("{}{} {}", &caps[1], title, &caps[3])
+            })
+            .into_owned();
+    }
+    Ok(next)
 }
 
 fn copy_bundled_art(
@@ -1142,6 +1215,7 @@ pub fn prepare_campaign(root: &Path, new: Option<(SystemId, &str, &str)>) -> Res
             .replace("{{campaign}}", name);
         write_new(&overview, text.as_bytes())?;
     }
+    crate::template_upgrade::upgrade(root)?;
     Ok(())
 }
 
@@ -1406,6 +1480,26 @@ mod tests {
         assert!(!root.join(moved).exists());
         assert!(delete(root, "../outside.md").is_err());
         assert!(delete(root, "campaign.json").is_err());
+    }
+
+    #[test]
+    fn switches_existing_sheets_to_stock_artwork() {
+        let (dir, campaign) = campaign();
+        let root = dir.path();
+        let path = "Places/Old Keep.md";
+        let original = "# Old Keep\n[!place]\n![[Custom.png]]\n\nA quiet ruin.\n[!/place]\n";
+        fs::write(root.join(path), original).unwrap();
+        let first = apply_stock_art(root, campaign.system, path, original, "Castle").unwrap();
+        assert!(!first.contains("Custom.png"));
+        assert!(first.contains("![[Old Keep."));
+        assert!(first.contains("A quiet ruin."));
+        let second = apply_stock_art(root, campaign.system, path, &first, "Forest").unwrap();
+        assert_ne!(first, second);
+        assert!(
+            root.join("Places/Art/Old Keep 2.webp").exists()
+                || fs::read_dir(root.join("Places/Art")).unwrap().count() == 2
+        );
+        assert!(apply_stock_art(root, campaign.system, path, &second, "Cult").is_err());
     }
 
     #[test]

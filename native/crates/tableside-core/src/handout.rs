@@ -41,24 +41,64 @@ fn kind(raw: &str) -> String {
 }
 
 fn safe(k: &str) -> bool {
-    matches!(
+    // Custom callouts are player-facing; known DM and scene blocks are not.
+    !matches!(
         k,
-        "readaloud"
-            | "note"
-            | "tip"
-            | "warning"
-            | "example"
-            | "abstract"
-            | "info"
-            | "success"
-            | "danger"
-            | "text"
-            | "gear"
-            | "spell"
-            | "place"
-            | "shop"
-            | "faction"
+        "gmonly"
+            | "crawl"
+            | "opening"
+            | "legend"
+            | "tale"
+            | "chronicle"
+            | "gallery"
+            | "slides"
+            | "sequence"
+            | "video"
+            | "clip"
+            | "film"
+            | "phone"
+            | "call"
+            | "incoming"
+            | "hyperspace"
+            | "jump"
+            | "lightspeed"
+            | "scene"
+            | "beat"
+            | "combat"
+            | "encounter"
+            | "fight"
+            | "party"
+            | "roster"
+            | "pcs"
+            | "links"
+            | "toc"
+            | "contents"
+            | "treasure"
+            | "loot"
+            | "hoard"
+            | "pc"
+            | "player"
+            | "character"
+            | "npc"
+            | "monster"
+            | "creature"
+            | "bestiary"
+            | "calendar"
+            | "almanac"
+            | "datebook"
     )
+}
+
+/// Infoboxes contribute facts and subtitles, while their other text stays out of the handout.
+fn infobox_line(line: &str) -> bool {
+    let t = line.trim();
+    t.starts_with('|')
+        || t.starts_with("## ")
+        || t.starts_with("### ")
+        || crate::files::re(
+            r"(?i)^(Weight|Cost|Rarity|Attunement|Damage|Properties|Type|School|Level|Range|Components|Duration|Casting Time|Armor Class|Category)\s*:",
+        )
+        .is_match(t)
 }
 
 fn strip_comments(markdown: &str) -> String {
@@ -116,10 +156,16 @@ fn safe_lines(markdown: &str, include_secrets: bool) -> Vec<String> {
                 }
                 if stack.iter().all(|(_, v)| *v) && (safe(&k) || (include_secrets && k == "gmonly")) {
                     let title = caps[2].trim();
-                    if !title.is_empty() && k != "readaloud" {
+                    let in_infobox = k == "infobox" || stack.iter().any(|(k, _)| k == "infobox");
+                    if !title.is_empty() && k != "readaloud" && !in_infobox {
                         out.push(title.to_string());
                     }
-                    out.extend(safe_lines(&inner.join("\n"), include_secrets));
+                    let nested = safe_lines(&inner.join("\n"), include_secrets);
+                    out.extend(
+                        nested
+                            .into_iter()
+                            .filter(|line| !in_infobox || infobox_line(line)),
+                    );
                     out.push(String::new());
                 }
                 continue;
@@ -143,13 +189,20 @@ fn safe_lines(markdown: &str, include_secrets: bool) -> Vec<String> {
             let k = kind(&caps[1]);
             let visible = stack.iter().all(|(_, v)| *v) && (safe(&k) || (include_secrets && k == "gmonly"));
             let title = caps[2].trim();
-            if visible && !title.is_empty() && k != "readaloud" {
+            if visible
+                && !title.is_empty()
+                && k != "readaloud"
+                && k != "infobox"
+                && !stack.iter().any(|(k, _)| k == "infobox")
+            {
                 out.push(title.to_string());
             }
             stack.push((k, visible));
             continue;
         }
-        if stack.iter().all(|(_, v)| *v) {
+        if stack.iter().all(|(_, v)| *v)
+            && (!stack.iter().any(|(k, _)| k == "infobox") || infobox_line(raw))
+        {
             out.push(raw.to_string());
         }
     }
@@ -294,6 +347,25 @@ mod tests {
         assert!(h.facts.is_empty());
         assert!(build_handout("Sessions/Session 1.md", "# Session").is_none());
     }
+    #[test]
+    fn handouts_include_legacy_infobox_facts_and_custom_callouts() {
+        let md = "# Tower\n[!infobox] Details\n### An old tower\n| **Type** | Ruin |\nInternal description\n[!gmonly]\n| **Owner** | Hidden villain |\n[!/gmonly]\n[!/infobox]\n[!rumor] Rumor\nThe bell rings at night.\n[!/rumor]\n> [!infobox]\n> | **Region** | North |\n\n> [!custom] Sign\n> Keep out.\n\n[!encounter]\nAmbush\n[!/encounter]";
+        let h = build_handout("Places/Tower.md", md).unwrap();
+        assert_eq!(h.subtitle, "An old tower");
+        assert_eq!(
+            h.facts,
+            vec![
+                ("Type".to_string(), "Ruin".to_string()),
+                ("Region".to_string(), "North".to_string())
+            ]
+        );
+        assert!(h.body.contains("The bell rings at night."));
+        assert!(h.body.contains("Keep out."));
+        for hidden in ["Internal description", "Hidden villain", "Ambush", "Details"] {
+            assert!(!h.body.contains(hidden), "{hidden}");
+        }
+    }
+
     #[test]
     fn handouts_include_gm_notes_only_when_requested() {
         let md = "# Tower\nPublic text\n[!gmonly]\nThe king is a ghost.\n[!combat]\nHidden combat\n[!/combat]\n[!/gmonly]\n> [!secret]\n> Hidden door.\n";

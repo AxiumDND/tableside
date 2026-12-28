@@ -28,8 +28,12 @@ use math::*;
 use motion::*;
 use render::*;
 
-fn cache_id() -> egui::Id {
-    egui::Id::unique("tableside-tv-dice-3d")
+fn cache_id(ctx: &egui::Context) -> egui::Id {
+    if crate::tv::is_preview(ctx) {
+        egui::Id::unique("tableside-preview-dice-3d")
+    } else {
+        egui::Id::unique("tableside-tv-dice-3d")
+    }
 }
 
 fn preference_id() -> egui::Id {
@@ -43,7 +47,8 @@ pub(crate) fn sync_preference(ctx: &egui::Context, prefs: &serde_json::Value) {
 }
 
 pub(crate) fn clear(ctx: &egui::Context) {
-    ctx.data_mut(|d| d.remove::<Arc<Mutex<Scene>>>(cache_id()));
+    let id = cache_id(ctx);
+    ctx.data_mut(|d| d.remove::<Arc<Mutex<Scene>>>(id));
 }
 
 pub(crate) fn picker(ui: &mut egui::Ui, prefs: &serde_json::Value) -> Option<&'static str> {
@@ -236,7 +241,8 @@ pub(crate) fn draw(ui: &mut egui::Ui, throw: &DiceThrow, now: i64) {
     let preset = ctx
         .data(|d| d.get_temp::<usize>(preference_id()))
         .unwrap_or_else(|| preset_index(throw.look_preset.as_deref()));
-    let existing = ctx.data(|d| d.get_temp::<Arc<Mutex<Scene>>>(cache_id()));
+    let id = cache_id(&ctx);
+    let existing = ctx.data(|d| d.get_temp::<Arc<Mutex<Scene>>>(id));
     let scene = match existing {
         Some(scene)
             if {
@@ -250,7 +256,7 @@ pub(crate) fn draw(ui: &mut egui::Ui, throw: &DiceThrow, now: i64) {
         }
         _ => {
             let scene = Arc::new(Mutex::new(Scene::new(throw, preset)));
-            ctx.data_mut(|d| d.insert_temp(cache_id(), scene.clone()));
+            ctx.data_mut(|d| d.insert_temp(id, scene.clone()));
             scene
         }
     };

@@ -318,6 +318,27 @@ impl HostHandle {
         let _ = inner.store.save(&inner.file);
     }
 
+    /// Player character tokens on the map currently shared with players.
+    pub fn assignable_tokens(&self) -> Vec<tableside_core::vtt::VttMapTokenOption> {
+        let inner = self.inner.lock();
+        inner
+            .live_map
+            .as_ref()
+            .map(|map| {
+                map.data
+                    .tokens
+                    .iter()
+                    .filter(|token| token.kind == tableside_core::map::TokenKind::Pc)
+                    .map(|token| tableside_core::vtt::VttMapTokenOption {
+                        id: token.id.clone(),
+                        label: token.label.clone(),
+                        kind: "pc".into(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub fn rotate_link(&self) -> HostStatus {
         let mut inner = self.inner.lock();
         inner.file.table_code = accounts::new_table_code();
@@ -781,6 +802,9 @@ async fn serve_allowed(handle: &HostHandle, headers: &HeaderMap, kind: Allowed) 
                 let folder = inner.campaign_folder.as_ref();
                 folder.and_then(|folder| {
                     let src = scene_image(&inner.player)?;
+                    if let Some(url) = tableside_core::remote_images::parse(src) {
+                        return tableside_core::remote_images::cached_or_fetch(&url, || {});
+                    }
                     let rel = parse_tabledm_file(src)?;
                     resolve_campaign_file(folder, &rel)
                 })
@@ -1074,6 +1098,13 @@ fn snapshot_for(inner: &HostInner, account: &StoredAccount) -> VttTableSnapshot 
     }
     snapshot.hourglass = player.hourglass.clone();
     snapshot.calendar_mark = player.calendar_mark;
+    if let Some(fade) = snapshot.scene_fade.as_mut() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        fade.elapsed_ms = Some(now.saturating_sub(fade.started_at).max(0));
+    }
     let elapsed = inner.mixer_updated.elapsed().as_millis() as u64;
     if !snapshot.mixer.music_paused {
         if let Some(music) = snapshot.mixer.music.as_mut() {
@@ -1120,6 +1151,7 @@ fn base_snapshot_for(inner: &HostInner, account: &StoredAccount) -> VttTableSnap
         scene: None,
         hourglass: None,
         calendar_mark: None,
+        scene_fade: inner.player.scene_fade,
         app_version: APP_VERSION.into(),
         protocol_version: PROTOCOL_VERSION,
     };
@@ -1281,7 +1313,7 @@ fn fog_revision(view: &tableside_core::player::PlayerMapView) -> String {
 }
 
 fn mask_picture(bytes: &[u8], fog: &tableside_core::fog::FogMask) -> Option<Vec<u8>> {
-    let mut image = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let mut image = tableside_core::images::decode(bytes).ok()?.to_rgba8();
     let (width, height) = image.dimensions();
     let size = fog.size();
     for (x, y, pixel) in image.enumerate_pixels_mut() {
@@ -1325,6 +1357,9 @@ fn picture_url(src: &str) -> String {
 fn picture_path(inner: &HostInner) -> Option<PathBuf> {
     let folder = inner.campaign_folder.as_ref()?;
     let src = inner.player.image_src.as_deref()?;
+    if let Some(url) = tableside_core::remote_images::parse(src) {
+        return tableside_core::remote_images::cached_or_fetch(&url, || {});
+    }
     let rel = parse_tabledm_file(src)?;
     resolve_campaign_file(folder, &rel)
 }
@@ -1543,6 +1578,11 @@ pub fn show_map_data(
             label: token.label.clone(),
             kind: token.kind.as_str().to_string(),
             image_src: tableside_core::map::token_portrait(campaign, note_path, token)
+                .or_else(|| {
+                    (token.kind == tableside_core::map::TokenKind::Monster)
+                        .then(|| tableside_core::artwork::monster_portrait(&token.label))
+                        .flatten()
+                })
                 .map(|rel| tabledm_file_url(&rel)),
             overlay_tags: Vec::new(),
             combatant_id: None,
@@ -1929,5 +1969,25 @@ mod tests {
         assert!(snapshot.pins.is_empty());
         assert!(snapshot.initiative.is_empty());
         host.stop().await;
+    }
+
+    #[test]
+    fn masks_fog_on_svg_images_sent_to_players() {
+        use tableside_core::fog::{create_fog, encode_fog, FogMask};
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160"><rect width="160" height="160" fill="#ffffff"/></svg>"##;
+        let mut cells = create_fog(8, 0);
+        for y in 0..8 {
+            for x in 4..8 {
+                cells[y * 8 + x] = 1;
+            }
+        }
+        let fog = FogMask::new(&encode_fog(&cells), 8);
+        let masked = mask_picture(svg, &fog).unwrap();
+        let image = image::load_from_memory(&masked).unwrap().to_rgba8();
+        assert_eq!(image.get_pixel(10, 10).0, [255, 255, 255, 255]);
+        assert_eq!(
+            image.get_pixel(image.width() - 10, 10).0,
+            [0, 0, 0, 255]
+        );
     }
 }

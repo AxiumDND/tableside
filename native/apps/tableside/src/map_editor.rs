@@ -326,6 +326,34 @@ impl DmApp {
         self.map_editor.redo.clear();
     }
 
+    /// Update placed tokens to the sizes currently written in their character sheets.
+    pub(super) fn sync_token_spaces(&mut self) {
+        let (Some(campaign), Some(data)) = (self.campaign.as_ref(), self.map_data.as_mut()) else {
+            return;
+        };
+        let mut sizes = std::collections::HashMap::new();
+        let mut changed = false;
+        for token in &mut data.tokens {
+            if token.source.is_empty() {
+                continue;
+            }
+            let space = *sizes.entry(token.source.clone()).or_insert_with(|| {
+                read_note(&campaign.folder, &token.source)
+                    .ok()
+                    .map(|text| creature_space_from_markdown(&text))
+            });
+            if let Some(space) = space {
+                if token.space != space {
+                    token.space = space;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.commit_map();
+        }
+    }
+
     pub(super) fn commit_map(&mut self) {
         self.map_editor.dirty = true;
         self.save_map_changes();
@@ -515,6 +543,7 @@ impl DmApp {
             return;
         };
         let before = self.map_snapshot().unwrap();
+        let initial_camera = self.map_editor.camera();
         let mut changed = false;
         let mut delete_selected = false;
         let mut combat_tokens: Option<Vec<String>> = None;
@@ -969,7 +998,7 @@ impl DmApp {
             return;
         };
 
-        let camera_before = self.map_editor.camera();
+        let camera_before = initial_camera;
         self.draw_map_canvas(ui, &tex);
         if camera_before != self.map_editor.camera() {
             self.publish_shown_map();
@@ -2320,7 +2349,10 @@ impl DmApp {
 
         if import {
             if let Some(file) = rfd::FileDialog::new()
-                .add_filter("Images", &["png", "jpg", "jpeg", "webp", "gif", "bmp"])
+                .add_filter(
+                    "Images",
+                    &["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg"],
+                )
                 .pick_file()
             {
                 let folder = self.campaign.as_ref().unwrap().folder.clone();

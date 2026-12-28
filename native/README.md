@@ -13,9 +13,15 @@ Windows and Linux are the release targets. Campaign Tome is the icon for these p
 
 ## Editing notes in the DM console
 
-Open a note and choose **Edit**. **Blocks** lets you edit, insert, move, duplicate, and delete individual sections, with forms for character sheets, statblocks, and treasure. **Markdown** edits the whole note, and **Preview** shows the unsaved result. Use **Undo** and **Redo** to reverse changes, then **Save** to write the note or **Cancel** to discard the edits. Switching notes or campaigns and closing the app also save unsaved edits. If saving fails, the app keeps the edits open.
+Open a note and choose **Edit** to edit its blocks within the rendered note. You can also hover over a rendered block and choose **Edit block**. Each block can be edited, moved, duplicated, or deleted, and new blocks can be inserted above or below it. Character sheets, statblocks, and treasure have dedicated forms. **Markdown** edits the whole note, and **Preview** shows the unsaved result. Use **Undo** and **Redo** to reverse changes, then **Save** to write the note or **Cancel** to discard the edits. Switching notes or campaigns and closing the app also save unsaved edits. If saving fails, the app keeps the edits open.
 
 The DM console automatically reloads campaign files that change outside Tableside. If the open note changes on disk while it has unsaved edits, choose whether to load the disk version or keep your edits.
+
+## Previews and media
+
+The **Players see** preview in the DM console shows the full player scene, including maps, fog, tokens, scenes, and overlays. Open a campaign PDF to read and zoom its pages, or open an audio file to preview it locally without changing the table mixer. SVG images are supported in notes, portraits, maps, and the player displays.
+
+The built-in audio decoder also plays WebM Vorbis and Opus audio, Ogg Opus, and ALAC, and extracts supported video soundtracks, without requiring FFmpeg.
 
 ## Develop
 

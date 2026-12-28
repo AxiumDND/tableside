@@ -54,6 +54,7 @@ pub struct PlayerApp {
     snapshot: Option<VttTableSnapshot>,
     error: Option<String>,
     textures: HashMap<String, egui::TextureHandle>,
+    animations: HashMap<String, crate::animation::AnimatedTexture>,
     last_poll: Instant,
     pan: Vec2,
     zoom: f32,
@@ -71,6 +72,8 @@ pub struct PlayerApp {
     update_from_button: bool,
     view_key: String,
     reset_mode: bool,
+    fade_clock: Option<(i64, Instant, i64)>,
+    initial_camera: Option<tableside_core::vtt::VttCamera>,
 }
 
 impl PlayerApp {
@@ -103,6 +106,7 @@ impl PlayerApp {
             snapshot: None,
             error: None,
             textures: HashMap::new(),
+            animations: HashMap::new(),
             last_poll: Instant::now() - Duration::from_secs(1),
             pan: Vec2::ZERO,
             zoom: 1.0,
@@ -120,6 +124,8 @@ impl PlayerApp {
             update_from_button: false,
             view_key: String::new(),
             reset_mode: false,
+            fade_clock: None,
+            initial_camera: None,
         };
         if std::env::var("TABLESIDE_DEMO_LOGIN").ok().as_deref() == Some("1") {
             match app.client.connect(&app.link) {
@@ -168,9 +174,11 @@ impl PlayerApp {
                     self.map_drag = None;
                     self.pan = Vec2::ZERO;
                     self.zoom = 1.0;
+                    self.initial_camera = None;
                     if snapshot.view == "map" {
                         if let Some(camera) = &snapshot.camera {
                             self.zoom = camera.zoom.clamp(0.4, 8.0);
+                            self.initial_camera = Some(camera.clone());
                         }
                     }
                 }
@@ -189,6 +197,18 @@ impl PlayerApp {
                         true
                     }
                 });
+                self.fade_clock = match snapshot.scene_fade {
+                    Some(fade) => match self.fade_clock {
+                        Some(clock) if clock.0 == fade.started_at => Some(clock),
+                        _ => Some((
+                            fade.started_at,
+                            Instant::now(),
+                            fade.elapsed_ms
+                                .unwrap_or_else(|| unix_ms().saturating_sub(fade.started_at).max(0)),
+                        )),
+                    },
+                    None => None,
+                };
                 self.snapshot = Some(snapshot);
                 self.error = None;
             }
@@ -198,13 +218,20 @@ impl PlayerApp {
 
     fn texture(&mut self, ctx: &egui::Context, url: &str) -> Option<egui::TextureHandle> {
         if let Some(tex) = self.textures.get(url) {
+            if let Some(animation) = self.animations.get_mut(url) {
+                if animation.texture.id() == tex.id() {
+                    animation.update(ctx);
+                }
+            }
             return Some(tex.clone());
         }
         let bytes = self.client.picture(url).ok()?;
-        let image = image::load_from_memory(&bytes).ok()?.to_rgba8();
-        let size = [image.width() as usize, image.height() as usize];
-        let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
-        let tex = ctx.load_texture(url, color, Default::default());
+        let (tex, animation) = crate::animation::AnimatedTexture::load(ctx, url, &bytes)?;
+        self.animations
+            .retain(|key, _| key != url && self.textures.contains_key(key));
+        if let Some(animation) = animation {
+            self.animations.insert(url.to_string(), animation);
+        }
         self.textures.insert(url.to_string(), tex.clone());
         Some(tex)
     }
@@ -577,6 +604,59 @@ impl PlayerApp {
             ui.label("Waiting for the table…");
             return;
         };
+        if let Some(fade) = snapshot.scene_fade {
+            let rect = ui.max_rect();
+            let opacity = match self.fade_clock {
+                Some((started, received, elapsed)) if started == fade.started_at => {
+                    let local = fade.started_at + elapsed + received.elapsed().as_millis() as i64;
+                    fade.opacity(local)
+                }
+                _ => fade.opacity(unix_ms()),
+            };
+
+            let mut base = snapshot.clone();
+            base.scene_fade = None;
+            base.crawl = None;
+            base.scene = None;
+            base.gallery = None;
+            if base.view == "gallery" || base.view == "crawl" {
+                base.view = if base.image_url.is_some() {
+                    "art".into()
+                } else {
+                    "idle".into()
+                };
+            }
+            // Preserve the underlying map camera while the scene fades above it.
+            let pan = self.pan;
+            let zoom = self.zoom;
+            self.snapshot = Some(base);
+            let mut background = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+            background.disable();
+            // Disabling a Ui also dims it; restore full opacity for the background.
+            background.set_opacity(ui.opacity());
+            self.draw_table(&mut background, ctx);
+            self.pan = pan;
+            self.zoom = zoom;
+
+            let mut layer = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+            layer.set_clip_rect(rect.intersect(ui.clip_rect()));
+            layer.disable();
+            layer.set_opacity(ui.opacity() * opacity);
+
+            let mut scene = snapshot.clone();
+            scene.scene_fade = None;
+            scene.show_initiative = false;
+            scene.hourglass = None;
+            let handout = scene.scene.as_ref().is_some_and(|s| s.kind == "handout");
+            self.snapshot = Some(scene);
+            if !handout {
+                layer.painter().rect_filled(rect, 0.0, Color32::BLACK);
+            }
+            self.draw_table(&mut layer, ctx);
+            self.snapshot = Some(snapshot);
+            ctx.request_repaint();
+            return;
+        }
         if snapshot.view == "crawl" {
             if let Some(crawl) = &snapshot.crawl {
                 let logo = crawl
@@ -780,9 +860,14 @@ impl PlayerApp {
         };
         let available = ui.available_size();
         let (rect, response) = ui.allocate_exact_size(available, Sense::click_and_drag());
+        if snapshot.view == "map" {
+            if let Some(camera) = &self.initial_camera {
+                self.pan = camera_pan(rect, tex.resolution_vec2(), self.zoom, camera);
+            }
+        }
         if snapshot.view == "map" && !snapshot.art_fixed {
             if response.drag_started() {
-                let mut initial = fit(rect, tex.size_vec2() * self.zoom);
+                let mut initial = zoomed_map(rect, tex.resolution_vec2(), self.zoom);
                 initial = initial.translate(self.pan);
                 let origin = ui.input(|i| i.pointer.press_origin());
                 let primary = ui.input(|i| {
@@ -795,17 +880,20 @@ impl PlayerApp {
                 });
             }
             if response.dragged() && self.map_drag == Some(MapDrag::Pan) {
+                self.initial_camera = None;
                 self.pan += response.drag_delta();
             }
             if response.hovered() {
                 let scroll = ui.input(|i| i.smooth_scroll_delta.y);
                 if scroll != 0.0 {
+                    self.initial_camera = None;
                     self.zoom = (self.zoom * (1.0 + scroll * 0.001)).clamp(0.4, 4.0);
                 }
             }
         }
         if snapshot.view == "map" {
             if response.double_clicked() {
+                self.initial_camera = None;
                 self.pan = Vec2::ZERO;
                 self.zoom = 1.0;
             }
@@ -815,7 +903,11 @@ impl PlayerApp {
         } else {
             rect
         };
-        let mut fitted = fit(bounds, tex.size_vec2() * self.zoom);
+        let mut fitted = if snapshot.view == "map" {
+            zoomed_map(bounds, tex.resolution_vec2(), self.zoom)
+        } else {
+            fit(bounds, tex.size_vec2() * self.zoom)
+        };
         fitted = fitted.translate(self.pan);
         ui.set_clip_rect(rect.intersect(ui.clip_rect()));
         ui.painter().image(
@@ -1009,7 +1101,40 @@ fn fit(bounds: Rect, size: Vec2) -> Rect {
     Rect::from_center_size(bounds.center(), size * scale)
 }
 
+fn zoomed_map(bounds: Rect, image: Vec2, zoom: f32) -> Rect {
+    let fitted = fit(bounds, image);
+    Rect::from_center_size(fitted.center(), fitted.size() * zoom)
+}
+
+fn camera_pan(
+    bounds: Rect,
+    image: Vec2,
+    zoom: f32,
+    camera: &tableside_core::vtt::VttCamera,
+) -> Vec2 {
+    let size = zoomed_map(bounds, image, zoom).size();
+    let axis = |center: f32, view: f32, content: f32| {
+        if content <= 0.0 || view >= content {
+            return 0.0;
+        }
+        let center = if center.is_finite() { center } else { 0.5 };
+        let half = view / content / 2.0;
+        (0.5 - center.clamp(half, 1.0 - half)) * content
+    };
+    Vec2::new(
+        axis(camera.center_x, bounds.width(), size.x),
+        axis(camera.center_y, bounds.height(), size.y),
+    )
+}
+
 const GOLD: Color32 = Color32::from_rgb(0xE6, 0xD3, 0x8A);
+
+fn unix_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
 
 fn sfx_name(path: &str) -> String {
     match path {
@@ -1046,7 +1171,7 @@ impl PlayerApp {
             .and_then(|url| self.texture(ctx, url));
         match scene.kind.as_str() {
             "legend" => {
-                let (night, title) = match scene.look.trim().to_ascii_lowercase().as_str() {
+                let (night, title) = match tableside_core::scenes::parse_legend_look(&scene.look) {
                     "embers" => (
                         Color32::from_rgb(0x2A, 0x14, 0x08),
                         Color32::from_rgb(0xF0, 0xD9, 0xA0),
@@ -1168,5 +1293,37 @@ impl PlayerApp {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod camera_tests {
+    use super::*;
+    use tableside_core::vtt::VttCamera;
+
+    #[test]
+    fn initial_camera_centers_the_point_shown_by_the_dm() {
+        let bounds = Rect::from_min_size(Pos2::new(20.0, 30.0), Vec2::new(800.0, 400.0));
+        let image = Vec2::new(1600.0, 800.0);
+        let camera = VttCamera {
+            zoom: 2.0,
+            center_x: 0.3,
+            center_y: 0.7,
+        };
+        let pan = camera_pan(bounds, image, camera.zoom, &camera);
+        let fitted = zoomed_map(bounds, image, camera.zoom).translate(pan);
+        let point = fitted.min + Vec2::new(0.3 * fitted.width(), 0.7 * fitted.height());
+        assert!(point.distance(bounds.center()) < 0.01);
+
+        let edge = VttCamera {
+            zoom: 2.0,
+            center_x: 0.0,
+            center_y: 1.0,
+        };
+        let fitted = zoomed_map(bounds, image, 2.0).translate(camera_pan(bounds, image, 2.0, &edge));
+        assert!((fitted.left() - bounds.left()).abs() < 0.01);
+        assert!((fitted.bottom() - bounds.bottom()).abs() < 0.01);
+
+        assert_eq!(camera_pan(bounds, image, 1.0, &camera), Vec2::ZERO);
     }
 }

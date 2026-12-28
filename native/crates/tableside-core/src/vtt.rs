@@ -197,6 +197,8 @@ pub struct VttTableSnapshot {
     pub hourglass: Option<crate::player::PlayerHourglass>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub calendar_mark: Option<crate::calendar::PlayerCalendarMark>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene_fade: Option<crate::player::SceneFade>,
 }
 
 /// Non-dice presentation shared with the downloadable player client.

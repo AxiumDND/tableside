@@ -92,7 +92,7 @@ pub fn opening(line: &str) -> Option<(String, String)> {
     let rest = line.trim().strip_prefix("[!")?;
     let end = rest.find(']')?;
     let kind = &rest[..end];
-    valid_kind(kind).then(|| {
+    (valid_kind(kind) && !kind.to_lowercase().starts_with("end")).then(|| {
         (
             canonical(kind),
             rest[end + 1..]
@@ -105,8 +105,20 @@ pub fn opening(line: &str) -> Option<(String, String)> {
 
 pub fn closing(line: &str) -> Option<String> {
     let inner = line.trim().strip_prefix("[!")?.strip_suffix(']')?;
-    let kind = inner.strip_prefix('/')?;
-    valid_kind(kind).then(|| canonical(kind))
+    if let Some(kind) = inner.strip_prefix('/') {
+        return valid_kind(kind).then(|| canonical(kind));
+    }
+    let lower = inner.to_lowercase();
+    let rest = lower.strip_prefix("end")?;
+    if rest.is_empty() {
+        Some(String::new())
+    } else if rest.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && rest.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
+        Some(canonical(rest))
+    } else {
+        None
+    }
 }
 
 /// Find callouts in document order, including nested and quoted callouts.
@@ -151,7 +163,7 @@ fn scan(lines: &[(usize, String)], quotes: usize, out: &mut Vec<Callout>) {
             continue;
         }
         if let Some((kind, title)) = opening(t) {
-            let mut depth = 0;
+            let mut stack = vec![kind.clone()];
             let mut end = None;
             let mut inner_fence = false;
             for (j, (_, next)) in lines.iter().enumerate().skip(i + 1) {
@@ -162,14 +174,19 @@ fn scan(lines: &[(usize, String)], quotes: usize, out: &mut Vec<Callout>) {
                 if inner_fence {
                     continue;
                 }
-                if opening(next).is_some_and(|(k, _)| k == kind) {
-                    depth += 1;
-                } else if closing(next).as_deref() == Some(kind.as_str()) {
-                    if depth == 0 {
-                        end = Some(j);
-                        break;
+                if let Some(close) = closing(next) {
+                    if stack
+                        .last()
+                        .is_some_and(|top| close.is_empty() || *top == close)
+                    {
+                        stack.pop();
+                        if stack.is_empty() {
+                            end = Some(j);
+                            break;
+                        }
                     }
-                    depth -= 1;
+                } else if let Some((nested, _)) = opening(next) {
+                    stack.push(nested);
                 }
             }
             if let Some(end) = end {

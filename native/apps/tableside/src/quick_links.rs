@@ -24,6 +24,19 @@ pub(super) struct QuickState {
     timer_minutes: u32,
 }
 
+impl QuickState {
+    pub(super) fn remap_path(&mut self, from: &str, to: &str) {
+        if self.calendar_path == from {
+            self.calendar_path = to.to_string();
+        }
+        if let Some(draft) = self.settings.as_mut() {
+            if draft.path == from {
+                draft.path = to.to_string();
+            }
+        }
+    }
+}
+
 pub(super) struct CalendarDraft {
     folder: PathBuf,
     path: String,
@@ -770,30 +783,11 @@ impl DmApp {
                 .resizable(false)
                 .default_width(300.0)
                 .show(ctx, |ui| {
-                    ui.label("Show a d20 roll against DC 15 to the players.");
-                    if ui.button("Box of Doom").clicked() {
-                        self.roll_box_of_doom();
-                    }
-                    let result = self.player.lock().box_of_doom.clone();
-                    if let Some(result) = result {
-                        if let Some(total) = result.total {
-                            ui.label(format!(
-                                "Rolled {total} — {}",
-                                if result.success == Some(true) {
-                                    "success"
-                                } else {
-                                    "failure"
-                                }
-                            ));
-                        }
-                        if ui.button("Clear Box of Doom").clicked() {
-                            self.player.lock().box_of_doom = None;
-                            self.host.set_player_state(self.player.lock().clone());
-                        }
-                    }
+                    self.box_of_doom_panel(ui);
                 });
             self.quick.dice_open = open;
         }
+        self.draw_box_of_doom_window(ctx);
         if self.quick.timer_open {
             if self.quick.timer_minutes == 0 {
                 self.quick.timer_minutes = 5;
@@ -822,7 +816,16 @@ impl DmApp {
                         if ui.button("Start timer").clicked() {
                             self.start_hourglass(self.quick.timer_minutes as i64 * 60_000);
                         }
+                        if ui.button("Show timer").clicked() {
+                            self.show_waiting_hourglass(self.quick.timer_minutes as i64 * 60_000);
+                        }
                     });
+                    let mut chime = self.console.prefs["hourglassSound"]
+                        .as_bool()
+                        .unwrap_or(true);
+                    if ui.checkbox(&mut chime, "Chime at zero").changed() {
+                        self.set_pref("hourglassSound", serde_json::json!(chime));
+                    }
                     let glass = self.player.lock().hourglass.clone();
                     if let Some(glass) = glass {
                         let remaining = if glass.running {
@@ -835,11 +838,21 @@ impl DmApp {
                         let secs = (remaining.max(0) + 999) / 1000;
                         ui.label(format!("{}:{:02}", secs / 60, secs % 60));
                         ui.horizontal(|ui| {
+                            let label = if glass.running {
+                                "Pause"
+                            } else if glass.remaining_ms == glass.duration_ms {
+                                "Start"
+                            } else {
+                                "Resume"
+                            };
                             if ui
-                                .button(if glass.running { "Pause" } else { "Resume" })
+                                .add_enabled(glass.remaining_ms > 0, egui::Button::new(label))
                                 .clicked()
                             {
                                 self.toggle_hourglass();
+                            }
+                            if ui.button("Reset").clicked() {
+                                self.show_waiting_hourglass(glass.duration_ms);
                             }
                             if ui.button("Stop hourglass").clicked() {
                                 self.hourglass_until = None;

@@ -1,0 +1,497 @@
+[
+  {
+    "title": "Quick start",
+    "blocks": [
+      {
+        "kind": "1.",
+        "text": "Campaign is one header menu: recent folders (name + path, not the one already open), then Open campaign… and New campaign…. Open picks any folder. New asks which system to use (D&D 5e, Pathfinder 2e, or Vampire 5th), then which look (and hologram or falling-code if that look has them), then scaffolds Party, NPCs, Places, Factions, Maps, and the rest in an empty folder, with the hub note in `Start Here`. First launch with no folder opens the Greystead one-shot (5e); Sample on the empty start screen loads that same copy. Open `Start Here` first — the campaign look is there too. Changing system on an existing folder is not supported — start a new campaign instead."
+      },
+      {
+        "kind": "2.",
+        "text": "This DM console always opens. The fullscreen **player** window stays hidden until a second monitor is connected, then it appears there. Close on the Players see preview shuts it until you pick a monitor or Show to players. Click the preview to pick the TV. Unplug the second screen and the player view hides again."
+      },
+      {
+        "kind": "3.",
+        "text": "Click a map or portrait in a note so it is selected, then Show to players (or `Alt+S`). On Gear, Spells, Places, and Factions, use Show art to players for the picture only, or Show item to players for art plus details (`Alt+I`; hold `Shift` to include GM-only notes). It fades in over about five seconds and fits the TV with a little padding (Help & settings → Settings → Picture padding). In a Sci-fi campaign, Play on an Opening crawl card sends that text to the player screen. While it runs, Stop fades to black over five seconds, fades out crawl music, and resumes the mood playlist. Clear on the Players see preview (or `Alt+X`) blanks the player screen."
+      },
+      {
+        "kind": "4.",
+        "text": "Open Combat or Music from the header when you need them. Under the header, Quick holds left and right panel glyphs, Party (name, AC, save DC, passive perception), NPCs (click a portrait to Show it on the player TV while you speak as that character), Conditions, Skills (5e ability + used for), Lookup, Prep (NPC names, Links), Table (Dice, Timer, Improvise), and the in-world Calendar (Hide when unused; Show to players is a sun or moon on the TV). Dice live at the bottom of the left column."
+      },
+      {
+        "kind": "muted",
+        "text": "Built for the laptop at your physical table. **Table mode** needs no player account. **VTT mode** can share a table so friends connect with the native player client and sign in with a Tableside password. Notes are ordinary Markdown on disk (Obsidian-friendly). A two-minute first-night walkthrough is on the GitHub README."
+      },
+      {
+        "kind": "heading",
+        "text": "Convert a vault"
+      },
+      {
+        "kind": "paragraph",
+        "text": "Hand `AI-CAMPAIGN.md` to an agent converting Obsidian notes or a folder of Markdown into a Tableside campaign. Copy to clipboard below to paste into ChatGPT, Cursor, or Claude — or open the file from the folder."
+      }
+    ]
+  },
+  {
+    "title": "Layout & player screen",
+    "blocks": [
+      {
+        "kind": "heading",
+        "text": "This console"
+      },
+      {
+        "kind": "bullet",
+        "text": "Header: campaign name, **Table mode** / **VTT mode**, Campaign, Combat, Music, **Help & settings**. Campaign look lives under Settings (also on `Start Here`). DM-only — the player TV stays black. **Table mode** is the default in-person night: this console and the local player TV. **VTT mode** can **Share table**: this PC hosts the table and shares one table link for the native player client. Players choose a username and password, set a character name, and sign in later with that username. Signed-in players see the shared map, fog, and tokens, may pan and zoom a map, follow art as a fixed picture, and move only the PC token the DM assigned. The player client does not show dice. Internet setup is not verified."
+      },
+      {
+        "kind": "bullet",
+        "text": "Left: **Players see** preview, file tree, dice tray — open by default. The left panel icon on the Quick bar hides it so notes get the full width; click it again to bring the sidebar back. Hide the preview if you need height inside the sidebar."
+      },
+      {
+        "kind": "bullet",
+        "text": "Center: the open note, image, or PDF."
+      },
+      {
+        "kind": "bullet",
+        "text": "Right: Combat, Music, a Quick-bar tool page, or this panel — one at a time. The right panel icon on the Quick bar hides it; click it again to bring back the last rail. Lookup, Prep, and Table on that bar open Lookup, NPC, Links, Dice, Timer, and Improvise."
+      },
+      {
+        "kind": "heading",
+        "text": "Show maps and art"
+      },
+      {
+        "kind": "1.",
+        "text": "Open a note with `![[image.png]]`, or click an image in the file tree."
+      },
+      {
+        "kind": "2.",
+        "text": "Click the picture so the caption says it is selected."
+      },
+      {
+        "kind": "3.",
+        "text": "Press Show to players. The player window fades from black onto that image."
+      },
+      {
+        "kind": "4.",
+        "text": "On a map note, what they see follows your crop, fog, and tokens. Pins stay DM-only."
+      },
+      {
+        "kind": "muted",
+        "text": "PDFs open here for you only — they are not sent to the player screen. Export or screenshot maps you want them to see, or keep images under `Maps/Art/`."
+      },
+      {
+        "kind": "heading",
+        "text": "Blocks"
+      },
+      {
+        "kind": "paragraph",
+        "text": "Special blocks use fences: `[!scene] Title` … `[!/scene]` (or `[!end]` for the innermost open block). Nest freely — blank lines are fine. Old quote-style `> [!scene]` notes still open. Whole-line `//` comments and `<!-- … -->` stay in the editor only; they never show in the reader."
+      },
+      {
+        "kind": "heading",
+        "text": "Opening crawl (Sci-fi)"
+      },
+      {
+        "kind": "paragraph",
+        "text": "Put `[!crawl] Title` … `[!/crawl]` (or `opening`) in any note, then write the prologue inside. Edit the title, far-off line, emblem, crawl music, and crawl on the card. Optional `preface:` in the note also works (`none` skips it). `![[your-mark.png]]` replaces the generic emblem. Optional `end: ![[planet.png]]` (or End image on the card) fades in when the crawl finishes. Optional `music: Audio/Music/…` (or Load audio… into `Audio/Music/Crawl/`) — mood fades out on Play; the crawl track starts half a second before the emblem (silence through the far-off line) and runs for 1:32 — longer files fade out there — then mood resumes when the crawl ends or you Stop/Clear. Play is on when the campaign look is Sci-fi. The player screen and the Players see preview show a starfield, then the far-off line, the emblem, then a perspective title crawl — write your own words. Tableside does not include licensed crawl text, logos, or music files. Clear stops the picture and restores mood music."
+      },
+      {
+        "kind": "heading",
+        "text": "Opening legend (Classic, Light, Vampire)"
+      },
+      {
+        "kind": "paragraph",
+        "text": "Put `[!legend] Title` … `[!/legend]` (or `tale` / `chronicle`) in any note for a campfire chronicle on the player screen. Pick a Look on the card (`look: mist`, `embers`, `crimson`, or `neon`) — mist for gothic fog, embers for campfire sparks, crimson for vampire, neon for cyber / sci-fi. Edit title (DM label), body, optional `music:`, and optional `end:` still. Play is on when the campaign look is Classic, Light, or Vampire. Mood and music timing match the Sci-fi crawl (1:32 sync). After the tale ends (or you Stop), Combat Show to players can overlay initiative on that still. Stop fades the chronicle and resumes mood."
+      },
+      {
+        "kind": "heading",
+        "text": "Gallery"
+      },
+      {
+        "kind": "paragraph",
+        "text": "Put `[!gallery] Title` … `[!/gallery]` (or `slides` / `sequence`) with image embeds inside. Play shows them on the player screen; Prev / Next advance manually. Optional `interval: 8s` auto-advances. Loop defaults on; set `loop: false` or untick to stop at the end. Title stays off the player unless you tick Show title on player (`showTitle: true`). Slide counts stay on the DM card only. Works on every campaign look."
+      },
+      {
+        "kind": "heading",
+        "text": "Video"
+      },
+      {
+        "kind": "paragraph",
+        "text": "Put `[!video] Title` … `[!/video]` (or `clip` / `film`) with a local `![[clip.mp4]]` (mp4 / webm / mov). Play sends it to the player screen. Optional `mute: true` keeps mood music; otherwise mood fades while the clip has sound."
+      },
+      {
+        "kind": "heading",
+        "text": "Phone call"
+      },
+      {
+        "kind": "paragraph",
+        "text": "Put `[!phone]` … `[!/phone]` (or `call` / `incoming`) and pick an NPC on the card — or write `[[NPC Name]]`. Play rings on the player screen, then fades in an iPhone-style handset using that sheet's name and portrait. Answer silences the ring; Hang up fades it out. Optional `ring: ![[tone.mp3]]` uses campaign audio; otherwise Tableside plays a built-in dual-tone ring (not a licensed phone ringtone). Works on every campaign look."
+      },
+      {
+        "kind": "heading",
+        "text": "Hyperspace"
+      },
+      {
+        "kind": "paragraph",
+        "text": "Put `[!hyperspace] Jump to Alderaan` … `[!/hyperspace]` (or `jump` / `lightspeed`) with optional `ship: ![[falcon.png]]` and `planet: ![[alderaan.png]]`. Until you pick art, Tableside uses a generic ship and planet. Enter hyperspace holds a starfield, fades in the same streak tunnel as exit, then holds a fullscreen ship still. Optional `enter:` (once), `loop:` (while the ship is up), and `exit:` (once) pick campaign audio under `Audio/Sfx`. Exit hyperspace fades the streak lines in, then the planet still. Abort drops the overlay without arriving. Tableside draws an original starfield and streaks — it does not include licensed Star Wars footage."
+      }
+    ]
+  },
+  {
+    "title": "Music & sound",
+    "blocks": [
+      {
+        "kind": "paragraph",
+        "text": "Music is a table mixer: one music playlist, one looping ambience bed, and a soundboard of one-shots. Each strip has its own volume. Pick an **Output** (laptop speakers, HDMI TV, headset) — the mix uses that device whether the player view is open or closed. Music and ambience fade in and out over five seconds. Stop all fades both."
+      },
+      {
+        "kind": "heading",
+        "text": "Folders"
+      },
+      {
+        "kind": "bullet",
+        "text": "`Audio/Music/Combat`, `Creepy`, `General` — mood playlists. Extra folders become extra moods. Pick a mood, then Play, Pause, or Stop. In order or Shuffle stays in that mood. Loop (on by default) repeats the playlist — it wraps to the first track, or keeps the single track playing."
+      },
+      {
+        "kind": "bullet",
+        "text": "`Audio/Ambience` — looping beds (crowd, rain). One at a time."
+      },
+      {
+        "kind": "bullet",
+        "text": "`Audio/Sfx` — clickable one-shots. Subfolders become headings. Bundled Dice (one), Dice (two), Dice (handful), and Hourglass sit on the board even with no campaign files. The timer chime uses that same Sfx layer."
+      },
+      {
+        "kind": "muted",
+        "text": "Drop files you own into those three folders, or use Add audio… on each strip. Files sitting in `Audio/` itself are ignored. Tableside does not include music. Clear on the player picture does not stop the mix — use Stop all. With Combat music ticked on the Combat panel, Start combat plays the Combat playlist and End combat returns to General."
+      }
+    ]
+  },
+  {
+    "title": "Files, notes & maps",
+    "blocks": [
+      {
+        "kind": "heading",
+        "text": "On this PC"
+      },
+      {
+        "kind": "paragraph",
+        "text": "The installer default is `%LOCALAPPDATA%\\Programs\\Tableside` unless you picked another folder. Campaign notes stay in the folder you opened — not inside the app."
+      },
+      {
+        "kind": "muted",
+        "text": "Open a campaign to see its folder here."
+      },
+      {
+        "kind": "heading",
+        "text": "File tree"
+      },
+      {
+        "kind": "bullet",
+        "text": "Click a note, image, or PDF to open it. Folders start collapsed; the open file's folder expands so you can see it. Click the folder again to collapse it and look elsewhere. `Art/` stays collapsed — portraits still load onto sheets."
+      },
+      {
+        "kind": "bullet",
+        "text": "Search next to Files (or `Ctrl+F` / `/`) finds notes, maps, and art by name. `Esc` clears, then hides the box."
+      },
+      {
+        "kind": "bullet",
+        "text": "Right-click a folder to add a player, party roster, NPC, monster, spell, gear, game night sheet, session recap, map, place, shop, or faction — the sheet comes in ready to fill. On a Party, NPC, or monster sheet, Add web sheet stores a character or monster page URL and lets you flip between the note and the live page in this pane (sign in on that page if asked). Tableside does not import stats from the web page. Add art… on Party, NPCs, Bestiary, Places, Factions, Spells, Sessions, Maps, Handouts, a Gear subsection, or the `Art/` folder itself — pictures go in that folder's `Art/`. Name them like the sheet (`Ghoul.webp`) so portraits attach. Add files… still imports notes and PDFs into the folder you clicked. Player, NPC, and monster sheets show a portrait frame — click it for Load art… or campaign art, or add art when you create the sheet."
+      },
+      {
+        "kind": "bullet",
+        "text": "Right-click a file to Duplicate…, Add art here… (into that folder's `Art/`), add files beside it, or Delete… (asks first)."
+      },
+      {
+        "kind": "bullet",
+        "text": "New map… picks Battle, Region, or World, then existing art or Load image…. Battle maps keep tokens and fog. Region and world maps use place pins on the player TV. Loaded files copy into that folder's `Art/` (usually `Maps/Art/`) named like the note. New place… / New shop… on `Places/`. Shops pick a type as art (tavern, armorer, stables, weapons, general store, apothecary). That type fills the shop's stock table from bundled random tables — Reroll stock, Add item…, or Remove a row if you want a new or trimmed list. Liked / Neutral / Hated on the stock board is how the party is known here: liked pays 20% less than list, hated pays half again. List prices stay in the note. Places pick town, dungeon, mountain, swamp, and so on; factions pick an emblem. New faction… on `Factions/`. Shopkeepers stay in `NPCs/`."
+      },
+      {
+        "kind": "bullet",
+        "text": "`campaign.json`, `combat.json`, `audio.json`, and `README.md` stay hidden from the tree."
+      },
+      {
+        "kind": "heading",
+        "text": "Notes"
+      },
+      {
+        "kind": "bullet",
+        "text": "Edit / Save — `Ctrl+S` saves, `Esc` cancels, Tab inserts two spaces. Misspellings underline; right-click for suggestions or add to the dictionary."
+      },
+      {
+        "kind": "bullet",
+        "text": "`[[Note Name]]` opens another note. Images in the note stay clickable for Show to players. `[!crawl]…[!/crawl]` is an Opening crawl card."
+      },
+      {
+        "kind": "bullet",
+        "text": "`[!legend]…[!/legend]` is an Opening legend card (Classic, Light, Vampire)."
+      },
+      {
+        "kind": "bullet",
+        "text": "`Calendar/Calendar.md` holds the in-world clock as `[!calendar]…[!/calendar]`. The Quick bar shows the date and time in a darker block; hour, day, and Morning buttons write back to that note. Hide collapses it to a Calendar chip. Show to players puts sunrise, morning, afternoon, sunset, or night on the top-right of the player TV — a symbol, not the clock."
+      },
+      {
+        "kind": "bullet",
+        "text": "`[!gallery]…[!/gallery]` is an image sequence on the player screen; `[!video]…[!/video]` plays a local clip; `[!phone]…[!/phone]` is an incoming-call overlay; `[!hyperspace]…[!/hyperspace]` is enter (starfield → tunnel → ship still) then exit (streaks, then a planet still)."
+      },
+      {
+        "kind": "bullet",
+        "text": "`[!pc]` / `[!npc]` / `[!monster]` (and place, shop, faction, gear, spell) are sheet headers — portrait and facts for the sheet view. Close with `[!/pc]` etc."
+      },
+      {
+        "kind": "bullet",
+        "text": "`[!party]…[!/party]` is one list of PCs and companion NPCs. Read mode shows a live PC table (name, race, class, AC, HP, PP). Companions appear as links under the table — hover for their sheet.Edit → Add NPC… pulls from `NPCs/`. Right-click `Party/` for New party roster…."
+      },
+      {
+        "kind": "bullet",
+        "text": "`[!scene]…[!/scene]` wraps a beat (nested read-aloud / GM-only allowed). `//` line comments are editor-only."
+      },
+      {
+        "kind": "bullet",
+        "text": "Party / NPC / Bestiary sheets with a `statblock` fence open in sheet view: portrait and rollable block first, notes underneath. Add to combat sits on the block."
+      },
+      {
+        "kind": "bullet",
+        "text": "Map notes (````map` fence) show Pan / Pin / Token / Fog. Extra controls open as a submenu. On Pan, Scale map — click two printed grid corners that are 5 ft (or another length) apart. Tokens snap to that grid. Line / Cone / Round / Square drop a feet-sized template (click origin, drag to aim; Round is a radius, Square is a cube). Esc clears. Templates are DM-only. Large/Huge stay 2×/3× a Medium token. Select a token and Add to combat. Shift+click to select more, then Add selected; Add all to combat takes every token on the map. Cnd on a linked token toggles the same conditions as the Combat panel."
+      },
+      {
+        "kind": "muted",
+        "text": "Back: note header ←, `Alt+←`, or mouse back. Next: note header →, `Alt+→`, or mouse forward — next file in the same Files folder. Edits write straight to the campaign folder."
+      }
+    ]
+  },
+  {
+    "title": "Combat & game night sheets",
+    "blocks": [
+      {
+        "kind": "heading",
+        "text": "Prep (once)"
+      },
+      {
+        "kind": "1.",
+        "text": "Put PC / NPC / monster sheets under `Party/`, `NPCs/`, `Bestiary/` with a `statblock` fence (at least name, HP, AC). Right-click the folder, or save from Lookup. Each sheet has a portrait frame — click it to load art or pick campaign art, or add art when you create the sheet."
+      },
+      {
+        "kind": "2.",
+        "text": "Prefer a `[!combat] Title … [!/combat]` block (nest inside a scene or at document level). Aliases: `encounter`, `fight`. Legacy headings with `Combat`, `Encounter`, or ⚔️ still work — skip titles that say `no combat`. Right-click Sessions for New game night sheet… — Party roster, scene blocks, nested combat, and table cues. Copy a `[!scene]…[!/scene]` block to add another beat. Wrap PC and companion `[[NPC]]` links in `[!party]…[!/party]` (live race / class / AC / HP / PP from those sheets). After the session, New session recap… is notes on what actually happened (plus `[!gmonly]` for you)."
+      },
+      {
+        "kind": "3.",
+        "text": "Prefer a `[!combat]` block with `**Combatants:** [[Cultist]] ×3 · party`. Use **Edit** on the card for Party on/off and **Add combatant…** (NPCs, Bestiary, SRD/books)."
+      },
+      {
+        "kind": "bullet",
+        "text": "`[[Sheet Name]]` must match a Party / NPCs / Bestiary note (the `PC —` prefix can be omitted in the link)."
+      },
+      {
+        "kind": "bullet",
+        "text": "`×2` / `x2` duplicates that creature. `party` adds every Party sheet."
+      },
+      {
+        "kind": "bullet",
+        "text": "Separators can be `·` `|` `,` or `;`."
+      },
+      {
+        "kind": "heading",
+        "text": "At the table"
+      },
+      {
+        "kind": "1.",
+        "text": "Open the game night sheet. On that combat section, press Add to initiative. Missing `[[links]]` show a warning on the card. NPCs/monsters at initiative 0 are rolled automatically. Names already in Combat are skipped."
+      },
+      {
+        "kind": "2.",
+        "text": "Or skip the game night sheet: Add all players, click the Bestiary list, or type a manual Name / Init / HP row. D&D 5e and Pathfinder 2e also take AC. Vampire 5th takes Health, Willpower, and Hunger instead."
+      },
+      {
+        "kind": "3.",
+        "text": "PCs: click the initiative number and type their table roll. That same window has + / −, the bonus, and a 1d20 roll. NPCs: use Roll NPCs. Roll all re-rolls everyone."
+      },
+      {
+        "kind": "4.",
+        "text": "Start combat begins round 1. The header then shows the current combatant’s full name. Hover a truncated row name to read it in full. Rows do not label PC / NPC / monster. With Combat music ticked, that starts the `Audio/Music/Combat` playlist. `Alt+T` advances the turn (opens Combat if needed). Previous turn or `Alt+Shift+T` steps back if you skip someone. Adjust HP on the row. Cnd toggles conditions (Poisoned, Prone, and the rest of the pack) on that PC, NPC, or monster. The name opens that combatant's rollable statblock without changing whose turn it is. Removing the current combatant (a dead monster, for example) passes the turn to the next name in initiative."
+      },
+      {
+        "kind": "5.",
+        "text": "Optionally Show to players on the Combat panel to overlay initiative on the current player image. End combat clears the tracker (asks first) and, with Combat music ticked, returns to `Audio/Music/General`. Untick Combat music if you want to keep the current mix."
+      },
+      {
+        "kind": "heading",
+        "text": "What players see on the overlay"
+      },
+      {
+        "kind": "bullet",
+        "text": "Names in order; current turn highlighted."
+      },
+      {
+        "kind": "bullet",
+        "text": "D&D 5e: Bloodied on enemies/NPCs under half HP. Unconscious on PCs at 0 HP; dead on monsters/NPCs at 0 HP."
+      },
+      {
+        "kind": "bullet",
+        "text": "Pathfinder 2e: Wounded on enemies/NPCs under half HP. Dying on PCs at 0 HP; dead on monsters/NPCs at 0 HP."
+      },
+      {
+        "kind": "bullet",
+        "text": "Vampire 5th: Health, Willpower, and Hunger (0–5) on the overlay. No AC or Bloodied."
+      },
+      {
+        "kind": "bullet",
+        "text": "Conditions you set on a row (Poisoned, Prone, …) also show on the overlay."
+      },
+      {
+        "kind": "bullet",
+        "text": "No HP numbers, AC, or other secrets on 5e/PF2e overlays beyond those tags."
+      },
+      {
+        "kind": "muted",
+        "text": "Combat saves to hidden `combat.json`. End combat asks first. If Add to initiative does nothing: the wikilink does not match a sheet name, the sheet is not under Party / NPCs / Bestiary, the heading is not a combat heading, or there is no statblock."
+      }
+    ]
+  },
+  {
+    "title": "Lookup",
+    "blocks": [
+      {
+        "kind": "paragraph",
+        "text": "Offline search of the **open campaign's system pack**. D&D 5e uses the bundled SRD 5.2.1 (conditions, spells, monsters, weapons, rules, Axium shop goods). Pathfinder 2e ships a small original core (conditions, actions, a handful of creatures) — not Archives of Nethys. Vampire 5th ships original table procedures only (Hunger, Health, Willpower) — no clan or discipline book text. Optional PHB/DMG dumps add extra chips on 5e campaigns only."
+      },
+      {
+        "kind": "1.",
+        "text": "Open a campaign, then press Lookup on the Quick bar."
+      },
+      {
+        "kind": "2.",
+        "text": "Search, or pick a chip to list everything in that category (Spells, Monsters, Trade Goods, Temple Goods, Apothecary, Forge, …). A selected chip with an empty search lists every matching entry."
+      },
+      {
+        "kind": "3.",
+        "text": "Open a result. Spells show the emblem for their school of magic. Monsters, weapons, and gear show bundled art when it exists. Click a named trait or attack in a monster block to roll it."
+      },
+      {
+        "kind": "4.",
+        "text": "Add to Bestiary / Spells / Gear writes a markdown note you can edit. Gear goes under Weapons, Armor, Equipment, Trade Goods, or Magic Items. Change the `#` title and save — the file in the tree renames to match. A monster also copies its default portrait into `Bestiary/Art/` if the campaign does not already have one. A spell copies its school emblem into `Spells/Art/`."
+      },
+      {
+        "kind": "5.",
+        "text": "Monsters can Add to combat for this fight only, without saving a note."
+      },
+      {
+        "kind": "bullet",
+        "text": "Already in … — a same-named note exists; open and edit it."
+      },
+      {
+        "kind": "bullet",
+        "text": "Conditions and pure rules entries are search-only (no Add button)."
+      },
+      {
+        "kind": "bullet",
+        "text": "Optional PHB / DMG / Monster Manual / Ravenloft dumps live in Additional books (chips such as PHB 2024, MM2024). Use Open Additional books from Lookup. Installed app: `%APPDATA%\\Tableside\\Additional Books`."
+      },
+      {
+        "kind": "heading",
+        "text": "NPC"
+      },
+      {
+        "kind": "paragraph",
+        "text": "On the Quick bar, Prep → NPC. Choose a race (5e) or ancestry (Pathfinder 2e), then a **Name flavor** (Classic fantasy, Norse, Greek mythology, Celtic, Roman, Arabic / desert-fantasy, Slavic, East Asian–inspired). Vampire nights use name tradition instead. Roll names, pick an AI-generated portrait, then New NPC… to write a sheet under `NPCs/` with name, species, art, and stats. Turn off bundled AI art in **Help & settings → Settings → Artwork**."
+      },
+      {
+        "kind": "heading",
+        "text": "Links"
+      },
+      {
+        "kind": "paragraph",
+        "text": "Prep → Links opens curated D&D prep sites in your browser — rules lookups, map makers, free art/tokens, GM blogs, generators, ambience, and random tables — grouped by category. Tableside does not embed or track them."
+      },
+      {
+        "kind": "heading",
+        "text": "Improvise"
+      },
+      {
+        "kind": "paragraph",
+        "text": "Table → Improvise has 2024 healing potions (dice and average) and a d10 ladder for hazard damage, plus how hard that is by level."
+      },
+      {
+        "kind": "heading",
+        "text": "Timer"
+      },
+      {
+        "kind": "paragraph",
+        "text": "Table → Timer: pick minutes, then Show to fade a full hourglass over the player TV. Change the minutes while it waits to retune the glass. Start begins the countdown. Pause, resume, or reset; Fade out returns to the picture underneath. The empty glass holds at zero until you fade it. Uncheck Chime at zero to skip the Sfx-layer hit (same Music soundboard fader as dice; the Hourglass chip is on that board). Not saved to the campaign."
+      }
+    ]
+  },
+  {
+    "title": "Dice & shortcuts",
+    "blocks": [
+      {
+        "kind": "heading",
+        "text": "Dice tray"
+      },
+      {
+        "kind": "paragraph",
+        "text": "Bottom of the left column: d4–d100 plus a custom expression such as `2d6+3`. Use Adv or Dis for d20 rolls. Uncheck Show rolls to players to keep tray and statblock rolls off the player TV; uncheck Play roll sound to mute the clatter (one die, two dice, and a handful each have their own recording). The tray keeps the latest roll plus four lines; View log opens every roll this session with the faces and bonus. Clear log empties both. Tray rolls and sheet chips (Init, scores, saves, to-hit, damage) throw 3D dice across the player TV, including the modifier on the right-hand card. Most dice land the result face flat to the screen; a d4 sits on a face as a pyramid, with the result at the top point. A d100 throws a tens die (00–90) and a ones die (0–9). The compact Players-see preview and Box of Doom stay on the card. In 5e campaigns, damage chips on statblocks also offer Crit (double the dice)."
+      },
+      {
+        "kind": "heading",
+        "text": "Box of Doom"
+      },
+      {
+        "kind": "paragraph",
+        "text": "Table → Dice: set DC and modifier, pick Normal, Advantage, or Disadvantage. Show fades the check over whatever is on the player TV; Roll tumbles (cosmetic), then holds Success or Failure until you click Fade out or the auto fade-out timer in **Settings** runs. A natural 20 always succeeds; a natural 1 always fails. The clatter plays as the dice land. Uncheck Play sound on Roll to skip it (same one-die / two-die recordings as the tray)."
+      },
+      {
+        "kind": "heading",
+        "text": "Timer"
+      },
+      {
+        "kind": "paragraph",
+        "text": "Table → Timer: Show puts a full glass on the TV; a separate Start begins the sand. Last 30 seconds warm toward blood-red. Zero holds until Fade out. Header Clear / `Alt+X` takes it with the rest of the player screen."
+      },
+      {
+        "kind": "heading",
+        "text": "Shortcuts"
+      },
+      {
+        "kind": "bullet",
+        "text": "`Alt+←` or mouse back — previous note"
+      },
+      {
+        "kind": "bullet",
+        "text": "`Alt+→` or mouse forward — next file in the same folder"
+      },
+      {
+        "kind": "bullet",
+        "text": "`Alt+S` — Show selected art to players"
+      },
+      {
+        "kind": "bullet",
+        "text": "`Alt+I` — Show item / place / spell details to players (hold `Shift` to include GM-only notes)"
+      },
+      {
+        "kind": "bullet",
+        "text": "`Alt+X` — Clear player screen"
+      },
+      {
+        "kind": "bullet",
+        "text": "`Alt+T` — Next combat turn"
+      },
+      {
+        "kind": "bullet",
+        "text": "`Alt+Shift+T` — Previous combat turn"
+      },
+      {
+        "kind": "bullet",
+        "text": "While editing: `Ctrl+S` save, `Esc` cancel (prompts if unsaved). Right-click a misspelled word for suggestions."
+      },
+      {
+        "kind": "bullet",
+        "text": "`Esc` also dismisses confirm dialogs, and hides Files search after clearing it"
+      },
+      {
+        "kind": "muted",
+        "text": "After the session, combat stays in `combat.json` until you clear it. Keep lasting work in your own campaign folder. Sample copies Greystead into user data; Tableside refreshes it when the bundled `sampleRevision` is newer. Delete `samples\\greystead` and click Sample to force a refresh."
+      }
+    ]
+  }
+]

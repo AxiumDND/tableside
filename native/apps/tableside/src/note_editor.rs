@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "note_combat_editor.rs"]
+mod combat_editor;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 enum Mode {
     #[default]
@@ -17,8 +20,10 @@ pub(super) struct EditorState {
     redo: Vec<String>,
     last_edit: Option<std::time::Instant>,
     confirm_delete: bool,
-    initialized: bool,
+    scroll_to_selected: bool,
+    return_to_reading: bool,
     pub(super) popup_open: bool,
+    requested_history: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1512,7 +1517,7 @@ impl EditorState {
 fn import_portrait(folder: &Path, note: &str, source: &Path) -> std::io::Result<String> {
     use std::io::Write;
     let bytes = fs::read(source)?;
-    image::load_from_memory(&bytes).map_err(std::io::Error::other)?;
+    tableside_core::images::decode(&bytes).map_err(std::io::Error::other)?;
     let parent = note.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
     let relative_dir = if parent.is_empty() {
         "Art".to_string()
@@ -1565,8 +1570,49 @@ fn import_portrait(folder: &Path, note: &str, source: &Path) -> std::io::Result<
     Err(std::io::Error::other("Too many images with the same name"))
 }
 
+#[cfg(test)]
+pub(super) fn test_inline_segments(text: &str) -> Vec<markdown::InlineSegment> {
+    inline_segments(&segments(text))
+}
+
+fn inline_segments(all: &[Segment]) -> Vec<markdown::InlineSegment> {
+    all.iter()
+        .map(|s| markdown::InlineSegment {
+            start: s.start,
+            end: s.end,
+            label: label(s),
+            prose: s.kind == Kind::Prose,
+            top_level: s.depth == 0,
+        })
+        .collect()
+}
+
 impl DmApp {
+    pub(super) fn record_editor_change(&mut self, before: &str) {
+        self.editor.record(before, false);
+    }
+
+    fn editor_history(&mut self, redo: bool) {
+        let next = if redo {
+            self.editor.redo.pop()
+        } else {
+            self.editor.undo.pop()
+        };
+        if let Some(next) = next {
+            let current = std::mem::replace(&mut self.note_text, next);
+            if redo {
+                self.editor.undo.push(current);
+            } else {
+                self.editor.redo.push(current);
+            }
+            self.note_dirty = true;
+            self.editor.last_edit = None;
+            self.editor.confirm_delete = false;
+        }
+    }
+
     pub(super) fn draw_note_editor(&mut self, ui: &mut egui::Ui) {
+        note_spelling::configure(ui.ctx(), &self.data_dir);
         if self.editor.path != self.open_path {
             self.editor = EditorState {
                 path: self.open_path.clone(),
@@ -1585,7 +1631,7 @@ impl DmApp {
             }
         });
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut self.editor.mode, Mode::Blocks, "Blocks");
+            ui.selectable_value(&mut self.editor.mode, Mode::Blocks, "Inline");
             ui.selectable_value(&mut self.editor.mode, Mode::Source, "Markdown");
             ui.selectable_value(&mut self.editor.mode, Mode::Preview, "Preview");
             ui.separator();
@@ -1636,20 +1682,26 @@ impl DmApp {
         match self.editor.mode {
             Mode::Source => {
                 let before = self.note_text.clone();
+                let mut requested = None;
                 egui::ScrollArea::vertical()
                     .id_salt("editor-source")
                     .show(ui, |ui| {
-                        let response = ui.add(
-                            egui::TextEdit::multiline(&mut self.note_text)
-                                .desired_width(f32::INFINITY)
-                                .desired_rows(30)
-                                .font(egui::TextStyle::Monospace),
+                        let output = note_spelling::show(
+                            ui,
+                            &mut self.note_text,
+                            "source",
+                            30,
+                            Some((!self.editor.undo.is_empty(), !self.editor.redo.is_empty())),
                         );
-                        if response.changed() {
+                        requested = output.history;
+                        if output.response.changed() {
                             self.editor.record(&before, true);
                             self.note_dirty = true;
                         }
                     });
+                if let Some(redo) = requested {
+                    self.editor_history(redo);
+                }
                 return;
             }
             Mode::Preview => {
@@ -1693,113 +1745,44 @@ impl DmApp {
         let mut action: Option<(usize, Action)> = None;
         let mut added: Option<String> = None;
         let mut import = false;
-        if !self.editor.initialized {
-            self.editor.initialized = true;
-            self.editor.selected = all
-                .iter()
-                .find(|s| {
-                    (matches!(s.kind, Kind::Callout | Kind::Quoted) && is_sheet(&s.name))
-                        || s.kind == Kind::Statblock
-                })
-                .or_else(|| all.first())
-                .map(|s| s.start);
-        }
+        let mut done = false;
         let selected_index = self
             .editor
             .selected
             .and_then(|start| all.iter().position(|s| s.start == start));
 
-        let compact = ui.available_width() < 600.0;
-        if compact {
-            ui.horizontal_wrapped(|ui| {
-                let current = selected_index
-                    .map(|i| {
-                        let s = &all[i];
-                        if s.title.is_empty() {
-                            label(s)
-                        } else {
-                            format!("{} · {}", label(s), s.title.replace('*', ""))
-                        }
-                    })
-                    .unwrap_or_else(|| "Select block".into());
-                ui.menu_button(format!("Block: {current}"), |ui| {
-                    egui::ScrollArea::vertical()
-                        .max_height(400.0)
-                        .show(ui, |ui| {
-                            for s in &all {
-                                let summary = block_summary(&self.note_text, s);
-                                let text = format!("{}{}", "  ".repeat(s.depth), summary);
-                                if ui
-                                    .selectable_label(self.editor.selected == Some(s.start), text)
-                                    .clicked()
-                                {
-                                    self.editor.selected = Some(s.start);
-                                    self.editor.last_edit = None;
-                                    self.editor.confirm_delete = false;
-                                    ui.close();
-                                }
-                            }
-                        });
-                });
-                added = insert_menu(ui, "Add block", false);
-            });
-            ui.separator();
-        }
-
-        ui.horizontal_top(|ui| {
-            if !compact {
-                let list_width = (ui.available_width() * 0.30).clamp(130.0, 230.0);
-                ui.allocate_ui_with_layout(
-                    Vec2::new(list_width, ui.available_height()),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        ui.set_width(list_width);
-                        egui::ScrollArea::vertical()
-                            .id_salt("editor-blocks")
-                            .max_height((ui.available_height() - 40.0).max(80.0))
-                            .show(ui, |ui| {
-                                for s in &all {
-                                    let summary = block_summary(&self.note_text, s);
-                                    ui.horizontal(|ui| {
-                                        ui.add_space(s.depth as f32 * 10.0);
-                                        if ui
-                                            .add(
-                                                egui::Button::selectable(
-                                                    self.editor.selected == Some(s.start),
-                                                    summary,
-                                                )
-                                                .truncate(),
-                                            )
-                                            .clicked()
-                                        {
-                                            self.editor.selected = Some(s.start);
-                                            self.editor.last_edit = None;
-                                            self.editor.confirm_delete = false;
-                                        }
-                                    });
-                                }
-                            });
-                        added = insert_menu(ui, "Add block", false);
-                    },
-                );
-                ui.separator();
+        let path = self.open_path.clone().unwrap_or_default();
+        let mut follow = None;
+        let mut requested = None;
+        let mut ensure_monster: Option<(usize, LookupRecord)> = None;
+        if selected_index.is_some_and(|i| {
+            let s = &all[i];
+            matches!(s.kind, Kind::Callout | Kind::Quoted) && canonical(&s.name) == "combat"
+        }) {
+            if let Some(system) = self.campaign.as_ref().map(|c| c.system) {
+                self.ensure_card_lookup(system);
             }
-            ui.vertical(|ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt(("editor-content", self.editor.selected))
+        }
+        egui::ScrollArea::vertical()
+            .id_salt(("editor-inline", &path))
                     .show(ui, |ui| {
-                        let Some(index) = selected_index else {
-                            ui.label(
-                                egui::RichText::new(
-                                    "Select a block to edit it, or add a new block.",
-                                )
-                                .color(theme::muted()),
-                            );
+                let editor = &mut self.editor;
+                let note_text = self.note_text.as_str();
+                let campaign = &self.campaign;
+                let lookup = &self.lookup;
+                let open_path = &self.open_path;
+                let scroll_to_selected = std::mem::take(&mut editor.scroll_to_selected);
+                let selected = editor.selected;
+                let mut edit = |ui: &mut egui::Ui, start: usize, textures: &mut TextureCache| {
+                    let Some(index) = all.iter().position(|s| s.start == start) else {
                             return;
                         };
                         let s = &all[index];
                         ui.horizontal_wrapped(|ui| {
                             theme::heading(ui, label(s), 18.0);
+                        if ui.small_button("Done").clicked() {
+                            done = true;
+                        }
                             if ui.small_button("Move up").clicked() {
                                 action = Some((index, Action::Move(-1)));
                             }
@@ -1809,19 +1792,19 @@ impl DmApp {
                             if ui.small_button("Duplicate").clicked() {
                                 action = Some((index, Action::Duplicate));
                             }
-                            if !self.editor.confirm_delete && ui.small_button("Delete").clicked() {
-                                self.editor.confirm_delete = true;
+                        if !editor.confirm_delete && ui.small_button("Delete").clicked() {
+                            editor.confirm_delete = true;
                             }
                         });
-                        if self.editor.confirm_delete {
+                    if editor.confirm_delete {
                             ui.horizontal_wrapped(|ui| {
                                 ui.colored_label(theme::blood(), "Delete this block?");
                                 if ui.small_button("Yes, delete").clicked() {
                                     action = Some((index, Action::Delete));
-                                    self.editor.confirm_delete = false;
+                                editor.confirm_delete = false;
                                 }
                                 if ui.small_button("Keep block").clicked() {
-                                    self.editor.confirm_delete = false;
+                                editor.confirm_delete = false;
                                 }
                             });
                         }
@@ -1838,27 +1821,27 @@ impl DmApp {
                                     "Optional",
                                     |v| v.trim().to_string(),
                                 ) {
-                                    action = Some((
-                                        index,
-                                        Action::Change(set_title(&self.note_text, s, &title)),
-                                    ));
+                                action =
+                                    Some((index, Action::Change(set_title(&note_text, s, &title))));
                                 }
                             });
                         }
 
-                        let mut content = body(&self.note_text, s);
+                    let mut content = body(&note_text, s);
                         let callout = matches!(s.kind, Kind::Callout | Kind::Quoted);
                         let sheet = callout && is_sheet(&s.name);
                         let treasure = callout
                             && canonical(&s.name) == "treasure"
                             && treasure_sections(&content).is_some();
-                        let structured = sheet || treasure || s.kind == Kind::Statblock;
+                        let combat = callout && canonical(&s.name) == "combat";
+                        let structured =
+                            sheet || treasure || combat || s.kind == Kind::Statblock;
                         ui.push_id(("block-editor", s.start), |ui| {
                             if sheet {
                                 let lines: Vec<String> =
                                     content.lines().map(str::to_string).collect();
                                 if let (Some(i), Some(campaign)) =
-                                    (portrait_index(&lines), self.campaign.as_ref())
+                                (portrait_index(&lines), campaign.as_ref())
                                 {
                                     let line = lines[i].trim();
                                     let name = if let Some(inner) =
@@ -1870,12 +1853,12 @@ impl DmApp {
                                             .map(|(_, n)| n.trim_end_matches(')'))
                                             .unwrap_or("")
                                     };
-                                    let path = self.open_path.as_deref().unwrap_or("");
+                                let path = open_path.as_deref().unwrap_or("");
                                     if let Some(rel) = resolve_map_image(campaign, path, name)
                                         .or_else(|| resolve_campaign_media(campaign, name))
                                     {
                                         if let Some(tex) =
-                                            self.textures.get(ui.ctx(), &campaign.folder.join(rel))
+                                        textures.get(ui.ctx(), &campaign.folder.join(rel))
                                         {
                                             let size = tex.resolution_vec2();
                                             let scale = (110.0 / size.x).min(110.0 / size.y);
@@ -1885,41 +1868,57 @@ impl DmApp {
                                 }
                                 if let Some(next) = sheet_editor(ui, &content, &images, &mut import)
                                 {
-                                    action = Some((
-                                        index,
-                                        Action::Change(set_body(&self.note_text, s, &next)),
-                                    ));
+                                action =
+                                    Some((index, Action::Change(set_body(&note_text, s, &next))));
                                 }
                             } else if treasure {
                                 if let Some(next) = treasure_editor(ui, &content) {
+                                action =
+                                    Some((index, Action::Change(set_body(&note_text, s, &next))));
+                                }
+                            } else if combat {
+                                if let Some(next) = combat_editor::combat_editor(
+                                    ui,
+                                    &content,
+                                    campaign.as_ref(),
+                                    lookup,
+                                ) {
                                     action = Some((
                                         index,
-                                        Action::Change(set_body(&self.note_text, s, &next)),
+                                        Action::Change(set_body(&note_text, s, &next.body)),
                                     ));
+                                    if let Some(record) = next.monster {
+                                        ensure_monster = Some((index, record));
+                                    }
                                 }
                             } else if s.kind == Kind::Statblock {
                                 if let Some(next) = statblock_editor(ui, &content) {
-                                    action = Some((
-                                        index,
-                                        Action::Change(set_body(&self.note_text, s, &next)),
-                                    ));
+                                action =
+                                    Some((index, Action::Change(set_body(&note_text, s, &next))));
                                 }
                             }
 
+                        let rows = if structured {
+                            6
+                        } else {
+                            content.lines().count().clamp(3, 16)
+                        };
+
                             let mut markdown_editor = |ui: &mut egui::Ui| {
-                                if ui
-                                    .add(
-                                        egui::TextEdit::multiline(&mut content)
-                                            .id_salt("block-markdown")
-                                            .desired_width(f32::INFINITY)
-                                            .desired_rows(if structured { 6 } else { 16 })
-                                            .font(egui::TextStyle::Monospace),
-                                    )
-                                    .changed()
-                                {
+                                let output = note_spelling::show(
+                                    ui,
+                                    &mut content,
+                                    "block-markdown",
+                                    rows,
+                                    Some((!editor.undo.is_empty(), !editor.redo.is_empty())),
+                                );
+                                if let Some(redo) = output.history {
+                                    editor.requested_history = Some(redo);
+                                }
+                                if output.response.changed() {
                                     action = Some((
                                         index,
-                                        Action::Change(set_body(&self.note_text, s, &content)),
+                                    Action::Change(set_body(&note_text, s, &content)),
                                     ));
                                 }
                             };
@@ -1952,9 +1951,65 @@ impl DmApp {
                                 }
                             });
                         });
+                };
+                let mut inline = markdown::InlineEditor {
+                    segments: inline_segments(&all),
+                    selected,
+                    reading: false,
+                    requested: None,
+                    seen: Default::default(),
+                    scroll_to_selected,
+                    edit: Some(&mut edit),
+                };
+                let output = markdown::draw_inline(
+                    ui,
+                    note_text,
+                    campaign.as_ref(),
+                    &path,
+                    &mut self.textures,
+                    &mut self.selected_image,
+                    None,
+                    &mut inline,
+                );
+                follow = output.follow;
+
+                // Keep content hidden by the renderer, such as front matter, editable.
+                for segment in all.iter().filter(|s| s.depth == 0) {
+                    if inline.seen.contains(&segment.start) {
+                        continue;
+                    }
+                    ui.push_id(("unrendered-block", segment.start), |ui| {
+                        if selected == Some(segment.start) {
+                            if let Some(edit) = inline.edit.as_mut() {
+                                edit(ui, segment.start, &mut self.textures);
+                            }
+                        } else if ui
+                            .small_button(format!("Edit {}", block_summary(note_text, segment)))
+                            .clicked()
+                        {
+                            inline.requested = Some(segment.start);
+                        }
                     });
+                }
+                requested = inline.requested;
+                inline.edit = None;
+                if self.note_text.trim().is_empty() {
+                    ui.label(egui::RichText::new("This note is empty.").color(theme::muted()));
+                }
+                ui.add_space(8.0);
+                added = insert_menu(ui, "Add block", false);
             });
-        });
+        if done {
+            self.editor.selected = None;
+            self.editor.confirm_delete = false;
+            self.editor.last_edit = None;
+        }
+        if let Some(start) = requested {
+            self.editor.selected = Some(start);
+            self.editor.confirm_delete = false;
+            self.editor.last_edit = None;
+            ui.ctx().request_repaint();
+        }
 
         if import {
             if let (Some(index), Some(campaign), Some(path)) = (
@@ -1963,7 +2018,10 @@ impl DmApp {
                 self.open_path.as_deref(),
             ) {
                 if let Some(source) = rfd::FileDialog::new()
-                    .add_filter("Images", &["png", "jpg", "jpeg", "webp", "gif", "bmp"])
+                    .add_filter(
+                        "Images",
+                        &["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg"],
+                    )
                     .pick_file()
                 {
                     match import_portrait(&campaign.folder, path, &source) {
@@ -1984,6 +2042,53 @@ impl DmApp {
             }
         }
 
+        if let Some((index, record)) = ensure_monster {
+            if let Some(campaign) = self.campaign.as_ref() {
+                let result = tableside_core::files::save_lookup(
+                    campaign,
+                    "bestiary",
+                    None,
+                    &record.name,
+                    &record.markdown(),
+                    "",
+                    theme::hide_bundled(),
+                );
+                match result {
+                    Ok((saved, _)) => {
+                        self.reload_campaign();
+                        // Use the saved sheet's name when it differs from the lookup record.
+                        if let Some(campaign) = self.campaign.as_ref() {
+                            let resolved = tableside_core::combat_sheet::find_character(
+                                campaign,
+                                &record.name,
+                            );
+                            if resolved.is_none_or(|c| c.relative_path != saved) {
+                                if let Some(c) = campaign
+                                    .bestiary
+                                    .iter()
+                                    .find(|c| c.relative_path == saved)
+                                {
+                                    if let Some((_, Action::Change(text))) = action.as_mut() {
+                                        let s = &all[index];
+                                        let mut fields =
+                                            tableside_core::combat_sheet::CombatFields::parse(
+                                                &body(&self.note_text, s),
+                                            );
+                                        fields.add(&c.name);
+                                        *text = set_body(&self.note_text, s, &fields.serialize());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        self.status = format!("Could not add {}: {error}", record.name);
+                        action = None;
+                    }
+                }
+            }
+        }
+
         let next = if let Some(content) = added {
             Some((append(&self.note_text, &content), false))
         } else {
@@ -1999,7 +2104,120 @@ impl DmApp {
                 self.note_dirty = true;
             }
             self.editor.selected = selected;
+            if !coalesce && self.editor.selected.is_some() {
+                self.editor.scroll_to_selected = true;
         }
+        }
+        if let Some(redo) = self.editor.requested_history.take() {
+            self.editor_history(redo);
+        }
+        if done && self.editor.return_to_reading {
+            if self.note_dirty {
+                self.save_note();
+            } else {
+                self.editing = false;
+                self.editor = EditorState::default();
+            }
+        }
+        if let Some(target) = follow {
+            self.open_file(&target);
+        }
+    }
+
+    pub(super) fn draw_readable_note(&mut self, ui: &mut egui::Ui, path: &str) -> Option<String> {
+        if let Some(campaign) = self.campaign.as_ref() {
+            use std::hash::{Hash, Hasher};
+            let hide = theme::hide_bundled();
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            (&campaign.folder, path, &self.note_text, &campaign.files, hide).hash(&mut hasher);
+            let key = hasher.finish();
+            let id = egui::Id::unique("automatic-note-artwork");
+            let cached = ui
+                .ctx()
+                .data(|d| d.get_temp::<(u64, Option<String>)>(id))
+                .filter(|(k, _)| *k == key);
+            let art = match cached {
+                Some((_, art)) => art,
+                None => {
+                    let art = tableside_core::artwork::automatic_note_artwork(
+                        campaign,
+                        path,
+                        &self.note_text,
+                        hide,
+                    );
+                    ui.ctx().data_mut(|d| d.insert_temp(id, (key, art.clone())));
+                    art
+                }
+            };
+            if let Some(art) = art {
+                if let Some(tex) = self.textures.get(ui.ctx(), &campaign.folder.join(&art)) {
+                    let size = tex.resolution_vec2();
+                    let wide = path.split('/').any(|p| {
+                        matches!(
+                            tableside_core::layout::canonical_folder(p).as_str(),
+                            "places" | "factions"
+                        )
+                    });
+                    let (max_w, max_h): (f32, f32) = if wide { (560.0, 315.0) } else { (280.0, 320.0) };
+                    let scale = (max_w.min(ui.available_width()) / size.x)
+                        .min(max_h / size.y)
+                        .min(1.0);
+                    let response = ui.add(
+                        egui::Image::new((tex.id(), size * scale))
+                            .corner_radius(4)
+                            .sense(egui::Sense::click()),
+                    );
+                    if self.selected_image.as_deref() == Some(art.as_str()) {
+                        ui.painter().rect_stroke(
+                            response.rect,
+                            4,
+                            egui::Stroke::new(2.0, theme::gold()),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    if response
+                        .on_hover_text("Click to select this image for the players")
+                        .clicked()
+                    {
+                        self.selected_image = Some(art);
+                    }
+                    ui.add_space(8.0);
+                }
+            }
+        }
+        let all = segments(&self.note_text);
+        let mut inline = markdown::InlineEditor {
+            segments: inline_segments(&all),
+            selected: None,
+            reading: true,
+            requested: None,
+            seen: Default::default(),
+            scroll_to_selected: false,
+            edit: None,
+        };
+        let output = markdown::draw_inline(
+            ui,
+            &self.note_text,
+            self.campaign.as_ref(),
+            path,
+            &mut self.textures,
+            &mut self.selected_image,
+            Some(&self.lookup),
+            &mut inline,
+        );
+        let requested = inline.requested;
+        self.apply_note_output(path, output.change, output.load_lookup, ui.ctx());
+        if let Some(start) = requested {
+            self.editor = EditorState {
+                path: self.open_path.clone(),
+                selected: Some(start),
+                return_to_reading: true,
+                ..Default::default()
+            };
+            self.editing = true;
+            ui.ctx().request_repaint();
+        }
+        output.follow
     }
 }
 

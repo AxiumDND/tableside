@@ -77,7 +77,7 @@ pub(super) struct ConsoleState {
     last_layout: Option<(bool, bool, String)>,
     last_mode: Option<bool>,
     pub(super) art_textures: HashMap<PathBuf, Option<egui::TextureHandle>>,
-    classic_style: Option<Arc<egui::Style>>,
+    pub(super) classic_style: Option<Arc<egui::Style>>,
 }
 
 impl Default for ConsoleState {
@@ -242,7 +242,11 @@ impl DmApp {
         }
         let holo = theme == "scifi"
             && self.console.campaign_prefs["holoPortraits"].as_bool() != Some(false);
+        let previous_hide = theme::hide_bundled();
         theme::set_artwork(self.pref_bool("hideNpcPortraits", false), holo);
+        if previous_hide != theme::hide_bundled() {
+            self.publish_shown_map();
+        }
 
         let layout = self.layout_snapshot();
         if let Some(previous) = &self.console.last_layout {
@@ -337,6 +341,10 @@ impl DmApp {
             Ok(()) => self.open_folder(folder),
             Err(error) => self.status = format!("Could not open that folder: {error}"),
         }
+    }
+
+    pub(super) fn console_request_discard(&mut self) {
+        self.show_dialog(Dialog::DiscardEdits);
     }
 
     fn show_dialog(&mut self, dialog: Dialog) {
@@ -1089,14 +1097,17 @@ impl DmApp {
                     "Add files to campaign"
                 });
                 if art {
-                    dialog =
-                        dialog.add_filter("Images", &["png", "jpg", "jpeg", "webp", "gif", "bmp"]);
+                    dialog = dialog.add_filter(
+                        "Images",
+                        &["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg"],
+                    );
                 } else {
                     dialog = dialog.add_filter(
                         "Notes, art, and audio",
                         &[
-                            "md", "markdown", "txt", "png", "jpg", "jpeg", "webp", "gif", "pdf",
-                            "mp3", "ogg", "wav", "m4a", "flac", "webm", "aac", "mp4", "mov", "m4v",
+                            "md", "markdown", "txt", "png", "jpg", "jpeg", "webp", "gif", "svg",
+                            "pdf", "mp3", "ogg", "wav", "m4a", "flac", "webm", "aac", "mp4", "mov",
+                            "m4v",
                         ],
                     );
                 }
@@ -1351,7 +1362,10 @@ impl DmApp {
                             });
                         if ui.button("Load image…").clicked() {
                             if let Some(path) = rfd::FileDialog::new()
-                                .add_filter("Images", &["png", "jpg", "jpeg", "webp", "gif", "bmp"])
+                                .add_filter(
+                                    "Images",
+                                    &["png", "jpg", "jpeg", "webp", "gif", "bmp", "svg"],
+                                )
                                 .pick_file()
                             {
                                 *art = ArtChoice::Import(path);
@@ -1577,7 +1591,7 @@ impl DmApp {
         if self.console.art_textures.len() > 300 {
             self.console.art_textures.clear();
         }
-        let texture = image::open(path).ok().map(|img| {
+        let texture = tableside_core::images::open(path).ok().map(|img| {
             let img = img.thumbnail(max, max).to_rgba8();
             let color = egui::ColorImage::from_rgba_unmultiplied(
                 [img.width() as usize, img.height() as usize],
@@ -1710,11 +1724,8 @@ impl DmApp {
                     });
                 egui::CollapsingHeader::new("Quick start")
                     .default_open(false)
-                    .show(ui, |ui| {
-                        ui.label("Use Campaign to create, open, or switch campaigns. Right-click a folder in Files, or use Add, to create notes from templates and import files.");
-                        ui.label("Press Ctrl+F to find files and note text. Open Lookup to browse rules, spells, monsters, and equipment for this campaign's game system.");
-                        ui.label("Select an image in a note and press Alt+S to show it to players. Press Alt+X to clear the player screen.");
-                    });
+                    .show(ui, |ui| help::draw(ui, "Quick start"));
+                help::draw_additional(ui);
                 egui::CollapsingHeader::new("Updates")
                     .default_open(false)
                     .show(ui, |ui| {
@@ -1754,6 +1765,7 @@ impl DmApp {
                             self.start_update_check(true);
                         }
                     });
+                help::footer(ui);
             });
     }
 
@@ -1931,6 +1943,10 @@ impl DmApp {
             .changed()
         {
             self.set_pref("showDiceToPlayers", json!(show_dice));
+        }
+        let mut sound = super::combat_panel::dice_sound_enabled(&self.console.prefs);
+        if ui.checkbox(&mut sound, "Play roll sound").changed() {
+            self.set_dice_sound(sound);
         }
         if let Some(preset) = crate::dice3d::picker(ui, &self.console.prefs) {
             self.set_pref("diceLookPreset", json!(preset));

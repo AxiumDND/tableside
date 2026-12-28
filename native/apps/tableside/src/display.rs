@@ -1,7 +1,7 @@
 use super::music::{active_scene, clean_ref, field, flag, SceneAudio};
 use super::*;
 use tableside_core::audio::{is_audio_path, DICE_MANY, DICE_ONE, DICE_TWO, HOURGLASS_CHIME};
-use tableside_core::crawl::{crawl_details, crawl_end_at, crawl_music_delay};
+use tableside_core::crawl::{crawl_end_at, crawl_music_delay};
 use tableside_core::scenes::SceneBlock;
 
 #[derive(Default)]
@@ -9,6 +9,7 @@ pub(super) struct DisplayUi {
     gallery_changed: Option<i64>,
     pub(super) fullscreen: Option<bool>,
     pub(super) monitor: Option<usize>,
+    pub(super) windows: super::window_state::WindowState,
 }
 
 pub(crate) fn legend_duration(title: &str, body: &str) -> i64 {
@@ -63,14 +64,20 @@ impl DmApp {
     }
 
     pub(super) fn play_crawl(&mut self) {
-        let Some(block) = extract_crawl(&self.note_text) else {
+        self.play_crawl_at(0);
+    }
+
+    pub(super) fn play_crawl_at(&mut self, index: usize) {
+        let Some((block, details)) = tableside_core::crawl::extract_crawls(&self.note_text)
+            .into_iter()
+            .nth(index)
+        else {
             return;
         };
-        let details = crawl_details(&self.note_text);
         let resolve = |name: &Option<String>| -> Option<String> {
             let campaign = self.campaign.as_ref()?;
             let note = self.open_path.as_ref()?;
-            resolve_map_image(campaign, note, name.as_ref()?).map(|rel| tabledm_file_url(&rel))
+            resolve_scene_image(campaign, note, name.as_ref()?).map(|rel| tabledm_file_url(&rel))
         };
         let logo_src = resolve(&details.logo);
         let end_src = resolve(&details.end);
@@ -140,8 +147,6 @@ impl DmApp {
         let d20 = (rand::random::<u8>() % 20 + 1) as i32;
         {
             let mut player = self.player.lock();
-            player.crawl = None;
-            player.clear_scenes();
             player.box_of_doom = Some(PlayerBoxOfDoom {
                 dc: 15,
                 modifier: 0,
@@ -150,6 +155,7 @@ impl DmApp {
                 success: Some(d20 >= 15),
                 label: "Box of Doom".into(),
                 started_at: now_ms(),
+                second_d20: None,
             });
         }
         self.publish_player();
@@ -224,10 +230,11 @@ impl DmApp {
                 player.legend = Some(PlayerLegend {
                     title: scene.title.clone(),
                     body,
-                    look: field(&scene, &["look", "style"]).unwrap_or_else(|| "mist".into()),
+                    look: tableside_core::scenes::legend_look(&scene).into(),
                     started_at: now,
                     end_src: field(&scene, &["end", "end image", "finale"])
-                        .and_then(|name| image(&name)),
+                        .and_then(|name| resolve_scene_image(campaign, path, &name))
+                        .map(|rel| tabledm_file_url(&rel)),
                 });
             }
             "gallery" => {
@@ -250,8 +257,13 @@ impl DmApp {
                 let slides: Vec<_> = refs
                     .into_iter()
                     .filter_map(|name| {
-                        resolve_map_image(campaign, path, &name).map(|rel| PlayerGallerySlide {
-                            label: image_name(&rel),
+                        resolve_scene_image(campaign, path, &name).map(|rel| PlayerGallerySlide {
+                            label: tableside_core::remote_images::url_for_path(Path::new(&rel))
+                                .map(|url| {
+                                    let parsed = url.split(['?', '#']).next().unwrap_or(&url);
+                                    image_name(parsed)
+                                })
+                                .unwrap_or_else(|| image_name(&rel)),
                             src: tabledm_file_url(&rel),
                         })
                     })
@@ -341,8 +353,15 @@ impl DmApp {
                 let photo_src = direct.and_then(|name| image(name)).or_else(|| {
                     let note = npc_note.as_ref()?;
                     let text = read_note(&campaign.folder, note).ok()?;
-                    let first = first_wiki_image(&text)?;
-                    resolve_map_image(campaign, note, &first).map(|rel| tabledm_file_url(&rel))
+                    let hide = theme::hide_bundled();
+                    if hide && tableside_core::files::has_bundled_portrait(&text) {
+                        return None;
+                    }
+                    tableside_core::artwork::portrait_for_note(campaign, note, &text, hide)
+                        .or_else(|| {
+                            tableside_core::artwork::explicit_image(campaign, note, &text)
+                        })
+                        .map(|rel| tabledm_file_url(&rel))
                 });
                 let title = if !scene.title.is_empty() {
                     scene.title.clone()
@@ -404,8 +423,14 @@ impl DmApp {
                     } else {
                         scene.title.clone()
                     },
-                    ship_src: ship.as_deref().and_then(image),
-                    planet_src: planet.as_deref().and_then(image),
+                    ship_src: ship
+                        .as_deref()
+                        .and_then(image)
+                        .or_else(|| tableside_core::artwork::default_hyperspace(false).map(|p| tabledm_file_url(&p))),
+                    planet_src: planet
+                        .as_deref()
+                        .and_then(image)
+                        .or_else(|| tableside_core::artwork::default_hyperspace(true).map(|p| tabledm_file_url(&p))),
                     started_at: now,
                     arrived_at: None,
                 });
@@ -421,6 +446,9 @@ impl DmApp {
     pub(super) fn advance_gallery(&mut self, delta: isize) {
         {
             let mut player = self.player.lock();
+            if player.scene_fade.is_some() {
+                return;
+            }
             let Some(gallery) = player.gallery.as_mut() else {
                 return;
             };
@@ -444,11 +472,12 @@ impl DmApp {
     }
 
     pub(super) fn stop_scene(&mut self) {
-        {
+        let started = {
             let mut player = self.player.lock();
-            player.crawl = None;
-            player.clear_scenes();
-            player.dice = None;
+            player.begin_scene_stop(now_ms())
+        };
+        if started {
+            self.end_scene_audio();
         }
         self.publish_player();
     }
@@ -478,8 +507,12 @@ impl DmApp {
             return;
         };
         let image = self.selected_image.clone().or_else(|| {
-            first_wiki_image(&self.note_text)
-                .and_then(|name| resolve_map_image(&campaign, &path, &name))
+            tableside_core::artwork::note_artwork(
+                &campaign,
+                &path,
+                &self.note_text,
+                theme::hide_bundled(),
+            )
         });
         {
             let mut player = self.player.lock();
@@ -503,14 +536,17 @@ impl DmApp {
         let mut chime = false;
         {
             let mut player = self.player.lock();
-            if let Some(crawl) = player.crawl.clone() {
+            changed |= player.finish_scene_stop(now);
+            let stopping = player.scene_fade.is_some();
+            if let Some(crawl) = player.crawl.clone().filter(|_| !stopping) {
                 let end = crawl.started_at + crawl_end_at(crawl.preface.as_deref());
                 if now >= end {
                     if let Some(src) = crawl.end_src {
                         player.crawl = None;
                         player.image_src = Some(src.clone());
                         player.image_title = tableside_core::paths::parse_tabledm_file(&src)
-                            .map(|p| image_name(&p))
+                            .or_else(|| tableside_core::remote_images::parse(&src))
+                            .map(|p| image_name(p.split(['?', '#']).next().unwrap_or(&p)))
                             .unwrap_or_default();
                         player.map_view = None;
                         self.shown_map = None;
@@ -522,14 +558,15 @@ impl DmApp {
                     }
                 }
             }
-            if let Some(legend) = player.legend.clone() {
+            if let Some(legend) = player.legend.clone().filter(|_| !stopping) {
                 let end = legend.started_at + 2000 + legend_duration(&legend.title, &legend.body);
                 if now >= end {
                     if let Some(src) = legend.end_src {
                         player.legend = None;
                         player.image_src = Some(src.clone());
                         player.image_title = tableside_core::paths::parse_tabledm_file(&src)
-                            .map(|p| image_name(&p))
+                            .or_else(|| tableside_core::remote_images::parse(&src))
+                            .map(|p| image_name(p.split(['?', '#']).next().unwrap_or(&p)))
                             .unwrap_or_default();
                         player.map_view = None;
                         self.shown_map = None;
@@ -540,7 +577,7 @@ impl DmApp {
                     }
                 }
             }
-            if let Some(gallery) = &player.gallery {
+            if let Some(gallery) = player.gallery.as_ref().filter(|_| !stopping) {
                 if gallery.interval_sec > 0 && gallery.slides.len() > 1 {
                     let since = *self.display_ui.gallery_changed.get_or_insert(now);
                     if now - since >= gallery.interval_sec as i64 * 1000 {
@@ -552,7 +589,7 @@ impl DmApp {
                 player.video = None;
                 changed = true;
             }
-            if let Some(jump) = &player.hyperspace {
+            if let Some(jump) = player.hyperspace.as_ref().filter(|_| !stopping) {
                 if jump.arrived_at.map(|at| now - at >= 3400).unwrap_or(false) {
                     player.hyperspace = None;
                     changed = true;
@@ -564,12 +601,12 @@ impl DmApp {
                     changed = true;
                 }
             }
-            if let Some(doom) = &player.box_of_doom {
+            if let Some(doom) = player.box_of_doom.as_ref().filter(|_| !stopping) {
                 let hold = self.console.prefs["boxOfDoomHoldSec"]
                     .as_f64()
                     .map(|sec| (sec.clamp(3.0, 120.0) * 1000.0) as i64 + 2450)
                     .unwrap_or(15_000);
-                if doom.started_at > 0 && now - doom.started_at >= hold {
+                if doom.d20.is_some() && doom.started_at > 0 && now - doom.started_at >= hold {
                     player.box_of_doom = None;
                     changed = true;
                 }
@@ -590,7 +627,7 @@ impl DmApp {
         if advance {
             self.advance_gallery(1);
         }
-        if chime {
+        if chime && self.console.prefs["hourglassSound"].as_bool().unwrap_or(true) {
             self.trigger_sfx(HOURGLASS_CHIME, true);
         }
         if changed {
@@ -602,17 +639,27 @@ impl DmApp {
         let state = self.player.lock().clone();
         let active = active_scene(&state);
         if active.is_some() || state.dice.is_some() {
-            if ui.button("Stop scene").clicked() {
+            let stopping = state.scene_fade.is_some() && state.dice.is_none();
+            if ui
+                .add_enabled(
+                    !stopping,
+                    egui::Button::new(if stopping { "Stopping…" } else { "Stop scene" }),
+                )
+                .clicked()
+            {
                 self.stop_scene();
             }
         }
         if let Some(phone) = &state.phone {
-            if !phone.answered && ui.button("Answer call").clicked() {
+            if !phone.answered && state.scene_fade.is_none() && ui.button("Answer call").clicked() {
                 self.answer_phone();
             }
         }
         if let Some(jump) = &state.hyperspace {
-            if jump.arrived_at.is_none() && ui.button("Arrive").clicked() {
+            if jump.arrived_at.is_none()
+                && state.scene_fade.is_none()
+                && ui.button("Arrive").clicked()
+            {
                 self.arrive_hyperspace();
             }
         }
@@ -641,8 +688,24 @@ impl DmApp {
             {
                 self.toggle_hourglass();
             }
+            if let Some(glass) = &state.hourglass {
+                if ui.button("Reset hourglass").clicked() {
+                    self.show_waiting_hourglass(glass.duration_ms);
+                }
+            }
         }
     }
+}
+
+fn resolve_scene_image(campaign: &Campaign, path: &str, name: &str) -> Option<String> {
+    if let Some(key) = tableside_core::remote_images::register(name) {
+        if let Some(url) = tableside_core::remote_images::parse(name) {
+            // Start downloading immediately so connected players can receive the image.
+            let _ = tableside_core::remote_images::cached_or_fetch(&url, || {});
+        }
+        return Some(key);
+    }
+    resolve_map_image(campaign, path, name)
 }
 
 fn raw_field(scene: &SceneBlock, keys: &[&str]) -> Option<String> {

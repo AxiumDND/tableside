@@ -325,6 +325,7 @@ static HOLO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(
 
 pub fn set_artwork(hide_bundled: bool, holo: bool) {
     HIDE_BUNDLED.store(hide_bundled, Ordering::Relaxed);
+    tableside_core::artwork::set_hide_bundled(hide_bundled);
     HOLO.store(holo, Ordering::Relaxed);
 }
 

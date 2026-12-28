@@ -198,7 +198,7 @@ impl NpcState {
         }
         let texture = portrait
             .path()
-            .and_then(|path| image::open(path).ok())
+            .and_then(|path| tableside_core::images::open(path).ok())
             .map(|img| {
                 let img = img.thumbnail(240, 320).to_rgba8();
                 let color = egui::ColorImage::from_rgba_unmultiplied(
