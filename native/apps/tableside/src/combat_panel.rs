@@ -1056,7 +1056,7 @@ impl DmApp {
                         );
                         if self.combat_ui.srd.is_none() {
                             let mut list =
-                                find_srd_dir().map(|d| srd_monsters(&d)).unwrap_or_default();
+                                tableside_core::paths::find_srd_dir().map(|d| srd_monsters(&d)).unwrap_or_default();
                             list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
                             self.combat_ui.srd = Some(list);
                         }

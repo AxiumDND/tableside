@@ -431,7 +431,7 @@ fn draw_video(
     });
     if let Some(path) = path.filter(|path| path.is_file()) {
         if let Some(tex) = video_player.frame(ui.ctx(), &path) {
-            let fitted = fit(rect, tex.size_vec2());
+            let fitted = fit(rect, tex.resolution_vec2());
             ui.painter().image(
                 tex.id(),
                 fitted,
