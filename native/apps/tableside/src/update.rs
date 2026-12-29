@@ -5,12 +5,18 @@ use std::process::Command;
 use base64::Engine;
 use tableside_core::paths::user_data_dir;
 use tableside_core::update::{
-    linux_prefers_appimage, preferred_package_kind, release_has_native_app, update_offer,
-    NativeApp, NativeRelease, PackageKind, ReleaseAsset, UpdateOffer,
+    channel_update_offer, linux_prefers_appimage, preferred_package_kind, release_has_native_app,
+    select_beta_release, NativeApp, NativeRelease, PackageKind, ReleaseAsset, UpdateChannel,
+    UpdateOffer,
 };
 use tableside_core::version::APP_VERSION;
 
 const LATEST: &str = "https://api.github.com/repos/AxiumDND/tableside/releases/latest";
+const RELEASES: &str = "https://api.github.com/repos/AxiumDND/tableside/releases";
+
+pub fn channel() -> UpdateChannel {
+    UpdateChannel::load(&user_data_dir())
+}
 
 #[derive(Debug, Clone)]
 pub enum UpdateCheck {
@@ -40,18 +46,25 @@ pub fn check_for_update() -> UpdateCheck {
     if !running_packaged() {
         return UpdateCheck::Development;
     }
-    match fetch_latest() {
-        Ok(release) => decide(&release),
+    let channel = channel();
+    match fetch_release(channel) {
+        Ok(Some(release)) => decide_for_channel(&release, channel),
+        Ok(None) => UpdateCheck::NoNativeRelease,
         Err(error) => UpdateCheck::Failed(error),
     }
 }
 
+#[cfg(test)]
 pub fn decide(release: &NativeRelease) -> UpdateCheck {
+    decide_for_channel(release, UpdateChannel::Stable)
+}
+
+pub fn decide_for_channel(release: &NativeRelease, channel: UpdateChannel) -> UpdateCheck {
     if !release_has_native_app(release, NativeApp::Dm) {
         return UpdateCheck::NoNativeRelease;
     }
     let kind = preferred_package_kind(cfg!(windows), linux_prefers_appimage());
-    match update_offer(release, NativeApp::Dm, kind, APP_VERSION) {
+    match channel_update_offer(release, NativeApp::Dm, kind, APP_VERSION, channel) {
         Some(offer) if offer.signature_url.is_some() => UpdateCheck::Available(offer),
         Some(offer) => UpdateCheck::Unsigned {
             version: offer.version,
@@ -61,6 +74,7 @@ pub fn decide(release: &NativeRelease) -> UpdateCheck {
 }
 
 pub fn install_offer(offer: &UpdateOffer) -> Result<String, String> {
+    check_offer_channel(offer, channel())?;
     let Some(signature_url) = &offer.signature_url else {
         return Err(format!(
             "Tableside {} is listed, but this build will not install an unsigned update.",
@@ -77,11 +91,19 @@ pub fn install_offer(offer: &UpdateOffer) -> Result<String, String> {
     let signature = fs::read_to_string(&signature_path)
         .map_err(|error| format!("Could not read the update signature: {error}"))?;
     verify_signature(&package, &signature)?;
+    check_offer_channel(offer, channel())?;
     launch_installer(&package_path, offer.kind)?;
     Ok(format!(
         "Tableside {} is installing. Close this window if the installer asks.",
         offer.version
     ))
+}
+
+fn check_offer_channel(offer: &UpdateOffer, channel: UpdateChannel) -> Result<(), String> {
+    if offer.prerelease && channel != UpdateChannel::Beta {
+        return Err("This is a test (beta) update. Enable beta updates to install it.".into());
+    }
+    Ok(())
 }
 
 pub fn dismissed_version() -> Option<String> {
@@ -100,23 +122,76 @@ fn dismissed_path() -> PathBuf {
     user_data_dir().join("dismissed-update.txt")
 }
 
-fn fetch_latest() -> Result<NativeRelease, String> {
+fn fetch_release(channel: UpdateChannel) -> Result<Option<NativeRelease>, String> {
     let client = reqwest::blocking::Client::builder()
         .user_agent(format!("Tableside/{APP_VERSION}"))
         .build()
         .map_err(|error| format!("Could not check for updates: {error}"))?;
+    fetch_release_from(&client, channel, LATEST, RELEASES)
+}
+
+fn get_json(client: &reqwest::blocking::Client, url: &str) -> Result<serde_json::Value, String> {
     let response = client
-        .get(LATEST)
+        .get(url)
         .header("Accept", "application/vnd.github+json")
         .send()
         .map_err(|error| format!("Could not check for updates: {error}"))?;
     if !response.status().is_success() {
         return Err("No published native Tableside release is available yet.".into());
     }
-    let body: serde_json::Value = response
+    response
         .json()
-        .map_err(|error| format!("Could not read the release list: {error}"))?;
-    parse_release(&body).ok_or_else(|| "Could not read the latest release.".into())
+        .map_err(|error| format!("Could not read the release list: {error}"))
+}
+
+fn fetch_release_from(
+    client: &reqwest::blocking::Client,
+    channel: UpdateChannel,
+    latest_url: &str,
+    releases_url: &str,
+) -> Result<Option<NativeRelease>, String> {
+    if channel == UpdateChannel::Stable {
+        let body = get_json(client, latest_url)?;
+        return parse_release(&body)
+            .map(Some)
+            .ok_or_else(|| "Could not read the latest release.".into());
+    }
+    let kind = preferred_package_kind(cfg!(windows), linux_prefers_appimage());
+    let mut releases = Vec::new();
+    // Include GitHub Latest even if it is older than the first page of releases.
+    let latest = client
+        .get(latest_url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .map_err(|error| format!("Could not check for updates: {error}"))?;
+    if latest.status() != reqwest::StatusCode::NOT_FOUND {
+        if !latest.status().is_success() {
+            return Err(format!(
+                "Could not check for updates: GitHub returned {}.",
+                latest.status()
+            ));
+        }
+        let body: serde_json::Value = latest
+            .json()
+            .map_err(|error| format!("Could not read the release list: {error}"))?;
+        releases.push(parse_release(&body).ok_or("Could not read the latest release.")?);
+    }
+    for page in 1.. {
+        let separator = if releases_url.contains('?') { '&' } else { '?' };
+        let body = get_json(
+            client,
+            &format!("{releases_url}{separator}per_page=100&page={page}"),
+        )?;
+        let rows = body.as_array().ok_or("Could not read the release list.")?;
+        let current: Vec<_> = rows.iter().filter_map(parse_release).collect();
+        let found = select_beta_release(&current, NativeApp::Dm, kind).is_some();
+        releases.extend(current);
+        // GitHub lists the newest releases first.
+        if rows.len() < 100 || found {
+            break;
+        }
+    }
+    Ok(select_beta_release(&releases, NativeApp::Dm, kind).cloned())
 }
 
 pub fn parse_release(body: &serde_json::Value) -> Option<NativeRelease> {
@@ -328,5 +403,121 @@ mod tests {
         }
         newer.prerelease = true;
         assert!(matches!(decide(&newer), UpdateCheck::Current));
+    }
+
+    #[test]
+    fn fetches_releases_according_to_the_selected_channel() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let suffix = if cfg!(windows) {
+            "x64-setup.exe"
+        } else {
+            "amd64.deb"
+        };
+        let make = |version: &str, prerelease: bool, signed: bool| {
+            let name = format!("Tableside_{version}_{suffix}");
+            let mut assets = vec![serde_json::json!({
+                "name": name, "browser_download_url": "https://example.test/package", "size": 10
+            })];
+            if signed {
+                assets.push(serde_json::json!({
+                    "name": format!("{name}.sig"),
+                    "browser_download_url": "https://example.test/package.sig", "size": 10
+                }));
+            }
+            serde_json::json!({
+                "tag_name": format!("v{version}"),
+                "draft": false,
+                "prerelease": prerelease,
+                "assets": assets
+            })
+        };
+        let stable = make("9.9.8", false, true);
+        let beta = make("9.9.9", true, true);
+        let unsigned = make("9.9.10", true, false);
+        let responses = vec![
+            ("/latest", 200, stable.clone()),
+            ("/latest", 200, stable.clone()),
+            (
+                "/releases?per_page=100&page=1",
+                200,
+                serde_json::json!([beta, stable.clone()]),
+            ),
+            ("/latest", 404, serde_json::json!({})),
+            (
+                "/releases?per_page=100&page=1",
+                200,
+                serde_json::json!([unsigned]),
+            ),
+            ("/latest", 200, stable.clone()),
+            ("/releases?per_page=100&page=1", 500, serde_json::json!({})),
+        ];
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for (expected, status, body) in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                    .unwrap();
+                let mut request = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !request.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let n = stream.read(&mut buf).unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buf[..n]);
+                }
+                let request = String::from_utf8_lossy(&request);
+                assert_eq!(request.split_whitespace().nth(1), Some(expected));
+                let body = body.to_string();
+                write!(
+                    stream,
+                    "HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                ).unwrap();
+            }
+        });
+        let client = reqwest::blocking::Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap();
+        let fetch = |channel| {
+            fetch_release_from(
+                &client,
+                channel,
+                &format!("{base}/latest"),
+                &format!("{base}/releases"),
+            )
+        };
+
+        let result = fetch(UpdateChannel::Stable).unwrap().unwrap();
+        match decide_for_channel(&result, UpdateChannel::Stable) {
+            UpdateCheck::Available(offer) => {
+                assert_eq!(offer.version, "9.9.8");
+                assert!(!offer.prerelease);
+            }
+            other => panic!("expected stable update, got {other:?}"),
+        }
+        let result = fetch(UpdateChannel::Beta).unwrap().unwrap();
+        match decide_for_channel(&result, UpdateChannel::Beta) {
+            UpdateCheck::Available(offer) => {
+                assert_eq!(offer.version, "9.9.9");
+                assert!(offer.prerelease);
+                assert!(check_offer_channel(&offer, UpdateChannel::Beta).is_ok());
+                assert!(check_offer_channel(&offer, UpdateChannel::Stable).is_err());
+            }
+            other => panic!("expected beta update, got {other:?}"),
+        }
+        let result = fetch(UpdateChannel::Beta).unwrap().unwrap();
+        assert!(matches!(
+            decide_for_channel(&result, UpdateChannel::Beta),
+            UpdateCheck::Unsigned { version } if version == "9.9.10"
+        ));
+        assert!(fetch(UpdateChannel::Beta).is_err());
+        assert!(verify_signature(b"unsigned package", "invalid signature").is_err());
+        server.join().unwrap();
     }
 }

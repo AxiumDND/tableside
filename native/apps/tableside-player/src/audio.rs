@@ -1,176 +1,178 @@
-use std::collections::HashMap;
-use std::fs::File;
-use std::io::BufReader;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::time::Duration;
 
-use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink};
-use tableside_core::vtt::MixerSnapshot;
+use tableside_core::vtt::{MixerSnapshot, MixerTrackRef};
 
+use crate::mixer::{Layer, MixerEngine};
 use crate::net::TableClient;
 
 pub struct PlayerAudio {
-    _stream: Option<OutputStream>,
-    handle: Option<OutputStreamHandle>,
-    music: Option<Sink>,
-    ambience: Option<Sink>,
-    current_music: Option<String>,
-    current_ambience: Option<String>,
-    played_sfx: HashMap<String, bool>,
+    engine: MixerEngine,
+    current: [Option<String>; 4],
+    played_sfx: HashSet<String>,
     cache: HashMap<String, PathBuf>,
+    stop_generation: u64,
+    pub volume: f32,
+    pub muted: bool,
+    initialized: bool,
+    last: MixerSnapshot,
 }
 
 impl PlayerAudio {
     pub fn new() -> Self {
-        match OutputStream::try_default() {
-            Ok((stream, handle)) => Self {
-                _stream: Some(stream),
-                handle: Some(handle),
-                music: None,
-                ambience: None,
-                current_music: None,
-                current_ambience: None,
-                played_sfx: HashMap::new(),
-                cache: HashMap::new(),
-            },
-            Err(error) => {
-                eprintln!("Player audio output is unavailable: {error}");
-                Self {
-                    _stream: None,
-                    handle: None,
-                    music: None,
-                    ambience: None,
-                    current_music: None,
-                    current_ambience: None,
-                    played_sfx: HashMap::new(),
-                    cache: HashMap::new(),
-                }
-            }
+        Self {
+            engine: MixerEngine::new(),
+            current: [None, None, None, None],
+            played_sfx: HashSet::new(),
+            cache: HashMap::new(),
+            stop_generation: 0,
+            volume: 1.0,
+            muted: false,
+            initialized: false,
+            last: MixerSnapshot::default(),
         }
+    }
+
+    fn apply_gains(&mut self) {
+        let m = &self.last;
+        let master = if m.master_muted || self.muted {
+            0.0
+        } else {
+            m.master_volume * self.volume
+        };
+        self.engine.set_gains(
+            master * m.music_volume,
+            master * m.ambience_volume,
+            master * m.sfx_volume,
+        );
+    }
+
+    pub fn set_local(&mut self, volume: f32, muted: bool) {
+        self.volume = volume.clamp(0.0, 1.0);
+        self.muted = muted;
+        self.apply_gains();
+    }
+
+    pub fn tick(&mut self) {
+        self.engine.tick();
+    }
+
+    pub fn fading(&self) -> bool {
+        self.engine.fading()
+    }
+
+    pub fn reset(&mut self) {
+        self.engine.silence();
+        self.current = [None, None, None, None];
+        self.played_sfx.clear();
+        self.cache.clear();
+        self.initialized = false;
+        self.last = MixerSnapshot::default();
     }
 
     pub fn follow(&mut self, client: &TableClient, mixer: &MixerSnapshot) {
-        let master = if mixer.master_muted { 0.0 } else { mixer.master_volume };
-        self.follow_loop(
+        self.last = mixer.clone();
+        self.apply_gains();
+        if self.stop_generation != mixer.sfx_stop_generation {
+            self.engine.stop_sfx();
+            self.stop_generation = mixer.sfx_stop_generation;
+        }
+        self.follow_layer(
             client,
+            0,
+            Layer::Music,
             mixer.music.as_ref(),
-            true,
-            master * mixer.music_volume,
-            true,
+            mixer.music_loop,
         );
-        self.follow_loop(
-            client,
-            mixer.ambience.as_ref(),
-            false,
-            master * mixer.ambience_volume,
-            true,
-        );
+        self.follow_layer(client, 1, Layer::Ambience, mixer.ambience.as_ref(), true);
+        self.follow_layer(client, 2, Layer::Scene, mixer.scene.as_ref(), false);
+        self.follow_layer(client, 3, Layer::SceneLoop, mixer.scene_loop.as_ref(), true);
+        self.engine.set_paused(Layer::Music, mixer.music_paused);
+
         for sfx in &mixer.sfx {
-            if self.played_sfx.contains_key(&sfx.id) {
+            if self.played_sfx.contains(&sfx.id) {
                 continue;
             }
-            if self
-                .play(
-                    client,
-                    &sfx.url,
-                    &sfx.name,
-                    &sfx.id,
-                    master * mixer.sfx_volume,
-                    false,
-                )
-                .is_some()
-            {
-                self.played_sfx.insert(sfx.id.clone(), true);
+            // Do not replay effects that happened before this player connected.
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(0);
+            if !self.initialized && sfx.started_at > 0 && now.abs_diff(sfx.started_at) > 3000 {
+                self.played_sfx.insert(sfx.id.clone());
+                continue;
+            }
+            if let Some(path) = self.fetch(client, sfx) {
+                self.engine.play_sfx(&sfx.id, &path);
+                self.played_sfx.insert(sfx.id.clone());
             }
         }
-        let live: HashMap<_, _> = mixer.sfx.iter().map(|sfx| (sfx.id.clone(), true)).collect();
-        self.played_sfx.retain(|id, _| live.contains_key(id));
+        self.initialized = true;
+        let live: HashSet<_> = mixer.sfx.iter().map(|sfx| sfx.id.clone()).collect();
+        self.played_sfx.retain(|id| live.contains(id));
     }
 
-    fn follow_loop(
+    fn follow_layer(
         &mut self,
         client: &TableClient,
-        track: Option<&tableside_core::vtt::MixerTrackRef>,
-        music: bool,
-        volume: f32,
+        index: usize,
+        layer: Layer,
+        track: Option<&MixerTrackRef>,
         repeat: bool,
     ) {
-        let next_id = track.map(|item| item.id.clone());
-        let current = if music {
-            self.current_music.clone()
-        } else {
-            self.current_ambience.clone()
-        };
-        if next_id != current {
-            let sink = track.and_then(|item| {
-                self.play(client, &item.url, &item.name, &item.id, volume, repeat)
-            });
-            if next_id.is_some() && sink.is_none() {
-                return;
+        let next = track.map(|t| format!("{}#{}", t.id, t.generation));
+        if next == self.current[index] {
+            return;
+        }
+        match track {
+            None => {
+                self.engine.stop(layer);
+                self.current[index] = None;
             }
-            if music {
-                self.current_music = next_id;
-                self.music = sink;
-            } else {
-                self.current_ambience = next_id;
-                self.ambience = sink;
+            Some(track) => {
+                if let Some(path) = self.fetch(client, track) {
+                    self.engine.play(
+                        layer,
+                        &path,
+                        repeat,
+                        Duration::from_millis(track.position_ms),
+                    );
+                    // Avoid retrying an undecodable file on every poll.
+                    self.current[index] = next;
+                }
             }
-        } else if let Some(sink) = if music { &self.music } else { &self.ambience } {
-            sink.set_volume(volume.clamp(0.0, 1.0));
         }
     }
 
-    fn play(
-        &mut self,
-        client: &TableClient,
-        url: &str,
-        name: &str,
-        id: &str,
-        volume: f32,
-        repeat: bool,
-    ) -> Option<Sink> {
-        let path = if let Some(path) = self.cache.get(id) {
-            path.clone()
-        } else {
-            let bytes = match client.picture(url) {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    eprintln!("Could not fetch table audio {id}: {error}");
-                    return None;
-                }
-            };
-            let ext = PathBuf::from(name)
-                .extension()
-                .and_then(|value| value.to_str())
-                .unwrap_or("wav")
-                .to_string();
-            let safe_id: String = id
-                .chars()
-                .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
-                .collect();
-            let path = std::env::temp_dir().join(format!("tableside-player-{safe_id}.{ext}"));
-            if std::fs::write(&path, bytes).is_err() {
-                return None;
+    fn fetch(&mut self, client: &TableClient, track: &MixerTrackRef) -> Option<PathBuf> {
+        if let Some(path) = self.cache.get(&track.id) {
+            if path.is_file() {
+                return Some(path.clone());
             }
-            self.cache.insert(id.to_string(), path.clone());
-            path
-        };
-        let handle = self.handle.as_ref()?;
-        let file = File::open(path).ok()?;
-        let decoder = match Decoder::new(BufReader::new(file)) {
-            Ok(decoder) => decoder,
-            Err(error) => {
-                eprintln!("Could not decode table audio {id}: {error}");
-                return None;
-            }
-        };
-        let sink = Sink::try_new(handle).ok()?;
-        sink.set_volume(volume.clamp(0.0, 1.0));
-        if repeat {
-            sink.append(rodio::source::Source::repeat_infinite(decoder));
-        } else {
-            sink.append(decoder);
         }
-        sink.play();
-        Some(sink)
+        let bytes = match client.picture(&track.url) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                eprintln!("Could not fetch table audio {}: {error}", track.id);
+                return None;
+            }
+        };
+        let ext = PathBuf::from(&track.name)
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or("wav")
+            .to_string();
+        let safe_id: String = track
+            .id
+            .chars()
+            .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
+            .collect();
+        let dir = std::env::temp_dir().join(format!("tableside-player-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).ok()?;
+        let path = dir.join(format!("{safe_id}.{ext}"));
+        std::fs::write(&path, bytes).ok()?;
+        self.cache.insert(track.id.clone(), path.clone());
+        Some(path)
     }
 }

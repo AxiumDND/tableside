@@ -2,12 +2,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect};
 
-use crate::theme::GOLD;
+const GOLD: Color32 = Color32::from_rgb(0xE6, 0xD3, 0x8A);
 
 const HOLD_MS: i64 = 2000;
 const PREFACE_MS: i64 = 8000;
 const LOGO_MS: i64 = 2500;
-const CRAWL_MS: i64 = 28_000;
+const CRAWL_MS: i64 = 89_000;
 const TILT: f32 = 50.0 * std::f32::consts::PI / 180.0;
 
 pub fn draw_crawl(
@@ -16,6 +16,7 @@ pub fn draw_crawl(
     body: &str,
     preface: Option<&str>,
     started_at: i64,
+    logo: Option<egui::TextureHandle>,
 ) {
     let rect = ui.max_rect();
     ui.painter().rect_filled(rect, 0.0, Color32::BLACK);
@@ -27,63 +28,133 @@ pub fn draw_crawl(
     } else {
         0
     };
+    ui.ctx().request_repaint();
     if elapsed < HOLD_MS {
-        ui.ctx().request_repaint();
         return;
     }
     if elapsed < HOLD_MS + preface_ms {
         if let Some(preface) = preface {
-            ui.painter().text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                preface,
-                FontId::proportional(26.0),
-                Color32::from_rgb(0x8A, 0xC4, 0xFF),
+            let t = (elapsed - HOLD_MS) as f32;
+            let alpha = (t / 1000.0)
+                .min((PREFACE_MS as f32 - t) / 1000.0)
+                .clamp(0.0, 1.0);
+            let color = Color32::from_rgb(0x8A, 0xC4, 0xFF).gamma_multiply(alpha);
+            let galley = ui.painter().layout(
+                preface.to_string(),
+                FontId::proportional((rect.height() / 27.0).clamp(14.0, 30.0)),
+                color,
+                rect.width() * 0.8,
             );
+            ui.painter()
+                .galley(rect.center() - galley.size() / 2.0, galley, color);
         }
-        ui.ctx().request_repaint();
         return;
     }
     if elapsed < HOLD_MS + preface_ms + LOGO_MS {
-        ui.painter().text(
-            rect.center(),
-            Align2::CENTER_CENTER,
-            title,
-            FontId::proportional(42.0),
-            GOLD,
-        );
-        ui.ctx().request_repaint();
+        let logo = logo.or_else(|| default_emblem(ui.ctx()));
+        if let Some(tex) = logo {
+            let bounds = Rect::from_center_size(
+                rect.center(),
+                egui::Vec2::new(rect.width() * 0.45, rect.height() * 0.5),
+            );
+            let size = tex.resolution_vec2();
+            let scale = (bounds.width() / size.x.max(1.0)).min(bounds.height() / size.y.max(1.0));
+            let t = (elapsed - HOLD_MS - preface_ms) as f32;
+            let alpha = (t / 500.0)
+                .min((LOGO_MS as f32 - t) / 500.0)
+                .clamp(0.0, 1.0);
+            ui.painter().image(
+                tex.id(),
+                Rect::from_center_size(rect.center(), size * scale),
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE.gamma_multiply(alpha),
+            );
+        } else {
+            ui.painter().text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                title,
+                FontId::proportional(42.0),
+                GOLD,
+            );
+        }
         return;
     }
     let crawl_elapsed = (elapsed - HOLD_MS - preface_ms - LOGO_MS) as f32;
     let progress = (crawl_elapsed / CRAWL_MS as f32).clamp(0.0, 1.15);
     draw_perspective_crawl(ui, rect, title, body, progress);
-    ui.ctx().request_repaint();
+}
+
+fn default_emblem(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    let id = egui::Id::unique("tableside-crawl-emblem");
+    if let Some(tex) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return Some(tex);
+    }
+    let image = image::load_from_memory(include_bytes!(
+        "../../../../src/renderer/src/assets/crawl-emblem.webp"
+    ))
+    .ok()?
+    .to_rgba8();
+    let color = egui::ColorImage::from_rgba_unmultiplied(
+        [image.width() as usize, image.height() as usize],
+        image.as_raw(),
+    );
+    let tex = ctx.load_texture("crawl-emblem", color, Default::default());
+    ctx.data_mut(|d| d.insert_temp(id, tex.clone()));
+    Some(tex)
 }
 
 fn draw_perspective_crawl(ui: &mut egui::Ui, rect: Rect, title: &str, body: &str, progress: f32) {
-    let mut lines = Vec::new();
+    let base_size = (rect.height() * 0.085).clamp(16.0, 64.0);
+    let max_width = rect.width() * 0.78;
+    let mut lines: Vec<(String, bool)> = Vec::new();
+    let mut wrap = |text: &str, heading: bool| {
+        let mut current = String::new();
+        for word in text.split_whitespace() {
+            let candidate = if current.is_empty() {
+                word.to_string()
+            } else {
+                format!("{current} {word}")
+            };
+            let width = ui
+                .painter()
+                .layout_no_wrap(
+                    candidate.clone(),
+                    FontId::proportional(base_size),
+                    Color32::WHITE,
+                )
+                .size()
+                .x;
+            if width > max_width && !current.is_empty() {
+                lines.push((std::mem::take(&mut current), heading));
+                current = word.to_string();
+            } else {
+                current = candidate;
+            }
+        }
+        lines.push((current, heading));
+    };
     if !title.is_empty() {
-        lines.push(title.to_string());
-        lines.push(String::new());
+        wrap(title, true);
+        wrap("", false);
     }
     for line in body.lines() {
-        lines.push(line.to_string());
+        wrap(line, false);
     }
-    let travel = rect.height() * 1.85;
+    let line_gap = base_size * 1.22;
+    let travel = (rect.height() * 1.15 + lines.len() as f32 * line_gap).max(rect.height() * 1.85);
     let start_plane = -rect.height() * 0.05 + progress * travel;
-    let line_gap = 78.0;
-    for (index, line) in lines.iter().enumerate() {
+    for (index, (line, heading)) in lines.iter().enumerate() {
         let plane_y = start_plane - index as f32 * line_gap;
         if plane_y < -80.0 || plane_y > rect.height() * 1.4 {
             continue;
         }
-        let color = if index == 0 {
+        let color = if *heading {
             GOLD
         } else {
             Color32::from_rgb(0xF4, 0xE4, 0xB3)
         };
-        draw_angled_line(ui, rect, line, plane_y, 64.0, color);
+        draw_angled_line(ui, rect, line, plane_y, base_size, color);
     }
 }
 

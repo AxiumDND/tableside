@@ -8,11 +8,16 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+image.workspace = true
+resvg = "0.51"
 base64.workspace = true
 chrono.workspace = true
 hex.workspace = true
 rand.workspace = true
 regex.workspace = true
+reqwest.workspace = true
+sha1.workspace = true
+sha2.workspace = true
 scrypt.workspace = true
 serde.workspace = true
 serde_json.workspace = true

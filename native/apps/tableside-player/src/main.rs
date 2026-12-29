@@ -1,7 +1,15 @@
+#[path = "../../tableside/src/animation.rs"]
+mod animation;
 mod app;
 mod audio;
 mod beyond;
+#[path = "../../tableside/src/calendar_light.rs"]
+mod calendar_light;
+#[path = "../../tableside/src/crawl.rs"]
 mod crawl;
+#[allow(dead_code)]
+#[path = "../../tableside/src/audio.rs"]
+mod mixer;
 mod net;
 mod update;
 

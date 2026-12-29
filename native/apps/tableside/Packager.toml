@@ -1,15 +1,15 @@
 name = "Tableside"
 product-name = "Tableside"
 identifier = "com.tableside.dm"
-version = "1.9.0"
+version = "2.0.0"
 authors = ["Tableside"]
 description = "Tableside DM console, local player TV, and house host"
 homepage = "https://github.com/AxiumDND/tableside"
 license-file = "../../../LICENSE"
-icons = ["../../resources/icon.png"]
+icons = ["../../resources/icon.png", "../../resources/icon.ico"]
 out-dir = "dist"
 binaries-dir = "../../target/release"
-before-packaging-command = "cargo build --release -p tableside --manifest-path ../../Cargo.toml"
+before-packaging-command = "node ../../ffmpeg/fetch.mjs && cargo build --release -p tableside --manifest-path ../../Cargo.toml"
 
 [[binaries]]
 path = "Tableside"
@@ -23,5 +23,33 @@ target = "examples/greystead"
 src = "../../../src/renderer/src/data/srd"
 target = "srd"
 
+[[resources]]
+src = "../../../resources/srd-portraits"
+target = "srd-portraits"
+
+[[resources]]
+src = "../../../resources/srd-items"
+target = "srd-items"
+
+[[resources]]
+src = "../../../resources/srd-schools"
+target = "srd-schools"
+
+[[resources]]
+src = "../../../resources/stock-art"
+target = "stock-art"
+
+[[resources]]
+src = "../../../resources/npc-portraits"
+target = "npc-portraits"
+
+[[resources]]
+src = "../../ffmpeg/bundle"
+target = "ffmpeg"
+
 [deb]
-depends = ["libwebkit2gtk-4.1-0", "libgtk-3-0", "libasound2t64 | libasound2", "ffmpeg"]
+depends = ["libwebkit2gtk-4.1-0", "libgtk-3-0", "libasound2t64 | libasound2"]
+
+[nsis]
+installer-icon = "../../resources/icon.ico"
+template = "installer/installer.nsi"

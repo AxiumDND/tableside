@@ -1,23 +1,44 @@
 //! Campaign folders, map notes, fog, accounts, and table contracts.
 
 pub mod accounts;
+pub mod artwork;
 pub mod audio;
+pub mod audio_migration;
 pub mod beyond;
+pub mod books;
+pub mod calendar;
 pub mod campaign;
 pub mod combat;
+pub mod combat_sheet;
 pub mod crawl;
 pub mod dice;
+pub mod dm_tools;
+pub mod files;
 pub mod fog;
+pub mod handout;
+pub mod images;
 pub mod layout;
 pub mod lookup;
 pub mod map;
+pub mod note_cards;
+pub mod note_markup;
+pub mod note_save;
 pub mod paths;
 pub mod player;
+pub mod quick_links;
+pub mod remote_images;
+pub mod scene_edit;
 pub mod scenes;
 pub mod settings;
+pub mod spelling;
+pub mod template_upgrade;
+pub mod shop;
 pub mod update;
 pub mod version;
 pub mod vtt;
+pub mod watch;
+pub mod web_sheet;
+pub mod wiki;
 
 pub use accounts::{AccountFile, AccountStore, StoredAccount};
 pub use campaign::{load_campaign, Campaign, CampaignTreeNode};

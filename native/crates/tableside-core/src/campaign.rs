@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::combat::{CombatantKind, CombatState};
 use crate::layout::{
-    folder_order_index, gear_section_index, is_hidden_campaign_file, is_image_ext, is_note_ext,
-    should_hide_from_file_tree, SystemId, STANDARD_LAYOUT,
+    campaign_tree_group, folder_order_index, gear_section_index, is_hidden_campaign_file, is_image_ext,
+    is_note_ext, should_hide_from_file_tree, SystemId, STANDARD_LAYOUT,
 };
 use crate::map::extract_map_note;
 use crate::paths::safe_join;
@@ -182,9 +182,8 @@ fn list_tree(root: &Path, dir: &Path, depth: usize) -> std::io::Result<Vec<Campa
 
 fn sort_nodes(nodes: &mut [CampaignTreeNode]) {
     nodes.sort_by(|a, b| {
-        let group = |node: &CampaignTreeNode| if node.kind == "dir" { 0 } else { 1 };
-        group(a)
-            .cmp(&group(b))
+        campaign_tree_group(&a.kind, &a.name)
+            .cmp(&campaign_tree_group(&b.kind, &b.name))
             .then(folder_order_index(&a.name).cmp(&folder_order_index(&b.name)))
             .then(gear_section_index(&a.name).cmp(&gear_section_index(&b.name)))
             .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
@@ -208,8 +207,72 @@ fn load_sheets(folder: &Path, files: &[String], canonical: &str, kind: Combatant
             out.push(character);
         }
     }
+    if matches!(canonical, "party" | "npcs") {
+        let mut legacy: Vec<&String> = files
+            .iter()
+            .filter(|file| {
+                file.ends_with(".json")
+                    && file.split_once('/').is_some_and(|(top, rest)| {
+                        !rest.contains('/') && crate::layout::canonical_folder(top) == canonical
+                    })
+            })
+            .collect();
+        legacy.sort();
+        for file in legacy {
+            let Ok(text) = read_note(folder, file) else {
+                continue;
+            };
+            if let Some(character) = parse_legacy_character(file, &text, kind) {
+                // A Markdown sheet with the same name takes precedence.
+                if !out
+                    .iter()
+                    .any(|c| c.name.eq_ignore_ascii_case(&character.name))
+                {
+                    out.push(character);
+                }
+            }
+        }
+    }
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     out
+}
+
+fn parse_legacy_character(path: &str, text: &str, kind: CombatantKind) -> Option<Character> {
+    let data: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+    let name = data.get("name")?.as_str()?.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let number = |key: &str| -> Option<i32> {
+        let value = data.get(key)?;
+        let n = value
+            .as_f64()
+            .or_else(|| value.as_str().and_then(|s| s.trim().parse::<f64>().ok()))?;
+        n.is_finite().then_some(n as i32)
+    };
+    let hp = number("hp").or_else(|| number("maxHp")).unwrap_or(10);
+    let stem = path
+        .rsplit('/')
+        .next()
+        .unwrap_or(path)
+        .trim_end_matches(".json");
+    let id = data
+        .get("id")
+        .and_then(|v| {
+            v.as_str()
+                .map(str::to_string)
+                .or_else(|| v.as_i64().map(|n| n.to_string()))
+        })
+        .unwrap_or_else(|| stem.to_string());
+    Some(Character {
+        id,
+        name: name.to_string(),
+        ac: number("ac").unwrap_or(10),
+        hp,
+        max_hp: number("maxHp").unwrap_or(hp),
+        relative_path: path.to_string(),
+        kind,
+    })
 }
 
 fn parse_sheet(path: &str, markdown: &str, kind: CombatantKind) -> Option<Character> {
@@ -288,6 +351,9 @@ fn parse_stat_numbers(markdown: &str) -> (i32, i32) {
 }
 
 pub fn resolve_campaign_file(folder: &Path, relative: &str) -> Option<PathBuf> {
+    if let Some(bundled) = crate::artwork::resolve_bundled(relative) {
+        return Some(bundled);
+    }
     let path = safe_join(folder, relative)?;
     path.is_file().then_some(path)
 }
@@ -361,40 +427,7 @@ pub fn resolve_wikilink_image(campaign: &Campaign, note_path: &str, image: &str)
 }
 
 pub fn resolve_note_link(campaign: &Campaign, target: &str) -> Option<String> {
-    let cleaned = target.split('|').next().unwrap_or(target).trim();
-    if cleaned.is_empty() {
-        return None;
-    }
-    let with_ext = if Path::new(cleaned)
-        .extension()
-        .map(|ext| is_note_ext(&format!(".{}", ext.to_string_lossy())))
-        .unwrap_or(false)
-    {
-        cleaned.to_string()
-    } else {
-        format!("{cleaned}.md")
-    };
-    campaign.files.iter().find_map(|file| {
-        let ext = Path::new(file)
-            .extension()
-            .map(|value| format!(".{}", value.to_string_lossy()))
-            .unwrap_or_default();
-        if !is_note_ext(&ext) {
-            return None;
-        }
-        let name = file.rsplit('/').next().unwrap_or(file);
-        let stem = Path::new(name).file_stem().and_then(|value| value.to_str());
-        if file.eq_ignore_ascii_case(cleaned)
-            || file.eq_ignore_ascii_case(&with_ext)
-            || name.eq_ignore_ascii_case(cleaned)
-            || name.eq_ignore_ascii_case(&with_ext)
-            || stem.is_some_and(|stem| stem.eq_ignore_ascii_case(cleaned))
-        {
-            Some(file.clone())
-        } else {
-            None
-        }
-    })
+    crate::wiki::resolve_note(campaign, target, "")
 }
 
 pub fn create_campaign(
@@ -464,15 +497,22 @@ fn existing_canonical_dir(root: &Path, canonical: &str) -> std::io::Result<Optio
     if !root.is_dir() {
         return Ok(None);
     }
+    let mut legacy = None;
     for entry in fs::read_dir(root)? {
         let entry = entry?;
-        if entry.path().is_dir()
-            && crate::layout::canonical_folder(&entry.file_name().to_string_lossy()) == canonical
-        {
-            return Ok(Some(entry.path()));
+        if entry.path().is_dir() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if crate::layout::canonical_folder(&name) == canonical {
+                return Ok(Some(entry.path()));
+            }
+            if crate::layout::folder_matches_canonical(&name, canonical)
+                && legacy.as_ref().is_none_or(|p: &PathBuf| entry.path() < *p)
+            {
+                legacy = Some(entry.path());
+            }
         }
     }
-    Ok(None)
+    Ok(legacy)
 }
 
 pub fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -543,5 +583,71 @@ mod tests {
         assert!(created.files.iter().any(|file| file == "Start Here/Overview.md"));
         assert!(dir.join("Maps").is_dir());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn loads_legacy_json_party_and_npcs() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for folder in ["Party", "NPCs", "Bestiary"] {
+            fs::create_dir(root.join(folder)).unwrap();
+        }
+        let mara =
+            r#"{"id":"mara","name":"Mara","ac":"15","hp":7,"maxHp":12,"notes":"Carries the key"}"#;
+        fs::write(root.join("Party/Mara.json"), mara).unwrap();
+        fs::write(root.join("Party/Broken.json"), "{").unwrap();
+        fs::write(root.join("Party/Unnamed.json"), "{}").unwrap();
+        fs::write(root.join("NPCs/Pell.json"), r#"{"name":"Pell","maxHp":9}"#).unwrap();
+        fs::write(root.join("Bestiary/Other.json"), r#"{"name":"Other"}"#).unwrap();
+        fs::write(root.join("NPCs/Alden.md"), "# Alden\n").unwrap();
+        fs::write(root.join("NPCs/Alden.json"), r#"{"name":"Alden","hp":1}"#).unwrap();
+
+        let campaign = load_campaign(root).unwrap();
+        assert_eq!(campaign.party.len(), 1);
+        let c = &campaign.party[0];
+        assert_eq!(
+            (c.id.as_str(), c.name.as_str(), c.ac, c.hp, c.max_hp),
+            ("mara", "Mara", 15, 7, 12)
+        );
+        assert_eq!(campaign.npcs.len(), 2);
+        assert!(campaign.bestiary.is_empty());
+        let pell = campaign.npcs.iter().find(|c| c.name == "Pell").unwrap();
+        assert_eq!((pell.id.as_str(), pell.ac, pell.hp), ("Pell", 10, 9));
+        assert!(campaign
+            .npcs
+            .iter()
+            .any(|c| c.relative_path == "NPCs/Alden.md"));
+
+        let combatant = crate::combat_sheet::combatant_from_character(&campaign, c);
+        assert_eq!((combatant.hp, combatant.max_hp, combatant.ac), (7, 12, 15));
+        assert_eq!(combatant.notes.as_deref(), Some("Carries the key"));
+        assert_eq!(
+            fs::read_to_string(root.join("Party/Mara.json")).unwrap(),
+            mara
+        );
+    }
+
+    #[test]
+    fn art_folder_sorts_after_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("Bestiary/Art")).unwrap();
+        fs::write(root.join("Bestiary/Ghoul.md"), "# Ghoul\n").unwrap();
+        fs::write(root.join("Bestiary/Zombie.md"), "# Zombie\n").unwrap();
+        fs::write(root.join("Bestiary/Art/Ghoul.webp"), b"art").unwrap();
+        let campaign = load_campaign(root).unwrap();
+        let bestiary = campaign
+            .tree
+            .iter()
+            .find(|node| node.name == "Bestiary")
+            .unwrap();
+        let children = bestiary.children.as_ref().unwrap();
+        assert_eq!(
+            children
+                .iter()
+                .map(|node| node.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Ghoul.md", "Zombie.md", "Art"]
+        );
     }
 }

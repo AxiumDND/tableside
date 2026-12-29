@@ -15,6 +15,15 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libasound2-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libfuse2 ffmpeg
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Fetch bundled FFmpeg
+        shell: bash
+        run: |
+          node native/ffmpeg/fetch.mjs
+          node --test native/ffmpeg/fetch.test.mjs
+          echo "TABLESIDE_REQUIRE_BUNDLED_FFMPEG=1" >> "$GITHUB_ENV"
       - name: Test and build
         working-directory: native
         run: |
@@ -27,9 +36,11 @@ jobs:
           CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY }}
           CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD }}
         run: |
-          cargo install cargo-packager --locked
+          cargo install cargo-packager --version 0.11.8 --locked
           cargo build --release -p tableside -p tableside-player
           bash pack-linux.sh
+      - name: Verify bundled FFmpeg in Linux packages
+        run: node native/ffmpeg/verify-packages.mjs
       - name: Verify signed Linux packages
         shell: bash
         run: |
@@ -39,6 +50,8 @@ jobs:
             version="$(node -p 'require("fs").readFileSync("native/apps/tableside/Packager.toml", "utf8").match(/^version\s*=\s*"([^"]+)"/m)[1]')"
             node scripts/native-release.mjs collect "v$version" linux "$RUNNER_TEMP/verified-linux"
           fi
+      - name: Test Linux migration from Electron
+        run: bash native/apps/tableside/installer/test-linux.sh
       - name: Upload Linux packages
         uses: actions/upload-artifact@v6
         with:
@@ -54,7 +67,16 @@ jobs:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
       - name: Install NSIS
-        run: choco install nsis -y
+        run: choco install nsis 7zip -y
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Fetch bundled FFmpeg
+        shell: bash
+        run: |
+          node native/ffmpeg/fetch.mjs
+          node --test native/ffmpeg/fetch.test.mjs
+          echo "TABLESIDE_REQUIRE_BUNDLED_FFMPEG=1" >> "$GITHUB_ENV"
       - name: Test and build
         working-directory: native
         run: |
@@ -67,7 +89,7 @@ jobs:
           CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD }}
         shell: bash
         run: |
-          cargo install cargo-packager --locked
+          cargo install cargo-packager --version 0.11.8 --locked
           cargo build --release -p tableside -p tableside-player
           if [ -z "${CARGO_PACKAGER_SIGN_PRIVATE_KEY:-}" ]; then
             unset CARGO_PACKAGER_SIGN_PRIVATE_KEY
@@ -75,6 +97,8 @@ jobs:
           fi
           (cd apps/tableside && cargo packager --release -f nsis)
           (cd apps/tableside-player && cargo packager --release -f nsis)
+      - name: Verify bundled FFmpeg in Windows packages
+        run: node native/ffmpeg/verify-packages.mjs
       - name: Verify signed Windows packages
         shell: bash
         run: |
@@ -84,6 +108,9 @@ jobs:
             version="$(node -p 'require("fs").readFileSync("native/apps/tableside/Packager.toml", "utf8").match(/^version\s*=\s*"([^"]+)"/m)[1]')"
             node scripts/native-release.mjs collect "v$version" windows "$RUNNER_TEMP/verified-windows"
           fi
+      - name: Test Windows migration from Electron
+        shell: pwsh
+        run: ./native/apps/tableside/installer/test-windows.ps1
       - name: Upload Windows packages
         uses: actions/upload-artifact@v6
         with:

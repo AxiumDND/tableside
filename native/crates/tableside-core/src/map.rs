@@ -344,7 +344,8 @@ pub fn parse_map_yaml(raw: &str) -> MapNoteData {
                 i += 1;
             }
             "tokenscale" => {
-                data.token_scale = clamp_token_scale(unquote(&value).parse().unwrap_or(TOKEN_SCALE_DEFAULT));
+                data.token_scale =
+                    clamp_token_scale(unquote(&value).parse().unwrap_or(TOKEN_SCALE_DEFAULT));
                 i += 1;
             }
             "gridx" => {
@@ -371,7 +372,9 @@ pub fn parse_map_yaml(raw: &str) -> MapNoteData {
 fn split_kv(line: &str) -> Option<(String, String)> {
     let trimmed = line.trim_end();
     let (key, value) = trimmed.split_once(':')?;
-    if key.chars().all(|c| c.is_ascii_alphabetic() || c == '_') && !key.is_empty() && !line.starts_with(' ')
+    if key.chars().all(|c| c.is_ascii_alphabetic() || c == '_')
+        && !key.is_empty()
+        && !line.starts_with(' ')
     {
         Some((key.to_ascii_lowercase(), value.to_string()))
     } else if !line.starts_with(' ') && !line.starts_with('\t') {
@@ -393,7 +396,10 @@ fn parse_pins(lines: &[&str], start: usize) -> (Vec<MapPin>, usize) {
         if let Some(rest) = list_item(line) {
             flush_pin(&mut pins, current.take());
             let mut pin = PartialPin::default();
-            if let Some(id) = rest.strip_prefix("id:").or_else(|| rest.strip_prefix("id: ")) {
+            if let Some(id) = rest
+                .strip_prefix("id:")
+                .or_else(|| rest.strip_prefix("id: "))
+            {
                 pin.id = Some(unquote(id));
             } else if !rest.contains(':') && !rest.is_empty() {
                 pin.id = Some(unquote(&rest));
@@ -441,7 +447,10 @@ fn parse_tokens(lines: &[&str], start: usize) -> (Vec<MapToken>, usize) {
         if let Some(rest) = list_item(line) {
             flush_token(&mut tokens, current.take());
             let mut token = PartialToken::default();
-            if let Some(id) = rest.strip_prefix("id:").or_else(|| rest.strip_prefix("id: ")) {
+            if let Some(id) = rest
+                .strip_prefix("id:")
+                .or_else(|| rest.strip_prefix("id: "))
+            {
                 token.id = Some(unquote(id));
             } else if !rest.contains(':') && !rest.is_empty() {
                 token.id = Some(unquote(&rest));
@@ -553,7 +562,9 @@ fn flush_token(tokens: &mut Vec<MapToken>, current: Option<PartialToken>) {
 
 fn list_item(line: &str) -> Option<String> {
     let trimmed = line.trim_start();
-    trimmed.strip_prefix("- ").map(|rest| rest.trim().to_string())
+    trimmed
+        .strip_prefix("- ")
+        .map(|rest| rest.trim().to_string())
 }
 
 fn indented_kv(line: &str) -> Option<(String, String)> {
@@ -624,7 +635,10 @@ pub fn serialize_map_yaml(data: &MapNoteData) -> String {
                 }
             }
         }
-        lines.push(format!("tokenScale: {}", clamp_token_scale(data.token_scale)));
+        lines.push(format!(
+            "tokenScale: {}",
+            clamp_token_scale(data.token_scale)
+        ));
         if data.grid_x != 0.0 || data.grid_y != 0.0 {
             lines.push(format!("gridX: {}", clamp01(data.grid_x)));
             lines.push(format!("gridY: {}", clamp01(data.grid_y)));
@@ -651,10 +665,332 @@ pub fn replace_map_fence(markdown: &str, data: &MapNoteData) -> String {
     let block = format!("```map\n{}```", serialize_map_yaml(data));
     let re = map_fence_re();
     if re.is_match(markdown) {
-        re.replace(markdown, block.as_str()).into_owned()
+        re.replace(markdown, regex::NoExpand(block.as_str()))
+            .into_owned()
     } else {
         format!("{block}\n\n{markdown}")
     }
+}
+
+pub fn unique_map_id<'a>(ids: impl Iterator<Item = &'a str>, seed: &str) -> String {
+    let ids: Vec<&str> = ids.collect();
+    let mut base = slug(seed);
+    if base.is_empty() {
+        base = "item".into();
+    }
+    if !ids.contains(&base.as_str()) {
+        return base;
+    }
+    let mut n = 2;
+    loop {
+        let candidate = format!("{base}-{n}");
+        if !ids.contains(&candidate.as_str()) {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
+pub fn next_pin_label(pins: &[MapPin]) -> String {
+    let tagged = pins.iter().rev().find_map(|pin| {
+        let label = pin.label.trim().to_uppercase();
+        let split = label.find(|c: char| c.is_ascii_digit())?;
+        let (prefix, number) = label.split_at(split);
+        if !prefix.is_empty()
+            && prefix.chars().all(|c| c.is_ascii_uppercase())
+            && number.chars().all(|c| c.is_ascii_digit())
+        {
+            Some((prefix.to_string(), number.parse::<u32>().unwrap_or(0)))
+        } else {
+            None
+        }
+    });
+    let (prefix, mut n) = tagged
+        .map(|(p, n)| (p, n.saturating_add(1)))
+        .unwrap_or_else(|| ("A".to_string(), 1));
+    loop {
+        let label = format!("{prefix}{n}");
+        if !pins
+            .iter()
+            .any(|p| p.label.trim().eq_ignore_ascii_case(&label))
+        {
+            return label;
+        }
+        n = n.saturating_add(1);
+    }
+}
+
+pub fn span_width_fraction(a: (f32, f32), b: (f32, f32), aspect: f32) -> f32 {
+    let dx = b.0 - a.0;
+    let dy = (b.1 - a.1) * if aspect > 0.0 { aspect } else { 1.0 };
+    let ax = dx.abs();
+    let ay = dy.abs();
+    if ax < 1e-9 && ay < 1e-9 {
+        return 0.0;
+    }
+    let angle = ay.atan2(ax);
+    let snap = 12f32.to_radians();
+    if angle < snap {
+        ax
+    } else if angle > std::f32::consts::FRAC_PI_2 - snap {
+        ay
+    } else {
+        dx.hypot(dy)
+    }
+}
+
+pub fn cell_from_span(a: (f32, f32), b: (f32, f32), feet: i32, aspect: f32) -> f32 {
+    let dist = span_width_fraction(a, b, aspect);
+    if dist < 1e-6 {
+        return TOKEN_SCALE_DEFAULT;
+    }
+    clamp_token_scale(dist / (feet.clamp(5, 200) as f32 / 5.0))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MeasureKind {
+    Line,
+    Cone,
+    Round,
+    Square,
+}
+
+impl MeasureKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Line => "Line",
+            Self::Cone => "Cone",
+            Self::Round => "Round",
+            Self::Square => "Square",
+        }
+    }
+}
+
+/// Outline of a measurement template in normalized image coordinates.
+pub fn measure_polygon(
+    kind: MeasureKind,
+    origin: (f32, f32),
+    aim: Option<(f32, f32)>,
+    feet: i32,
+    cell: f32,
+    aspect: f32,
+) -> Vec<(f32, f32)> {
+    let cell = clamp_token_scale(cell);
+    let sy = grid_step_y(cell, aspect);
+    let length = feet.clamp(5, 120) as f32 / 5.0;
+    let aim = aim.unwrap_or(origin);
+    let dx = (aim.0 - origin.0) / cell;
+    let dy = (aim.1 - origin.1) / sy;
+    let angle = if dx.hypot(dy) < 1e-6 {
+        0.0
+    } else {
+        dy.atan2(dx)
+    };
+    let local: Vec<(f32, f32)> = match kind {
+        MeasureKind::Round => (0..48)
+            .map(|i| {
+                let a = i as f32 / 48.0 * std::f32::consts::TAU;
+                (a.cos() * length, a.sin() * length)
+            })
+            .collect(),
+        MeasureKind::Square => {
+            let h = length / 2.0;
+            vec![(-h, -h), (h, -h), (h, h), (-h, h)]
+        }
+        MeasureKind::Line => {
+            let (c, s) = (angle.cos(), angle.sin());
+            vec![
+                (-s * 0.5, c * 0.5),
+                (c * length - s * 0.5, s * length + c * 0.5),
+                (c * length + s * 0.5, s * length - c * 0.5),
+                (s * 0.5, -c * 0.5),
+            ]
+        }
+        MeasureKind::Cone => {
+            let mut points = vec![(0.0, 0.0)];
+            for i in 0..=20 {
+                let a = angle - std::f32::consts::FRAC_PI_4
+                    + i as f32 / 20.0 * std::f32::consts::FRAC_PI_2;
+                points.push((a.cos() * length, a.sin() * length));
+            }
+            points
+        }
+    };
+    local
+        .into_iter()
+        .map(|(x, y)| (origin.0 + x * cell, origin.1 + y * sy))
+        .collect()
+}
+
+fn map_sections(markdown: &str) -> Vec<(usize, String, String)> {
+    let without = map_fence_re().replace(markdown, "").to_string();
+    let mut sections: Vec<(usize, String, String)> = vec![(0, String::new(), String::new())];
+    let mut fenced = false;
+    for line in without.lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+        }
+        let heading = if fenced {
+            None
+        } else if let Some(h) = line.strip_prefix("## ") {
+            Some((2, h.trim()))
+        } else {
+            line.strip_prefix("# ").map(|h| (1, h.trim()))
+        };
+        if let Some((level, h)) = heading {
+            sections.push((level, h.to_string(), String::new()));
+        }
+        let current = sections.last_mut().unwrap();
+        current.2.push_str(line);
+        current.2.push('\n');
+    }
+    sections
+}
+
+pub fn map_headings(markdown: &str) -> Vec<String> {
+    map_sections(markdown)
+        .into_iter()
+        .filter(|(level, h, _)| *level == 2 && !h.is_empty())
+        .map(|(_, h, _)| h.trim_matches('*').trim().to_string())
+        .collect()
+}
+
+pub fn map_overview(markdown: &str) -> String {
+    map_sections(markdown)
+        .into_iter()
+        .filter(|(level, _, _)| *level <= 1)
+        .map(|(_, _, text)| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+pub fn map_room(markdown: &str, heading: &str) -> Option<String> {
+    let want = slug(heading);
+    if want.is_empty() {
+        return None;
+    }
+    let sections = map_sections(markdown);
+    sections
+        .iter()
+        .find(|(_, h, _)| slug(h) == want)
+        .or_else(|| {
+            sections.iter().find(|(_, h, _)| {
+                let id = slug(h);
+                !id.is_empty() && (id.contains(&want) || want.contains(&id))
+            })
+        })
+        .map(|(_, _, text)| text.trim().to_string())
+}
+
+pub fn creature_space_from_markdown(markdown: &str) -> CreatureSpace {
+    let block = crate::combat_sheet::statblock_from_markdown(markdown, "");
+    CreatureSpace::parse(block.get("size").and_then(|v| v.as_str()).unwrap_or(""))
+}
+
+/// Two initials for a token that has no portrait, matching Electron.
+pub fn token_initials(label: &str) -> String {
+    let parts: Vec<&str> = label
+        .split_whitespace()
+        .filter(|part| !part.is_empty())
+        .collect();
+    if parts.len() >= 2 {
+        let initials: String = parts[..2]
+            .iter()
+            .filter_map(|part| part.chars().next())
+            .flat_map(char::to_uppercase)
+            .collect();
+        if initials.is_empty() {
+            "?".into()
+        } else {
+            initials
+        }
+    } else {
+        let compact: String = parts
+            .first()
+            .copied()
+            .unwrap_or("")
+            .chars()
+            .filter(|c| c.is_alphanumeric())
+            .take(2)
+            .flat_map(char::to_uppercase)
+            .collect();
+        if compact.is_empty() {
+            "?".into()
+        } else {
+            compact
+        }
+    }
+}
+
+/// Resolve a token's explicit image or the portrait belonging to its sheet.
+pub fn token_portrait(
+    campaign: &crate::campaign::Campaign,
+    map_path: &str,
+    token: &MapToken,
+) -> Option<String> {
+    use crate::campaign::resolve_map_image;
+    if !token.image.is_empty() {
+        if let Some(found) = resolve_map_image(
+            campaign,
+            if token.source.is_empty() {
+                map_path
+            } else {
+                &token.source
+            },
+            &token.image,
+        ) {
+            return Some(found);
+        }
+    }
+    let mut names = Vec::new();
+    if !token.source.is_empty() {
+        let stem = crate_file_stem(&token.source);
+        names.push(stem.clone());
+        let lower = stem.to_lowercase();
+        if lower.starts_with("pc") {
+            let rest = stem[2..].trim_start();
+            if let Some(rest) = rest.strip_prefix(['—', '–', '-']) {
+                names.push(rest.trim().to_string());
+            }
+        }
+    }
+    if !token.label.is_empty() {
+        names.push(token.label.clone());
+    }
+    for name in names {
+        let name = name.to_lowercase();
+        let mut candidates: Vec<&String> = campaign
+            .files
+            .iter()
+            .filter(|file| {
+                let ext = std::path::Path::new(file)
+                    .extension()
+                    .map(|e| format!(".{}", e.to_string_lossy()))
+                    .unwrap_or_default();
+                crate::layout::is_image_ext(&ext) && crate_file_stem(file).to_lowercase() == name
+            })
+            .collect();
+        let parent = token.source.rsplit_once('/').map(|(p, _)| p).unwrap_or("");
+        candidates.sort_by_key(|file| {
+            if !parent.is_empty() && file.starts_with(&format!("{parent}/")) {
+                0
+            } else {
+                1
+            }
+        });
+        if let Some(found) = candidates.first() {
+            return Some((*found).clone());
+        }
+    }
+    None
+}
+
+fn crate_file_stem(path: &str) -> String {
+    std::path::Path::new(path)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -686,5 +1022,66 @@ pinsLocked: false
         assert!(!data.pins_locked);
         let round = parse_map_yaml(&serialize_map_yaml(&data));
         assert_eq!(round.pins[0].heading, "A — Mouth");
+    }
+
+    #[test]
+    fn restores_map_scale_measurements_rooms_and_portraits() {
+        let cell = cell_from_span((0.1, 0.1), (0.3, 0.1), 10, 0.5);
+        assert!((cell - 0.1).abs() < 1e-5);
+        let round = measure_polygon(MeasureKind::Round, (0.5, 0.5), None, 10, 0.1, 0.5);
+        assert!((round[0].0 - 0.7).abs() < 1e-5);
+        let square = measure_polygon(MeasureKind::Square, (0.5, 0.5), None, 10, 0.1, 0.5);
+        assert!((square[0].1 - 0.3).abs() < 1e-5);
+
+        let markdown = format!(
+            "{SAMPLE}\nOverview.\n\n## A — Mouth\n\nA trip-line.\n\n## B — Camp\n\nCrates.\n"
+        );
+        assert_eq!(map_headings(&markdown), ["A — Mouth", "B — Camp"]);
+        assert!(map_room(&markdown, "A — Mouth")
+            .unwrap()
+            .contains("trip-line"));
+        assert!(!map_room(&markdown, "A — Mouth").unwrap().contains("Crates"));
+        assert!(!map_overview(&markdown).contains("trip-line"));
+
+        let campaign = crate::campaign::load_campaign(
+            &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../examples/greystead"),
+        )
+        .unwrap();
+        let token = MapToken {
+            id: "bren".into(),
+            kind: TokenKind::Pc,
+            source: "Party/PC — Bren Oak.md".into(),
+            x: 0.5,
+            y: 0.5,
+            space: CreatureSpace::Medium,
+            label: "Bren Oak".into(),
+            image: String::new(),
+            combatant_id: None,
+        };
+        assert_eq!(
+            token_portrait(&campaign, "Maps/Pale Well Caves.md", &token).as_deref(),
+            Some("Party/Art/Bren Oak.webp")
+        );
+        assert_eq!(
+            unique_map_id(["bren", "bren-2"].into_iter(), "Bren"),
+            "bren-3"
+        );
+
+        let mut data = extract_map_note(SAMPLE).unwrap();
+        data.tokens.push(MapToken {
+            label: "$5".into(),
+            ..token
+        });
+        let saved = replace_map_fence(SAMPLE, &data);
+        assert_eq!(extract_map_note(&saved).unwrap().tokens[0].label, "$5");
+    }
+
+    #[test]
+    fn token_initials_use_two_letters() {
+        assert_eq!(token_initials("Bren Oak"), "BO");
+        assert_eq!(token_initials("Lira"), "LI");
+        assert_eq!(token_initials("$5"), "5");
+        assert_eq!(token_initials("  "), "?");
     }
 }

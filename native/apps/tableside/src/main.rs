@@ -1,6 +1,9 @@
+mod animation;
 mod app;
 mod audio;
+mod calendar_light;
 mod crawl;
+mod dice3d;
 mod theme;
 mod tv;
 mod update;
@@ -24,6 +27,11 @@ fn main() -> Result<()> {
     if let Some(icon) = icon {
         options.viewport = options.viewport.with_icon(icon);
     }
+    let data_dir = tableside_core::paths::user_data_dir();
+    if std::env::var_os("TABLESIDE_USER_DATA").is_none() {
+        tableside_core::settings::migrate_legacy_user_data(&data_dir);
+    }
+    options.viewport = app::window_state::restore_viewport(options.viewport, &data_dir);
     eframe::run_native(
         "Tableside",
         options,

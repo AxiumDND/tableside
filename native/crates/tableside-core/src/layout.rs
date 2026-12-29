@@ -105,6 +105,28 @@ pub fn is_hidden_campaign_file(name: &str) -> bool {
         .any(|item| item.eq_ignore_ascii_case(name))
 }
 
+/// Notes under Start Here, Getting Started, or the Start alias.
+pub fn is_start_here_path(path: &str) -> bool {
+    let root = path
+        .replace('\\', "/")
+        .split('/')
+        .find(|part| !part.is_empty())
+        .unwrap_or("")
+        .to_string();
+    canonical_folder(&root) == "start here"
+}
+
+pub fn folder_matches_canonical(name: &str, canonical: &str) -> bool {
+    if canonical == "gear" {
+        matches!(
+            fold_folder_name(name).as_str(),
+            "gear" | "equipment" | "magic items" | "magic item"
+        )
+    } else {
+        canonical_folder(name) == canonical
+    }
+}
+
 pub fn folder_order_index(name: &str) -> usize {
     let canonical = canonical_folder(name);
     FOLDER_ORDER
@@ -140,6 +162,35 @@ pub fn is_audio_ext(ext: &str) -> bool {
 
 pub fn is_note_ext(ext: &str) -> bool {
     matches!(ext.to_ascii_lowercase().as_str(), ".md" | ".markdown" | ".txt")
+}
+
+pub fn is_art_folder_name(name: &str) -> bool {
+    fold_folder_name(name) == "art"
+}
+
+/// 0 = normal folder, 1 = file, 2 = Art (notes first, portraits last).
+pub fn campaign_tree_group(kind: &str, name: &str) -> u8 {
+    if kind != "dir" {
+        1
+    } else if is_art_folder_name(name) {
+        2
+    } else {
+        0
+    }
+}
+
+pub fn folder_contains_path(dir_path: &str, file_path: &str) -> bool {
+    let dir = dir_path.replace('\\', "/");
+    let file = file_path.replace('\\', "/");
+    !file.is_empty() && (file == dir || file.starts_with(&format!("{dir}/")))
+}
+
+/// Art is a sidecar for portraits and maps. Keep it collapsed unless the DM opens it.
+pub fn folder_reveals_open_file(dir_path: &str, dir_name: &str, open_path: Option<&str>) -> bool {
+    if is_art_folder_name(dir_name) {
+        return false;
+    }
+    open_path.is_some_and(|path| folder_contains_path(dir_path, path))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -185,7 +236,35 @@ mod tests {
         assert_eq!(canonical_folder("PCs"), "party");
         assert_eq!(canonical_folder("Assets"), "maps");
         assert_eq!(canonical_folder("Start"), "start here");
+        assert!(is_start_here_path("Start Here/Overview.md"));
+        assert!(is_start_here_path("Getting Started/Welcome.md"));
+        assert!(!is_start_here_path("Sessions/Night.md"));
         assert!(should_hide_from_file_tree("campaign.json"));
         assert!(should_hide_from_file_tree("Templates"));
+    }
+
+    #[test]
+    fn art_folders_sort_after_notes_and_stay_collapsed() {
+        assert!(is_art_folder_name("Art"));
+        assert!(is_art_folder_name("art"));
+        assert!(!is_art_folder_name("Bestiary"));
+        assert_eq!(campaign_tree_group("dir", "Bestiary"), 0);
+        assert_eq!(campaign_tree_group("file", "Ghoul.md"), 1);
+        assert_eq!(campaign_tree_group("dir", "Art"), 2);
+        assert!(folder_reveals_open_file(
+            "Bestiary",
+            "Bestiary",
+            Some("Bestiary/Ghoul.md")
+        ));
+        assert!(!folder_reveals_open_file(
+            "Bestiary/Art",
+            "Art",
+            Some("Bestiary/Art/Ghoul.webp")
+        ));
+        assert!(folder_reveals_open_file(
+            "Bestiary",
+            "Bestiary",
+            Some("Bestiary/Art/Ghoul.webp")
+        ));
     }
 }

@@ -10,35 +10,33 @@ use eframe::egui::{self, Color32, Pos2, Rect, Sense, Vec2};
 use parking_lot::Mutex;
 use tableside_core::audio::{scan_audio, AudioLibrary};
 use tableside_core::campaign::{
-    copy_dir, create_campaign, first_note, load_campaign, read_note, resolve_map_image,
+    copy_dir, first_note, load_campaign, read_note, resolve_map_image,
     resolve_note_link, sample_revision, save_combat, write_note, Campaign, CampaignTreeNode,
 };
-use tableside_core::layout::SystemId;
 use tableside_core::combat::{Combatant, CombatantKind};
-use tableside_core::crawl::extract_crawl;
-use tableside_core::dice::roll_expr;
 use tableside_core::fog::{decode_fog, encode_fog, fog_size_of, paint_fog_disk, DEFAULT_FOG_SIZE};
+use tableside_core::layout::SystemId;
 use tableside_core::layout::{is_image_ext, is_note_ext};
-use tableside_core::lookup::{load_srd, search, LookupHit};
+use tableside_core::lookup::LookupRecord;
 use tableside_core::map::{extract_map_note, replace_map_fence, MapNoteData};
 use tableside_core::paths::{
-    find_sample_source, find_srd_dir, sample_working_path, tabledm_file_url, user_data_dir,
+    find_sample_source, sample_working_path, tabledm_file_url, user_data_dir,
 };
-use tableside_core::settings::{
-    read_electron_settings, remember_open_campaign, restored_campaign_folder, restored_note_path,
-};
-use tableside_core::update::UpdateOffer;
 use tableside_core::player::{
     DiceThrow, PlayerBoxOfDoom, PlayerCrawl, PlayerGallery, PlayerGallerySlide, PlayerHourglass,
     PlayerHyperspace, PlayerLegend, PlayerPhone, PlayerState, PlayerVideo,
 };
-use tableside_core::scenes::{extract_scenes, scene_body, scene_field, scene_images};
+use tableside_core::scenes::{extract_scenes, scene_body, scene_images};
+use tableside_core::settings::{
+    read_electron_settings, remember_open_campaign, restored_campaign_folder, restored_note_path,
+};
+use tableside_core::update::UpdateOffer;
 use tableside_core::version::{APP_NAME, APP_VERSION};
 use tableside_core::vtt::MixerSnapshot;
 use tableside_host::{show_map_data, HostHandle};
 
 use crate::audio::MixerEngine;
-use crate::theme::{self, GOLD, INK};
+use crate::theme::{self, gold, ink};
 use crate::tv::draw_tv;
 use crate::update::{self, UpdateCheck};
 use crate::video::VideoPlayer;
@@ -55,6 +53,8 @@ enum RightPanel {
     Combat,
     Music,
     Lookup,
+    Settings,
+    Tool(dm_tools::DmTool),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -63,28 +63,48 @@ enum MapTool {
     FogCover,
     FogClear,
     Token,
+    Pin,
 }
 
 pub struct TextureCache {
     inner: HashMap<PathBuf, egui::TextureHandle>,
+    animations: HashMap<PathBuf, crate::animation::AnimatedTexture>,
 }
 
 impl TextureCache {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             inner: HashMap::new(),
+            animations: HashMap::new(),
         }
     }
 
     pub fn get(&mut self, ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
         if let Some(tex) = self.inner.get(path) {
+            if let Some(animation) = self.animations.get_mut(path) {
+                if animation.texture.id() == tex.id() {
+                    animation.update(ctx);
+                }
+            }
             return Some(tex.clone());
         }
-        let bytes = fs::read(path).ok()?;
-        let image = image::load_from_memory(&bytes).ok()?.to_rgba8();
-        let size = [image.width() as usize, image.height() as usize];
-        let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
-        let tex = ctx.load_texture(path.to_string_lossy(), color, Default::default());
+        let bytes = if let Some(url) = tableside_core::remote_images::url_for_path(path) {
+            let repaint = ctx.clone();
+            let cached = tableside_core::remote_images::cached_or_fetch(&url, move || {
+                repaint.request_repaint();
+                repaint.request_repaint_of(egui::ViewportId::from_hash_of("tableside-tv"));
+            })?;
+            fs::read(cached).ok()?
+        } else {
+            fs::read(path).ok()?
+        };
+        let (tex, animation) =
+            crate::animation::AnimatedTexture::load(ctx, &path.to_string_lossy(), &bytes)?;
+        self.animations
+            .retain(|key, _| key != path && self.inner.contains_key(key));
+        if let Some(animation) = animation {
+            self.animations.insert(path.to_path_buf(), animation);
+        }
         self.inner.insert(path.to_path_buf(), tex.clone());
         Some(tex)
     }
@@ -107,7 +127,7 @@ pub struct DmApp {
     map_data: Option<MapNoteData>,
     fog_cells: Vec<u8>,
     selected_image: Option<String>,
-    lookup: Vec<LookupHit>,
+    lookup: Vec<LookupRecord>,
     lookup_query: String,
     audio_lib: AudioLibrary,
     mixer: MixerEngine,
@@ -122,7 +142,6 @@ pub struct DmApp {
     show_web: bool,
     volumes: (f32, f32, f32, f32),
     shown_map: Option<String>,
-    lookup_open: Option<String>,
     sfx_seq: u64,
     live_sfx: Vec<(String, String)>,
     tv_textures: TextureCache,
@@ -142,8 +161,20 @@ pub struct DmApp {
     install_rx: Option<Receiver<Result<String, String>>>,
     pending_update: Option<UpdateOffer>,
     update_prompt: bool,
+    show_left: bool,
+    show_right: bool,
+    editor: note_editor::EditorState,
     launch_check_started: bool,
     update_from_button: bool,
+    console: console::ConsoleState,
+    audio_ui: music::AudioUi,
+    display_ui: display::DisplayUi,
+    map_editor: map_editor::MapEditor,
+    combat_ui: combat_panel::CombatUi,
+    file_sync: file_sync::FileSync,
+    dm_tools: dm_tools::ToolsState,
+    quick: quick_links::QuickState,
+    file_preview: file_preview::FilePreview,
 }
 
 impl DmApp {
@@ -155,6 +186,9 @@ impl DmApp {
         }
         let monitors = monitor_count();
         let data_dir = user_data_dir();
+        if std::env::var_os("TABLESIDE_USER_DATA").is_none() {
+            tableside_core::settings::migrate_legacy_user_data(&data_dir);
+        }
         let _ = fs::create_dir_all(&data_dir);
         let host = HostHandle::new(data_dir.clone());
         let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -178,7 +212,7 @@ impl DmApp {
             map_data: None,
             fog_cells: Vec::new(),
             selected_image: None,
-            lookup: find_srd_dir().map(|dir| load_srd(&dir)).unwrap_or_default(),
+            lookup: Vec::new(),
             lookup_query: String::new(),
             audio_lib: AudioLibrary::default(),
             mixer: MixerEngine::new(),
@@ -193,7 +227,6 @@ impl DmApp {
             show_web: false,
             volumes: (0.8, 0.7, 0.6, 0.8),
             shown_map: None,
-            lookup_open: None,
             sfx_seq: 0,
             live_sfx: Vec::new(),
             tv_textures: TextureCache::new(),
@@ -213,10 +246,25 @@ impl DmApp {
             install_rx: None,
             pending_update: None,
             update_prompt: false,
+            show_left: true,
+            show_right: true,
+            editor: note_editor::EditorState::default(),
             launch_check_started: false,
             update_from_button: false,
+            console: console::ConsoleState::default(),
+            audio_ui: music::AudioUi::default(),
+            display_ui: display::DisplayUi::default(),
+            map_editor: map_editor::MapEditor::default(),
+            combat_ui: combat_panel::CombatUi::default(),
+            file_sync: file_sync::FileSync::default(),
+            dm_tools: dm_tools::ToolsState::default(),
+            quick: quick_links::QuickState::default(),
+            file_preview: file_preview::FilePreview::default(),
         };
+        app.init_window_state(cc);
         app.restore_or_open_sample();
+        app.tick_file_sync(&cc.egui_ctx);
+        app.init_console(&cc.egui_ctx);
         if std::env::var("TABLESIDE_DEMO_SHOW").ok().as_deref() == Some("1") {
             app.open_file("Maps/Pale Well Caves.md");
             app.place_demo_tokens();
@@ -229,7 +277,10 @@ impl DmApp {
                     if campaign.combat.combatants.iter().any(|c| c.name == pc.name) {
                         continue;
                     }
-                    campaign.combat.combatants.push(tableside_core::combat::Combatant {
+                    campaign
+                        .combat
+                        .combatants
+                        .push(tableside_core::combat::Combatant {
                         id: pc.id.clone(),
                         name: pc.name.clone(),
                         kind: tableside_core::combat::CombatantKind::Pc,
@@ -243,6 +294,7 @@ impl DmApp {
                         notes: None,
                         source_id: Some(pc.relative_path),
                         conditions: Vec::new(),
+                            ..Default::default()
                     });
                 }
                 campaign.combat.start();
@@ -282,7 +334,9 @@ impl DmApp {
                 Err(error) => app.status = format!("Could not share: {error}"),
             }
         }
-        if let Ok(image) = image::load_from_memory(include_bytes!("../../../resources/header-icon.png")) {
+        if let Ok(image) =
+            image::load_from_memory(include_bytes!("../../../resources/icon.png"))
+        {
             let rgba = image.to_rgba8();
             let size = [rgba.width() as usize, rgba.height() as usize];
             app.header_icon = Some(cc.egui_ctx.load_texture(
@@ -332,29 +386,89 @@ impl DmApp {
     }
 
     fn open_folder(&mut self, folder: PathBuf) {
+        if !self.save_before_leaving() {
+            return;
+        }
+        let upgrade_error = if folder.is_dir() {
+            tableside_core::template_upgrade::upgrade(&folder).err()
+        } else {
+            None
+        };
         match load_campaign(&folder) {
             Ok(campaign) => {
+                let switching = self
+                    .campaign
+                    .as_ref()
+                    .is_some_and(|c| c.folder != campaign.folder);
+                self.reset_campaign_audio();
+                self.audio_ui.combat_active = campaign.combat.active_id.is_some();
                 self.audio_lib = scan_audio(&campaign.folder);
                 self.load_audio_prefs(&campaign.folder);
-                self.player.lock().campaign_title = campaign.name.clone();
+                {
+                    let mut player = self.player.lock();
+                    player.campaign_title = campaign.name.clone();
+                    player.apply_combat(&campaign.combat, campaign.system);
+                    let settings = fs::read_to_string(self.data_dir.join("settings.json"))
+                        .ok()
+                        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+                    player.image_pad_pct = settings
+                        .as_ref()
+                        .and_then(|v| v.get("playerImagePadPct"))
+                        .and_then(|v| v.as_f64())
+                        .map(|v| v.clamp(0.0, 20.0) as f32);
+                    self.host.set_player_state(player.clone());
+                }
                 self.host.set_campaign(Some(campaign.folder.clone()));
                 let folder = campaign.folder.clone();
                 let first = first_note(&campaign);
                 self.campaign = Some(campaign);
                 self.note_history.clear();
                 self.history_index = 0;
+                self.open_path = None;
+                self.note_text.clear();
+                self.note_dirty = false;
+                self.editing = false;
+                self.map_data = None;
+                self.fog_cells.clear();
+                self.selected_image = None;
+                self.textures.inner.clear();
+                self.console.art_textures.clear();
+                if switching {
+                    self.reset_campaign_player();
+                }
+                self.console_campaign_loaded();
                 if let Some(path) = first {
                     self.open_file(&path);
+                } else {
+                    let _ = tableside_core::settings::save_setting(
+                        &self.data_dir,
+                        "lastOpenPath",
+                        serde_json::Value::Null,
+                    );
                 }
                 remember_open_campaign(&self.data_dir, &folder, self.open_path.as_deref());
-                self.status = "Campaign open.".into();
+                self.status = match upgrade_error {
+                    Some(error) => {
+                        format!("Campaign open. Could not upgrade its templates: {error}")
+                    }
+                    None => "Campaign open.".into(),
+                };
             }
             Err(error) => self.status = format!("Could not open that folder: {error}"),
         }
     }
 
     fn open_file(&mut self, relative: &str) {
-        let Some(campaign) = &self.campaign else { return };
+        if self.campaign.is_none() {
+            return;
+        }
+        if !self.save_before_leaving() {
+            return;
+        }
+        self.map_editor.reset();
+        let Some(campaign) = &self.campaign else {
+            return;
+        };
         if !self.navigating_history && self.open_path.as_deref() != Some(relative) {
             if !self.note_history.is_empty() {
                 self.note_history.truncate(self.history_index + 1);
@@ -362,8 +476,13 @@ impl DmApp {
             self.note_history.push(relative.to_string());
             self.history_index = self.note_history.len() - 1;
         }
+        let leaving_note = self.open_path.as_deref() != Some(relative);
         self.open_path = Some(relative.to_string());
-        if let Some(folder) = self.campaign.as_ref().map(|campaign| campaign.folder.clone()) {
+        if let Some(folder) = self
+            .campaign
+            .as_ref()
+            .map(|campaign| campaign.folder.clone())
+        {
             remember_open_campaign(&self.data_dir, &folder, Some(relative));
         }
         self.editing = false;
@@ -394,9 +513,23 @@ impl DmApp {
                 self.selected_image = Some(relative.to_string());
             }
         }
+        self.record_note_disk();
+        self.sync_token_spaces();
+        if leaving_note && self.show_web {
+            if let Some(url) = self.current_web_sheet() {
+                self.web.go(&url);
+            } else {
+                self.show_web = false;
+            }
+        }
     }
 
     fn save_note(&mut self) {
+        if (self.editing || self.note_dirty || self.map_editor.dirty)
+            && self.detect_note_conflict()
+        {
+            return;
+        }
         let (Some(campaign), Some(path)) = (&self.campaign, &self.open_path) else {
             return;
         };
@@ -404,16 +537,31 @@ impl DmApp {
             map.fog = encode_fog(&self.fog_cells);
             self.note_text = replace_map_fence(&self.note_text, map);
         }
-        if write_note(&campaign.folder, path, &self.note_text).is_ok() {
-            self.note_dirty = false;
-            self.editing = false;
-            self.reload_campaign();
+        match write_note(&campaign.folder, path, &self.note_text) {
+            Ok(()) => {
+                self.note_dirty = false;
+                self.map_editor.dirty = false;
+                self.editing = false;
+                self.editor = note_editor::EditorState::default();
+                self.follow_saved_title();
+                self.record_note_disk();
+                self.reload_campaign();
+                if let (Some(campaign), Some(path)) = (&self.campaign, &self.open_path) {
+                    let folder = campaign.folder.clone();
+                    let changes = std::collections::BTreeSet::from([path.clone()]);
+                    self.sync_changed_token_sizes(&folder, &changes);
+                }
+            }
+            Err(error) => {
+                self.status = format!("Could not save the note: {error}");
+            }
         }
     }
 
     fn reload_campaign(&mut self) {
         if let Some(folder) = self.campaign.as_ref().map(|c| c.folder.clone()) {
             if let Ok(campaign) = load_campaign(&folder) {
+                self.console.search_cache = None;
                 self.audio_lib = scan_audio(&campaign.folder);
                 self.host.set_campaign(Some(folder));
                 self.campaign = Some(campaign);
@@ -431,24 +579,27 @@ impl DmApp {
     }
 
     fn publish_shown_map(&mut self) {
-        let (Some(campaign), Some(path), Some(data)) =
-            (self.campaign.clone(), self.shown_map.clone(), self.live_map())
-        else {
+        let (Some(campaign), Some(path), Some(data)) = (
+            self.campaign.as_ref(),
+            self.shown_map.clone(),
+            self.live_map(),
+        ) else {
             return;
         };
         if self.open_path.as_deref() != Some(path.as_str()) {
             return;
         }
-        let Some(mut state) = show_map_data(&campaign, &path, &data, (1.0, 0.5, 0.5)) else {
+        let Some(state) = show_map_data(campaign, &path, &data, self.map_editor.camera()) else {
             return;
         };
         let mut player = self.player.lock();
-        state.initiative = player.initiative.clone();
-        state.show_initiative = player.show_initiative;
-        state.initiative_round = player.initiative_round;
-        state.hourglass = player.hourglass.clone();
-        state.campaign_title = campaign.name.clone();
-        *player = state;
+        if player.map_view.is_none() {
+            return;
+        }
+        player.image_src = state.image_src;
+        player.image_title = state.image_title;
+        player.map_view = state.map_view;
+        player.sync_token_conditions(&campaign.combat, campaign.system);
         drop(player);
         self.host.set_live_map(path, data);
         self.host.set_player_state(self.player.lock().clone());
@@ -458,13 +609,24 @@ impl DmApp {
         if self.open_path.as_deref() != Some("Maps/Pale Well Caves.md") {
             self.open_file("Maps/Pale Well Caves.md");
         }
-        if self.map_data.as_ref().map(|data| data.tokens.is_empty()).unwrap_or(false) {
+        if self
+            .map_data
+            .as_ref()
+            .map(|data| data.tokens.is_empty())
+            .unwrap_or(false)
+        {
             self.place_demo_tokens();
         }
         if self.fog_cells.is_empty() {
             self.fog_cells = decode_fog("", DEFAULT_FOG_SIZE);
         }
-        for (x, y) in [(0.22, 0.28), (0.34, 0.36), (0.70, 0.30), (0.78, 0.48), (0.62, 0.22)] {
+        for (x, y) in [
+            (0.22, 0.28),
+            (0.34, 0.36),
+            (0.70, 0.30),
+            (0.78, 0.48),
+            (0.62, 0.22),
+        ] {
             paint_fog_disk(&mut self.fog_cells, x, y, 0.10, 1);
         }
         self.note_dirty = true;
@@ -476,49 +638,23 @@ impl DmApp {
         self.show_tv = true;
     }
 
-    fn play_demo_audio(&mut self) {
-        let Some(campaign) = self.campaign.clone() else { return };
-        if let Some(track) = self
-            .audio_lib
-            .music
-            .iter()
-            .flat_map(|playlist| playlist.tracks.iter())
-            .next()
-            .cloned()
-        {
-            self.mixer.play_music(
-                &campaign.folder.join(&track.relative_path),
-                self.volumes.0 * self.volumes.1,
-            );
-            self.music_playing = Some(track.relative_path);
-        }
-        if let Some(track) = self
-            .audio_lib
-            .sfx
-            .iter()
-            .flat_map(|playlist| playlist.tracks.iter())
-            .next()
-            .cloned()
-        {
-            self.mixer.play_sfx(
-                &campaign.folder.join(&track.relative_path),
-                self.volumes.0 * self.volumes.3,
-            );
-            self.sfx_seq += 1;
-            self.live_sfx
-                .push((format!("sfx-{}", self.sfx_seq), track.relative_path));
-        }
-        self.publish_mixer();
-        self.right = RightPanel::Music;
-    }
-
     fn place_demo_tokens(&mut self) {
-        let Some(campaign) = self.campaign.clone() else { return };
-        let Some(data) = self.map_data.as_mut() else { return };
+        let Some(campaign) = self.campaign.clone() else {
+            return;
+        };
+        let Some(data) = self.map_data.as_mut() else {
+            return;
+        };
         if !data.tokens.is_empty() {
             return;
         }
-        let spots = [(0.46, 0.84), (0.52, 0.78), (0.44, 0.70), (0.54, 0.62), (0.48, 0.40)];
+        let spots = [
+            (0.46, 0.84),
+            (0.52, 0.78),
+            (0.44, 0.70),
+            (0.54, 0.62),
+            (0.48, 0.40),
+        ];
         for (index, character) in campaign.party.iter().take(spots.len()).enumerate() {
             data.tokens.push(tableside_core::map::MapToken {
                 id: format!("tok-{}", index + 1),
@@ -535,14 +671,21 @@ impl DmApp {
     }
 
     fn show_to_players(&mut self) {
-        let Some(campaign) = self.campaign.clone() else { return };
+        let Some(campaign) = self.campaign.clone() else {
+            return;
+        };
         if let (Some(path), Some(data)) = (self.open_path.clone(), self.live_map()) {
-            if let Some(mut state) = show_map_data(&campaign, &path, &data, (1.0, 0.5, 0.5)) {
+            if let Some(mut state) =
+                show_map_data(&campaign, &path, &data, self.map_editor.camera())
+            {
                 let mut player = self.player.lock();
                 state.initiative = player.initiative.clone();
                 state.show_initiative = player.show_initiative;
                 state.initiative_round = player.initiative_round;
+                state.sync_token_conditions(&campaign.combat, campaign.system);
                 state.hourglass = player.hourglass.clone();
+                state.image_pad_pct = player.image_pad_pct;
+                state.calendar_mark = player.calendar_mark;
                 *player = state;
                 drop(player);
                 self.shown_map = Some(path.clone());
@@ -555,12 +698,13 @@ impl DmApp {
             self.status = "Could not show that map to players.".into();
         }
         let image = self.selected_image.clone().or_else(|| {
-            first_wiki_image(&self.note_text).and_then(|name| {
-                self.open_path.as_ref().and_then(|note| {
-                    self.campaign
-                        .as_ref()
-                        .and_then(|campaign| resolve_map_image(campaign, note, &name))
-                })
+            self.open_path.as_ref().and_then(|note| {
+                tableside_core::artwork::note_artwork(
+                    &campaign,
+                    note,
+                    &self.note_text,
+                    theme::hide_bundled(),
+                )
             })
         });
         if let Some(rel) = image {
@@ -573,204 +717,9 @@ impl DmApp {
                 .into();
             player.map_view = None;
             player.crawl = None;
+            player.dice = None;
             player.clear_scenes();
             self.shown_map = None;
-            self.host.set_player_state(player.clone());
-            self.show_tv = true;
-        }
-    }
-
-    fn play_crawl(&mut self) {
-        let Some(block) = extract_crawl(&self.note_text) else { return };
-        let mut player = self.player.lock();
-        player.clear_scenes();
-        player.crawl = Some(PlayerCrawl {
-            title: block.title,
-            body: block.body,
-            started_at: now_ms(),
-            preface: block.preface,
-        });
-        self.host.set_player_state(player.clone());
-        self.show_tv = true;
-    }
-
-    fn start_hourglass(&mut self, duration_ms: i64) {
-        let mut player = self.player.lock();
-        player.hourglass = Some(PlayerHourglass {
-            duration_ms,
-            remaining_ms: duration_ms,
-            running: true,
-        });
-        drop(player);
-        self.hourglass_until = Some(now_ms() + duration_ms);
-        self.host.set_player_state(self.player.lock().clone());
-        self.show_tv = true;
-    }
-
-    fn roll_box_of_doom(&mut self) {
-        let d20 = (rand::random::<u8>() % 20 + 1) as i32;
-        let total = d20;
-        let mut player = self.player.lock();
-        player.clear_scenes();
-        player.box_of_doom = Some(PlayerBoxOfDoom {
-            dc: 15,
-            modifier: 0,
-            d20: Some(d20),
-            total: Some(total),
-            success: Some(total >= 15),
-            label: "Box of Doom".into(),
-        });
-        drop(player);
-        self.host.set_player_state(self.player.lock().clone());
-        self.show_tv = true;
-    }
-
-    fn show_demo_phone(&mut self) {
-        let photo = self.campaign.as_ref().and_then(|campaign| {
-            campaign
-                .files
-                .iter()
-                .find(|file| file.ends_with("Bren Oak.webp"))
-                .cloned()
-                .map(|rel| tabledm_file_url(&rel))
-        });
-        let mut player = self.player.lock();
-        player.crawl = None;
-        player.clear_scenes();
-        player.phone = Some(PlayerPhone {
-            title: "Bren Oak".into(),
-            photo_src: photo,
-        });
-        drop(player);
-        self.host.set_player_state(self.player.lock().clone());
-        self.show_tv = true;
-    }
-
-    fn play_scene(&mut self, kind: &str) {
-        let Some(campaign) = self.campaign.clone() else { return };
-        let Some(path) = self.open_path.clone() else { return };
-        let Some(scene) = extract_scenes(&self.note_text)
-            .into_iter()
-            .find(|scene| scene.kind == kind)
-        else {
-            if kind == "phone" {
-                self.show_demo_phone();
-            }
-            return;
-        };
-        let mut player = self.player.lock();
-        player.crawl = None;
-        player.clear_scenes();
-        match kind {
-            "legend" => {
-                player.legend = Some(PlayerLegend {
-                    title: scene.title.clone(),
-                    body: scene_body(&scene),
-                    look: scene_field(&scene, "look").unwrap_or_else(|| "mist".into()),
-                    started_at: now_ms(),
-                });
-            }
-            "gallery" => {
-                let slides = scene_images(&scene)
-                    .into_iter()
-                    .filter_map(|name| {
-                        resolve_map_image(&campaign, &path, &name).map(|rel| PlayerGallerySlide {
-                            label: Path::new(&rel)
-                                .file_stem()
-                                .and_then(|s| s.to_str())
-                                .unwrap_or(&name)
-                                .to_string(),
-                            src: tabledm_file_url(&rel),
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                if let Some(first) = slides.first() {
-                    player.image_src = Some(first.src.clone());
-                    player.image_title = first.label.clone();
-                    player.map_view = None;
-                }
-                player.gallery = Some(PlayerGallery {
-                    title: scene.title.clone(),
-                    slides,
-                    index: 0,
-                });
-            }
-            "video" => {
-                player.video = Some(PlayerVideo {
-                    title: if scene.title.is_empty() {
-                        "Video".into()
-                    } else {
-                        scene.title.clone()
-                    },
-                    src: scene_images(&scene)
-                        .into_iter()
-                        .next()
-                        .and_then(|name| resolve_campaign_media(&campaign, &name))
-                        .unwrap_or_default(),
-                });
-            }
-            "phone" => {
-                let photo = scene_images(&scene).into_iter().find(|name| {
-                    !name.to_ascii_lowercase().ends_with(".mp3")
-                        && !name.to_ascii_lowercase().ends_with(".ogg")
-                        && !name.to_ascii_lowercase().ends_with(".wav")
-                });
-                player.phone = Some(PlayerPhone {
-                    title: if scene.title.is_empty() {
-                        scene_body(&scene)
-                    } else {
-                        scene.title.clone()
-                    },
-                    photo_src: photo.and_then(|name| {
-                        resolve_map_image(&campaign, &path, &name).map(|rel| tabledm_file_url(&rel))
-                    }),
-                });
-            }
-            "hyperspace" => {
-                player.hyperspace = Some(PlayerHyperspace {
-                    title: if scene.title.is_empty() {
-                        "Hyperspace".into()
-                    } else {
-                        scene.title.clone()
-                    },
-                });
-            }
-            _ => {}
-        }
-        drop(player);
-        self.host.set_player_state(self.player.lock().clone());
-        self.show_tv = true;
-    }
-
-    fn advance_gallery(&mut self, delta: isize) {
-        let mut player = self.player.lock();
-        let Some(gallery) = player.gallery.as_mut() else { return };
-        if gallery.slides.is_empty() {
-            return;
-        }
-        let len = gallery.slides.len() as isize;
-        gallery.index = (gallery.index as isize + delta).rem_euclid(len) as usize;
-        let slide = gallery.slides.get(gallery.index).cloned();
-        if let Some(slide) = slide {
-            player.image_src = Some(slide.src);
-            player.image_title = slide.label;
-        }
-        drop(player);
-        self.host.set_player_state(self.player.lock().clone());
-    }
-
-    fn roll(&mut self, expr: &str, show: bool) {
-        let result = roll_expr(expr);
-        self.dice_log.insert(0, format!("{} → {} {}", result.expr, result.total, result.detail));
-        if show {
-            let mut player = self.player.lock();
-            player.dice = Some(DiceThrow {
-                expr: result.expr,
-                total: result.total,
-                detail: result.detail,
-                faces: result.faces,
-                started_at: now_ms(),
-            });
             self.host.set_player_state(player.clone());
             self.show_tv = true;
         }
@@ -780,6 +729,9 @@ impl DmApp {
         if self.history_index == 0 || self.note_history.is_empty() {
             return;
         }
+        if !self.preserve_unsaved() {
+            return;
+        }
         self.history_index -= 1;
         let path = self.note_history[self.history_index].clone();
         self.navigating_history = true;
@@ -787,84 +739,17 @@ impl DmApp {
         self.navigating_history = false;
     }
 
-    fn load_audio_prefs(&mut self, folder: &Path) {
-        let Ok(raw) = fs::read_to_string(folder.join("audio.json")) else {
-            return;
+    fn update_channel_changed(&mut self) {
+        // Dropping the receiver discards any check started for the previous channel.
+        self.update_rx = None;
+        self.pending_update = None;
+        self.update_prompt = false;
+        self.status = match update::channel() {
+            tableside_core::update::UpdateChannel::Beta => "Test (beta) updates are enabled.".into(),
+            tableside_core::update::UpdateChannel::Stable => "Only stable updates are enabled.".into(),
         };
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
-            return;
-        };
-        let number = |key: &str, fallback: f32| {
-            value.get(key).and_then(|item| item.as_f64()).map(|item| item as f32).unwrap_or(fallback)
-        };
-        self.volumes = (
-            number("masterVolume", self.volumes.0),
-            number("musicVolume", self.volumes.1),
-            number("ambienceVolume", self.volumes.2),
-            number("sfxVolume", self.volumes.3),
-        );
-        self.music_loop = value.get("loopPlaylist").and_then(|item| item.as_bool()).unwrap_or(true);
-    }
-
-    fn save_audio_prefs(&self) {
-        let Some(campaign) = &self.campaign else { return };
-        let path = campaign.folder.join("audio.json");
-        let mut value = fs::read_to_string(&path)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-            .unwrap_or_else(|| serde_json::json!({}));
-        if let Some(object) = value.as_object_mut() {
-            object.insert("masterVolume".into(), serde_json::json!(self.volumes.0));
-            object.insert("musicVolume".into(), serde_json::json!(self.volumes.1));
-            object.insert("ambienceVolume".into(), serde_json::json!(self.volumes.2));
-            object.insert("sfxVolume".into(), serde_json::json!(self.volumes.3));
-            object.insert("loopPlaylist".into(), serde_json::json!(self.music_loop));
-        }
-        let _ = fs::write(path, serde_json::to_vec_pretty(&value).unwrap_or_default());
-    }
-
-    fn play_playlist_track(&mut self, playlist_id: &str, index: usize) {
-        let Some(campaign) = self.campaign.clone() else { return };
-        let Some(playlist) = self.audio_lib.music.iter().find(|playlist| playlist.id == playlist_id) else {
-            return;
-        };
-        let Some(track) = playlist.tracks.get(index).cloned() else { return };
-        self.mixer.play_music(
-            &campaign.folder.join(&track.relative_path),
-            self.volumes.0 * self.volumes.1,
-        );
-        self.music_playing = Some(track.relative_path);
-        self.music_playlist = Some(playlist_id.to_string());
-        self.music_index = index;
-        self.publish_mixer();
-        self.save_audio_prefs();
-    }
-
-    fn advance_finished_music(&mut self) {
-        if self.music_playlist.is_none() || self.mixer.music_paused() || !self.mixer.music_finished() {
-            return;
-        }
-        let Some(playlist_id) = self.music_playlist.clone() else { return };
-        let len = self
-            .audio_lib
-            .music
-            .iter()
-            .find(|playlist| playlist.id == playlist_id)
-            .map(|playlist| playlist.tracks.len())
-            .unwrap_or(0);
-        if len == 0 {
-            return;
-        }
-        let next = self.music_index + 1;
-        if next < len {
-            self.play_playlist_track(&playlist_id, next);
-        } else if self.music_loop {
-            self.play_playlist_track(&playlist_id, 0);
-        } else {
-            self.mixer.stop_music();
-            self.music_playing = None;
-            self.music_playlist = None;
-            self.publish_mixer();
+        if update::running_packaged() {
+            self.start_update_check(true);
         }
     }
 
@@ -897,7 +782,9 @@ impl DmApp {
                     UpdateCheck::Available(offer) => {
                         let dismissed = update::dismissed_version();
                         self.status = update::check_message(&UpdateCheck::Available(offer.clone()));
-                        if self.update_from_button || dismissed.as_deref() != Some(offer.version.as_str()) {
+                        if self.update_from_button
+                            || dismissed.as_deref() != Some(offer.version.as_str())
+                        {
                             self.pending_update = Some(offer);
                             self.update_prompt = true;
                         }
@@ -934,7 +821,11 @@ impl DmApp {
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.label(format!("Tableside {} is available.", offer.version));
+                if offer.prerelease {
+                    ui.label(format!("Tableside {} is available as a test (beta) update.", offer.version));
+                } else {
+                    ui.label(format!("Tableside {} is available.", offer.version));
+                }
                 ui.label("Nothing downloads until you press Install.");
                 ui.horizontal(|ui| {
                     if ui.button("Install").clicked() {
@@ -956,6 +847,84 @@ impl DmApp {
             });
     }
 
+    fn draw_public_host(&mut self, ui: &mut egui::Ui) {
+        let id = egui::Id::unique("tableside-public-host");
+        let (mut draft, mut error, default_host) = ui
+            .ctx()
+            .data(|d| d.get_temp::<(String, Option<String>, String)>(id))
+            .unwrap_or_else(|| (self.host.public_host(), None, self.host.default_host()));
+        let mut save = None;
+        ui.horizontal_wrapped(|ui| {
+            let label = ui.label("Public host");
+            let input = ui
+                .add(
+                    egui::TextEdit::singleline(&mut draft)
+                        .desired_width(240.0)
+                        .hint_text(format!("Automatic ({default_host})")),
+                )
+                .labelled_by(label.id)
+                .on_hover_text(
+                    "Hostname or IP address that players use to reach this PC. Leave empty to use this PC's local network address.",
+                );
+            let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if ui.button("Save host").clicked() || enter {
+                save = Some(draft.clone());
+            }
+            if ui
+                .button("Use automatic")
+                .on_hover_text("Clear the saved public host")
+                .clicked()
+            {
+                save = Some(String::new());
+            }
+            ui.weak("Leave empty for the local network address.");
+        });
+        if let Some(value) = save {
+            let previous = self.host.status().table_link;
+            match self.host.set_public_host(&value) {
+                Ok(status) => {
+                    draft = self.host.public_host();
+                    error = None;
+                    let default = self.host.default_host();
+                    if let Some(link) = status.table_link {
+                        if previous.as_deref() == Some(self.status.as_str())
+                            || self.status.starts_with("https://")
+                        {
+                            self.status = link;
+                        }
+                    } else {
+                        self.status = "Public host saved.".into();
+                    }
+                    ui.ctx()
+                        .data_mut(|d| d.insert_temp(id, (draft, error, default)));
+                    return;
+                }
+                Err(message) => error = Some(message.to_string()),
+            }
+        }
+        if let Some(message) = &error {
+            ui.colored_label(Color32::LIGHT_RED, message);
+        }
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(id, (draft, error, default_host)));
+    }
+
+    fn sync_remote_map_moves(&mut self) {
+        let moves = self.host.take_remote_moves();
+        for (path, id, x, y) in moves {
+            if self.open_path.as_deref() == Some(path.as_str()) && !self.editing {
+                if let Some(token) = self
+                    .map_data
+                    .as_mut()
+                    .and_then(|m| m.tokens.iter_mut().find(|t| t.id == id))
+                {
+                    token.x = x;
+                    token.y = y;
+                }
+            }
+        }
+    }
+
     fn persist_combat(&mut self) {
         if let Some(campaign) = &self.campaign {
             let _ = save_combat(&campaign.folder, &campaign.combat);
@@ -964,39 +933,18 @@ impl DmApp {
             self.host.set_player_state(player.clone());
         }
     }
-
-    fn publish_mixer(&mut self) {
-        let mut files = HashMap::new();
-        let mut mixer = MixerSnapshot {
-            music_volume: self.volumes.1,
-            ambience_volume: self.volumes.2,
-            sfx_volume: self.volumes.3,
-            master_volume: self.volumes.0,
-            master_muted: false,
-            ..Default::default()
-        };
-        if let (Some(campaign), Some(path)) = (&self.campaign, &self.music_playing) {
-            let id = mixer_file_id("music", path);
-            files.insert(id.clone(), campaign.folder.join(path));
-            mixer.music = Some(tableside_host::mixer_track(&id, path));
-        }
-        if let (Some(campaign), Some(path)) = (&self.campaign, &self.ambience_playing) {
-            let id = mixer_file_id("ambience", path);
-            files.insert(id.clone(), campaign.folder.join(path));
-            mixer.ambience = Some(tableside_host::mixer_track(&id, path));
-        }
-        if let Some(campaign) = &self.campaign {
-            for (id, path) in &self.live_sfx {
-                files.insert(id.clone(), campaign.folder.join(path));
-                mixer.sfx.push(tableside_host::mixer_track(id, path));
-            }
-        }
-        self.host.set_mixer(mixer, files);
-    }
 }
 
 impl eframe::App for DmApp {
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.flush_window_state();
+        if !self.file_sync.allow_close {
+            self.save_before_leaving();
+        }
+        self.runtime.block_on(self.host.stop());
+    }
+
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         #[cfg(target_os = "linux")]
         while gtk::events_pending() {
             gtk::main_iteration_do(false);
@@ -1023,115 +971,109 @@ impl eframe::App for DmApp {
         if self.player.lock().video.is_none() {
             self.video.stop();
         }
-        if ctx.input(|i| i.modifiers.alt && i.key_pressed(egui::Key::S)) {
-            self.show_to_players();
-        }
-        if ctx.input(|i| i.modifiers.alt && i.key_pressed(egui::Key::X)) {
-            let mut player = self.player.lock();
-            player.clear_picture();
-            self.host.set_player_state(player.clone());
-        }
-        if ctx.input(|i| i.modifiers.alt && i.key_pressed(egui::Key::T)) {
-            if let Some(campaign) = self.campaign.as_mut() {
-                campaign.combat.next_turn();
-            }
-            self.persist_combat();
-        }
-        if ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::S)) && self.editing {
-            self.save_note();
-        }
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            if self.editing {
-                if let Some(path) = self.open_path.clone() {
-                    self.open_file(&path);
-                }
-            } else {
-                self.show_file_search = false;
-                self.file_query.clear();
-            }
-        }
-        if ctx.input(|i| (i.modifiers.command && i.key_pressed(egui::Key::F)) || i.key_pressed(egui::Key::Slash)) {
-            self.show_file_search = true;
-        }
-        if ctx.input(|i| i.modifiers.alt && i.key_pressed(egui::Key::ArrowLeft)) {
-            self.go_back();
-        }
-        self.advance_finished_music();
+        self.handle_console_shortcuts(ctx);
+        self.handle_dropped_files(ctx);
+        self.tick_audio(ctx);
+        self.handle_close_request(ctx);
+        self.sync_remote_map_moves();
+        self.tick_file_sync(ctx);
         self.poll_updates();
-        if let Some(until) = self.hourglass_until {
-            let remaining = (until - now_ms()).max(0);
-            let mut player = self.player.lock();
-            if let Some(glass) = player.hourglass.as_mut() {
-                glass.remaining_ms = remaining;
-                glass.running = remaining > 0;
-            }
-            drop(player);
-            self.host.set_player_state(self.player.lock().clone());
-        }
+        self.tick_display();
+        self.tick_window_state(ctx, frame);
+        self.sync_file_preview();
+        self.sync_quick_calendar(ctx);
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.sync_console(&ctx);
         if self.show_tv {
             let player = self.player.clone();
             let folder = self.campaign.as_ref().map(|c| c.folder.clone());
             let mut tv = egui::ViewportBuilder::default()
                 .with_title("Tableside — Players")
                 .with_inner_size([1280.0, 720.0]);
+            let fullscreen = self.display_ui.fullscreen.unwrap_or(self.monitors > 1);
             if self.monitors > 1 {
-                tv = tv.with_monitor(1).with_fullscreen(true);
+                let monitor = self
+                    .display_ui
+                    .monitor
+                    .filter(|m| *m < self.monitors)
+                    .unwrap_or(1);
+                tv = tv.with_monitor(monitor);
             }
+            tv = tv.with_fullscreen(fullscreen);
+            static TV_ICON: std::sync::OnceLock<Option<Arc<egui::IconData>>> =
+                std::sync::OnceLock::new();
+            if let Some(icon) = TV_ICON.get_or_init(|| {
+                eframe::icon_data::from_png_bytes(include_bytes!("../../../resources/icon.png"))
+                    .ok()
+                    .map(Arc::new)
+            }) {
+                tv = tv.with_icon(icon.clone());
+            }
+            let mut close = false;
+            let mut toggle_fullscreen = false;
             ctx.show_viewport_immediate(
                 egui::ViewportId::from_hash_of("tableside-tv"),
                 tv,
                 |ui, _class| {
-                    if ui.input(|i| i.viewport().close_requested()) {
-                        // handled after
-                    }
+                    close = ui.input(|i| i.viewport().close_requested());
+                    toggle_fullscreen = ui.input(|i| {
+                        i.key_pressed(egui::Key::F11)
+                            || (fullscreen && i.key_pressed(egui::Key::Escape))
+                    });
                     let state = player.lock().clone();
-                    draw_tv(ui, &state, folder.as_deref(), &mut self.tv_textures, &mut self.video);
+                    self.restore_tv_style(ui);
+                    draw_tv(
+                        ui,
+                        &state,
+                        folder.as_deref(),
+                        &mut self.tv_textures,
+                        &mut self.video,
+                    );
+                    if fullscreen {
+                        let idle = ui.input(|i| {
+                            let id = egui::Id::unique("tableside-tv-pointer");
+                            let now = i.time;
+                            let moved = i.pointer.delta() != Vec2::ZERO;
+                            ui.ctx().data_mut(|d| {
+                                if moved {
+                                    d.insert_temp(id, now);
+                                }
+                                let last = d.get_temp::<f64>(id).unwrap_or(now);
+                                now - last > 2.0
+                            })
+                        });
+                        if idle {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+                        }
+                    }
                 },
             );
+            if close {
+                self.show_tv = false;
+            }
+            if toggle_fullscreen {
+                self.display_ui.fullscreen = Some(!fullscreen);
+            }
         }
 
-        egui::Panel::top("header").show(ui, |ui| {
-            ui.horizontal(|ui| {
+        egui::Panel::top("header")
+            .frame(theme::panel(theme::panel_fill(), 10))
+            .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
                 if let Some(icon) = &self.header_icon {
                     ui.image((icon.id(), Vec2::splat(28.0)));
                 }
-                ui.heading(format!("{APP_NAME}  {APP_VERSION}"));
-                ui.label(self.campaign.as_ref().map(|c| c.name.as_str()).unwrap_or("No campaign"));
+                theme::heading(ui, APP_NAME, 23.0);
+                    ui.label(
+                        egui::RichText::new(format!("v{APP_VERSION}"))
+                            .small()
+                            .color(theme::muted()),
+                    );
                 ui.separator();
-                if ui.button("Sample").clicked() {
-                    self.open_sample();
-                }
-                if ui.button("Open campaign…").clicked() {
-                    if let Some(folder) = rfd::FileDialog::new().pick_folder() {
-                        self.open_folder(folder);
-                    }
-                }
-                ui.menu_button("New campaign", |ui| {
-                    ui.selectable_value(&mut self.new_system, SystemId::Dnd5e, SystemId::Dnd5e.label());
-                    ui.selectable_value(&mut self.new_system, SystemId::Pf2e, SystemId::Pf2e.label());
-                    ui.selectable_value(&mut self.new_system, SystemId::V5, SystemId::V5.label());
-                    if ui.button("Choose folder…").clicked() {
-                        ui.close();
-                        if let Some(folder) = rfd::FileDialog::new().pick_folder() {
-                            let name = folder
-                                .file_name()
-                                .and_then(|value| value.to_str())
-                                .unwrap_or("Campaign")
-                                .to_string();
-                            match create_campaign(&folder, &name, self.new_system, "classic") {
-                                Ok(()) => self.open_folder(folder),
-                                Err(error) => {
-                                    self.status = format!("Could not create that campaign: {error}")
-                                }
-                            }
-                        }
-                    }
-                });
                 if ui
                     .selectable_label(self.mode == TableMode::Table, "Table mode")
                     .clicked()
@@ -1146,7 +1088,116 @@ impl eframe::App for DmApp {
                 {
                     self.mode = TableMode::Vtt;
                 }
-                if self.mode == TableMode::Vtt {
+                ui.separator();
+                    let campaign_name = self
+                        .campaign
+                        .as_ref()
+                        .map(|c| c.name.clone())
+                    .unwrap_or_else(|| "No campaign".into());
+                ui.label(egui::RichText::new(campaign_name).family(theme::bold()));
+                self.draw_campaign_menu(ui);
+                    if ui
+                        .selectable_label(
+                            self.show_right && self.right == RightPanel::Settings,
+                            "Settings",
+                        )
+                    .on_hover_text("Help & settings (Ctrl+,)")
+                    .clicked()
+                {
+                    if self.show_right && self.right == RightPanel::Settings {
+                        self.show_right = false;
+                    } else {
+                        self.right = RightPanel::Settings;
+                        self.show_right = true;
+                    }
+                }
+                ui.separator();
+                for (panel, label) in [
+                    (RightPanel::Combat, "Combat"),
+                    (RightPanel::Music, "Music"),
+                    (RightPanel::Lookup, "Lookup"),
+                ] {
+                    let selected = self.show_right && self.right == panel;
+                    if ui.selectable_label(selected, label).clicked() {
+                        if selected {
+                            self.show_right = false;
+                        } else {
+                            self.right = panel;
+                            self.show_right = true;
+                        }
+                    }
+                }
+                self.draw_dm_tool_header(ui);
+                if ui.selectable_label(self.show_web, "Web sheet").clicked() {
+                    self.toggle_web_sheet();
+                }
+            });
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                if ui.selectable_label(self.show_left, "Files").clicked() {
+                    self.show_left = !self.show_left;
+                }
+                if ui.button("Show to players").clicked() {
+                    self.show_to_players();
+                }
+                if ui.button("Clear").clicked() {
+                    self.clear_display();
+                }
+                let mut open = None;
+                if let Some(campaign) = &self.campaign {
+                    ui.separator();
+                    for folder in ["Sessions", "Party", "NPCs", "Maps", "Bestiary", "Places"] {
+                        let prefix = format!("{folder}/");
+                            let files: Vec<&String> = campaign
+                                .files
+                                .iter()
+                                .filter(|f| {
+                                    f.starts_with(&prefix)
+                                        && (f.ends_with(".md") || f.ends_with(".markdown"))
+                                })
+                            .collect();
+                        if files.is_empty() {
+                            continue;
+                        }
+                        ui.menu_button(folder, |ui| {
+                                if folder == "Maps" && ui.button("New map…").clicked() {
+                                    ui.ctx().data_mut(|d| {
+                                        d.insert_temp(egui::Id::unique("create-new-map"), true)
+                                    });
+                                    ui.close();
+                                }
+                                egui::ScrollArea::vertical()
+                                    .max_height(400.0)
+                                    .show(ui, |ui| {
+                                for file in files {
+                                            if ui
+                                                .selectable_label(
+                                                    self.open_path.as_deref()
+                                                        == Some(file.as_str()),
+                                                    display_file_name(file),
+                                                )
+                                                .clicked()
+                                            {
+                                        open = Some(file.clone());
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        });
+                    }
+                }
+                if let Some(file) = open {
+                    self.open_file(&file);
+                }
+                    if ctx
+                        .data_mut(|d| d.remove_temp::<bool>(egui::Id::unique("create-new-map")))
+                        .unwrap_or(false)
+                    {
+                        self.open_new_map(None);
+                    }
+            });
+            if self.mode == TableMode::Vtt {
+                ui.horizontal(|ui| {
                     if ui.button("Share table").clicked() {
                         match self.runtime.block_on(self.host.share(share_port())) {
                             Ok(status) => {
@@ -1160,34 +1211,7 @@ impl eframe::App for DmApp {
                     if ui.button("End share").clicked() {
                         self.host.end_share();
                     }
-                }
-                if ui.button("Show to players").clicked() {
-                    self.show_to_players();
-                }
-                if ui.button("Clear").clicked() {
-                    let mut player = self.player.lock();
-                    player.clear_picture();
-                    self.shown_map = None;
-                    self.hourglass_until = None;
-                    self.host.set_player_state(player.clone());
-                }
-                if ui.button("Combat").clicked() {
-                    self.right = RightPanel::Combat;
-                }
-                if ui.button("Music").clicked() {
-                    self.right = RightPanel::Music;
-                }
-                if ui.button("Lookup").clicked() {
-                    self.right = RightPanel::Lookup;
-                }
-                if ui.button("Check for updates").clicked() {
-                    self.start_update_check(true);
-                }
-                if ui.button("Web sheet").clicked() {
-                    self.show_web = !self.show_web;
-                }
-            });
-            if self.mode == TableMode::Vtt {
+                });
                 let status = self.host.status();
                 ui.label(status.host_detail);
                 if let Some(link) = status.table_link {
@@ -1198,38 +1222,76 @@ impl eframe::App for DmApp {
                             ui.ctx().copy_text(link);
                         }
                     });
+                    if ui
+                        .button("Rotate table link")
+                        .on_hover_text(
+                            "Old links stop working. Usernames and passwords still work on the new link.",
+                        )
+                        .clicked()
+                    {
+                        self.host.rotate_link();
+                        self.status = "Table link rotated.".into();
+                    }
                 }
-                ui.label(status.setup_note);
+                self.draw_public_host(ui);
+                ui.label(self.host.status().setup_note);
             }
-            ui.label(&self.status);
+            if !self.status.is_empty()
+                    && !matches!(
+                        self.status.as_str(),
+                        "Campaign open." | "Opened the last campaign from this PC."
+                    )
+            {
+                    ui.label(
+                        egui::RichText::new(&self.status)
+                            .small()
+                            .color(theme::muted()),
+                    );
+            }
         });
+        self.draw_quick_links(ui);
         self.draw_update_prompt(&ctx);
+        self.draw_console_dialogs(&ctx);
+        self.draw_close_failure(&ctx);
+        self.draw_new_map(&ctx);
+        self.draw_dice_log(&ctx);
 
+if self.show_left {
         egui::Panel::left("files")
             .resizable(true)
-            .default_size(280.0)
+            .default_size(264.0)
+            .frame(theme::panel(theme::panel_fill(), 12))
             .show(ui, |ui| {
-                ui.heading("Players see");
+                self.draw_digital_rain(ui);
+                if self.console.prefs["showPlayerPreview"].as_bool().unwrap_or(true) {
+                    ui.horizontal(|ui| {
+                        theme::heading(ui, "Players see", 18.0);
+                        if ui.small_button("Hide").on_hover_text("Hide player preview").clicked() {
+                            self.set_pref("showPlayerPreview", serde_json::json!(false));
+                        }
+                        if ui.small_button("Clear").on_hover_text("Clear the player screen").clicked() {
+                            self.clear_display();
+                        }
+                    });
+                let width = ui.available_width();
                 let (preview, _) = ui.allocate_exact_size(
-                    Vec2::new(ui.available_width(), 140.0),
+                    Vec2::new(width, width * 9.0 / 16.0),
                     Sense::hover(),
                 );
                 let state = self.player.lock().clone();
                 let folder = self.campaign.as_ref().map(|c| c.folder.clone());
-                let painter = ui.painter().with_clip_rect(preview);
-                painter.rect_filled(preview, 4.0, Color32::BLACK);
-                if let (Some(folder), Some(src)) = (folder.as_deref(), state.image_src.as_deref()) {
-                    if let Some(rel) = tableside_core::paths::parse_tabledm_file(src) {
-                        if let Some(tex) = self.textures.get(ui.ctx(), &folder.join(rel)) {
-                            painter.image(
-                                tex.id(),
-                                preview.shrink(4.0),
-                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                Color32::WHITE,
-                            );
-                        }
-                    }
-                }
+                ui.painter()
+                    .with_clip_rect(preview.intersect(ui.clip_rect()))
+                    .rect_filled(preview, 0.0, Color32::BLACK);
+                crate::tv::draw_preview(
+                    ui,
+                    preview,
+                    &state,
+                    folder.as_deref(),
+                    &mut self.textures,
+                    &mut self.video,
+                    self.console.classic_style.clone(),
+                );
                 let caption = if let Some(legend) = &state.legend {
                     legend.title.clone()
                 } else if let Some(crawl) = &state.crawl {
@@ -1248,127 +1310,241 @@ impl eframe::App for DmApp {
                     "Hourglass".into()
                 } else if let Some(dice) = &state.dice {
                     format!("{} = {}", dice.expr, dice.total)
+                } else if let Some(handout) = &state.handout {
+                    handout.title.clone()
                 } else if !state.image_title.is_empty() {
                     state.image_title.clone()
                 } else {
                     state.campaign_title.clone()
                 };
-                painter.text(
-                    preview.center(),
-                    egui::Align2::CENTER_CENTER,
-                    caption,
-                    egui::FontId::proportional(16.0),
-                    GOLD,
-                );
-                if ui.button(if self.show_tv { "Hide player TV" } else { "Show player TV" }).clicked() {
-                    self.show_tv = !self.show_tv;
-                }
-                ui.separator();
-                ui.horizontal(|ui| {
-                    ui.heading("Files");
-                    if ui.button("Find").clicked() {
-                        self.show_file_search = !self.show_file_search;
-                    }
-                    if ui.button("Back").clicked() {
-                        self.go_back();
-                    }
-                });
-                if self.show_file_search {
-                    ui.text_edit_singleline(&mut self.file_query);
-                    let query = self.file_query.to_lowercase();
-                    if let Some(campaign) = self.campaign.clone() {
-                        for path in campaign.files.iter().filter(|path| path.to_lowercase().contains(&query)) {
-                            if ui.selectable_label(self.open_path.as_deref() == Some(path.as_str()), path).clicked() {
-                                self.open_file(path);
-                            }
-                        }
-                    }
-                }
-                egui::ScrollArea::vertical().id_salt("tree").show(ui, |ui| {
-                    if let Some(campaign) = self.campaign.clone() {
-                        for node in &campaign.tree {
-                            self.draw_node(ui, node, 0);
-                        }
-                    }
-                });
-                ui.separator();
-                ui.heading("Dice");
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(&caption).small().color(theme::muted()),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(&caption);
                 ui.horizontal_wrapped(|ui| {
-                    for expr in ["1d4", "1d6", "1d8", "1d10", "1d12", "1d20", "1d100"] {
-                        if ui.button(expr).clicked() {
-                            self.roll(expr, true);
+                    if ui
+                        .button(if self.show_tv {
+                            "Hide player TV"
+                        } else {
+                            "Show player TV"
+                        })
+                        .clicked()
+                    {
+                        self.show_tv = !self.show_tv;
+                    }
+                    if self.show_tv {
+                        let fullscreen =
+                            self.display_ui.fullscreen.unwrap_or(self.monitors > 1);
+                        if ui
+                            .button(if fullscreen { "Windowed" } else { "Fullscreen" })
+                            .clicked()
+                        {
+                            self.display_ui.fullscreen = Some(!fullscreen);
                         }
                     }
-                });
-                ui.horizontal(|ui| {
-                    ui.text_edit_singleline(&mut self.dice_expr);
-                    if ui.button("Roll").clicked() {
-                        let expr = self.dice_expr.clone();
-                        self.roll(&expr, true);
+                    if self.monitors > 1 {
+                        ui.menu_button("Display", |ui| {
+                            for monitor in 0..self.monitors {
+                                let selected = self.display_ui.monitor.unwrap_or(1) == monitor;
+                                if ui
+                                    .selectable_label(
+                                        selected,
+                                        self.display_ui.windows.monitor_description(monitor),
+                                    )
+                                    .clicked()
+                                {
+                                    self.choose_monitor(monitor, ui.ctx());
+                                    self.show_tv = true;
+                                    ui.close();
+                                }
+                            }
+                        });
                     }
                 });
-                for line in self.dice_log.iter().take(5) {
-                    ui.label(line);
+                } else {
+                    ui.horizontal(|ui| {
+                        if ui.small_button("Show player preview").clicked() {
+                            self.set_pref("showPlayerPreview", serde_json::json!(true));
+                        }
+                        if ui.small_button(if self.show_tv { "Hide player TV" } else { "Show player TV" }).clicked() {
+                            self.show_tv = !self.show_tv;
+                        }
+                    });
                 }
+                ui.separator();
+                self.draw_files_header(ui);
+                let dice_height = self.dice_panel_height();
+                let tree_height = (ui.available_height() - dice_height).max(80.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("tree")
+                    .max_height(tree_height)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                    self.draw_file_tree(ui);
+                });
+                ui.separator();
+                    self.draw_dice_tray(ui);
             });
+}
 
+if self.show_right {
         egui::Panel::right("rail")
             .resizable(true)
             .default_size(320.0)
+            .frame(theme::panel(theme::panel_fill(), 12))
             .show(ui, |ui| match self.right {
                 RightPanel::Combat => self.draw_combat(ui),
                 RightPanel::Music => self.draw_music(ui),
                 RightPanel::Lookup => self.draw_lookup(ui),
+                RightPanel::Settings => self.draw_settings(ui),
+                RightPanel::Tool(tool) => {
+                    // Keep the resizable rail at the width chosen by the user.
+                    let rect = ui.max_rect();
+                    let mut child = ui.new_child(
+                        egui::UiBuilder::new()
+                            .id_salt("dm-tool-content")
+                            .max_rect(rect)
+                            .layout(egui::Layout::top_down(egui::Align::Min)),
+                    );
+                    child.set_clip_rect(ui.clip_rect().intersect(rect));
+                    self.draw_dm_tool(&mut child, tool);
+                    ui.advance_cursor_after_rect(rect);
+                }
             });
+}
 
-        egui::CentralPanel::default().show(ui, |ui| {
-            if self.show_web {
-                ui.horizontal(|ui| {
-                    ui.label("DM web sheet");
-                    if ui.button("Beyond").clicked() {
-                        self.web.go(tableside_core::beyond::BEYOND_HOME);
-                    }
-                    if let Some(error) = &self.web.error {
-                        ui.colored_label(Color32::LIGHT_RED, error);
-                    }
-                });
-                self.web.ensure(frame, false);
-                let rect = ui.available_rect_before_wrap();
-                ui.add(egui::EmbeddedView::new(egui::Id::new("dm-web")).above().size(rect.size()));
-                self.web.place(Some(rect), ctx.pixels_per_point());
-                return;
-            } else {
-                self.web.place(None, 1.0);
-            }
+        egui::CentralPanel::default()
+            .frame(theme::panel(theme::bg(), 18))
+            .show(ui, |ui| {
+                self.draw_digital_rain(ui);
+                if !self.show_web {
+                    self.web.place(None, 1.0);
+                }
             let Some(path) = self.open_path.clone() else {
-                ui.centered_and_justified(|ui| {
-                    ui.label("Open a note from the file tree.");
-                });
+                self.web.place(None, 1.0);
+                self.draw_start_screen(ui);
                 return;
             };
-            ui.horizontal(|ui| {
-                ui.heading(&path);
+            ui.horizontal_wrapped(|ui| {
+                theme::heading(ui, display_file_name(&path), 18.0).on_hover_text(&path);
                 if self.editing {
                     if ui.button("Save").clicked() {
                         self.save_note();
                     }
                     if ui.button("Cancel").clicked() {
-                        self.open_file(&path);
+                        if self.note_dirty || self.map_editor.dirty {
+                            self.console_request_discard();
+                        } else {
+                            self.discard_and_reopen(&path);
+                        }
                     }
-                } else if ui.button("Edit").clicked() {
+                } else if is_note_ext(
+                    &Path::new(&path)
+                        .extension()
+                        .map(|e| format!(".{}", e.to_string_lossy()))
+                        .unwrap_or_default(),
+                ) && ui.button("Edit").clicked() {
+                    self.editor = note_editor::EditorState::default();
                     self.editing = true;
+                    self.show_web = false;
                 }
-                if extract_crawl(&self.note_text).is_some() && ui.button("Play crawl").clicked() {
-                    self.play_crawl();
+                let crawls = tableside_core::crawl::extract_crawls(&self.note_text);
+                if self.console_theme() == "scifi" {
+                    if crawls.len() == 1 {
+                        if ui.button("Play crawl").clicked() {
+                            self.play_crawl();
+                        }
+                    } else if crawls.len() > 1 {
+                        ui.menu_button("Play crawl", |ui| {
+                            for (index, (crawl, _)) in crawls.iter().enumerate() {
+                                let label = if crawl.title.is_empty() {
+                                    format!("Crawl {}", index + 1)
+                                } else {
+                                    crawl.title.clone()
+                                };
+                                if ui.push_id(("play-crawl", index), |ui| ui.button(label)).inner.clicked() {
+                                    self.play_crawl_at(index);
+                                    ui.close();
+                                }
+                            }
+                        });
+                    }
                 }
                 let scenes = extract_scenes(&self.note_text);
+                let legend_ok = tableside_core::settings::legend_play_enabled(&self.console_theme());
                 for kind in ["legend", "gallery", "video", "phone", "hyperspace"] {
-                    if scenes.iter().any(|scene| scene.kind == kind)
-                        && ui.button(format!("Show {kind}")).clicked()
-                    {
-                        self.play_scene(kind);
+                    let matching: Vec<_> = scenes
+                        .iter()
+                        .filter(|scene| scene.kind == kind)
+                        .cloned()
+                        .collect();
+                    if matching.is_empty() {
+                        continue;
+                    }
+                    let playable: Vec<_> = matching
+                        .iter()
+                        .filter(|scene| {
+                            (kind != "legend" || legend_ok)
+                                && tableside_core::scenes::scene_can_play(scene)
+                        })
+                        .cloned()
+                        .collect();
+                    let hint = if kind == "legend" && !legend_ok {
+                        "Classic, Light, or Vampire look required"
+                    } else if playable.is_empty() {
+                        match kind {
+                            "gallery" => "Add at least one image",
+                            "video" => "Pick a video file",
+                            "phone" => "Pick an NPC",
+                            _ => "",
+                        }
+                    } else {
+                        ""
+                    };
+                    if matching.len() == 1 {
+                        let enabled = !playable.is_empty();
+                        let response = ui.add_enabled(enabled, egui::Button::new(format!("Show {kind}")));
+                        if !hint.is_empty() {
+                            response.clone().on_hover_text(hint);
+                        }
+                        if response.clicked() {
+                            self.play_scene(kind);
+                        }
+                    } else {
+                        ui.add_enabled_ui(!playable.is_empty(), |ui| {
+                            ui.menu_button(format!("Show {kind}"), |ui| {
+                                for (index, scene) in matching.clone().into_iter().enumerate() {
+                                    let can = (kind != "legend" || legend_ok)
+                                        && tableside_core::scenes::scene_can_play(&scene);
+                                    let label = if scene.title.is_empty() {
+                                        format!("{} {}", kind, index + 1)
+                                    } else {
+                                        scene.title.clone()
+                                    };
+                                    if ui.add_enabled(can, egui::Button::new(label)).clicked() {
+                                        if let (Some(campaign), Some(path)) =
+                                            (self.campaign.clone(), self.open_path.clone())
+                                        {
+                                            self.play_scene_block(&campaign, &path, scene);
+                                        }
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        });
                     }
                 }
+                self.draw_heading_toggle(ui, &path);
+                if let Some(current) = self.open_path.clone() {
+                    self.draw_web_sheet_controls(ui, &current);
+                }
+                if let Some(current) = self.open_path.clone() {
+                    self.draw_stock_art_menu(ui, &current);
+                }
+                self.draw_display_controls(ui);
                 if self.player.lock().gallery.is_some() {
                     if ui.button("Prev slide").clicked() {
                         self.advance_gallery(-1);
@@ -1377,60 +1553,151 @@ impl eframe::App for DmApp {
                         self.advance_gallery(1);
                     }
                 }
-                if ui.button("Hourglass 1 min").clicked() {
-                    self.start_hourglass(60_000);
-                }
-                if ui.button("Hourglass 5 min").clicked() {
-                    self.start_hourglass(300_000);
-                }
-                if self.player.lock().hourglass.is_some() && ui.button("Stop hourglass").clicked() {
-                    self.hourglass_until = None;
-                    self.player.lock().hourglass = None;
-                    self.host.set_player_state(self.player.lock().clone());
-                }
-                if ui.button("Box of Doom").clicked() {
-                    self.roll_box_of_doom();
-                }
+                ui.menu_button("Table effects", |ui| {
+                    if ui.button("Hourglass 1 min").clicked() {
+                        self.start_hourglass(60_000);
+                        ui.close();
+                    }
+                    if ui.button("Hourglass 5 min").clicked() {
+                        self.start_hourglass(300_000);
+                        ui.close();
+                    }
+                        if self.player.lock().hourglass.is_some()
+                            && ui.button("Stop hourglass").clicked()
+                        {
+                        self.hourglass_until = None;
+                        self.player.lock().hourglass = None;
+                        self.host.set_player_state(self.player.lock().clone());
+                        ui.close();
+                    }
+                    if ui.button("Box of Doom").clicked() {
+                        self.open_box_of_doom(ui.ctx());
+                        ui.close();
+                    }
+                });
             });
+            ui.separator();
+            if self.show_web {
+                ui.horizontal(|ui| {
+                    ui.label("DM web sheet");
+                    self.draw_web_sheet_toolbar(ui);
+                    if ui.button("Beyond").clicked() {
+                        self.web.go(tableside_core::beyond::BEYOND_HOME);
+                    }
+                    if let Some(error) = &self.web.error {
+                        ui.colored_label(Color32::LIGHT_RED, error);
+                    }
+                });
+                if !self.show_web {
+                    self.web.place(None, 1.0);
+                    ctx.request_repaint();
+                    return;
+                }
+                self.web.ensure(frame, false);
+                let rect = ui.available_rect_before_wrap();
+                    ui.add(
+                        egui::EmbeddedView::new(egui::Id::new("dm-web"))
+                            .above()
+                            .size(rect.size()),
+                    );
+                self.web.place(Some(rect), ctx.pixels_per_point());
+                return;
+            }
+            // Saving may have renamed the note to match its title.
+            let path = self.open_path.clone().unwrap_or(path);
+            self.draw_heading_list(ui, &path);
+            self.draw_note_conflict(ui);
+            if self.open_path.is_none() {
+                return;
+            }
+            if file_preview::supports(&path) {
+                self.draw_file_preview(ui, &path);
+                return;
+            }
+            if self.draw_legacy_character(ui, &path) {
+                return;
+            }
+            if !is_note_ext(
+                &Path::new(&path)
+                    .extension()
+                    .map(|e| format!(".{}", e.to_string_lossy()))
+                    .unwrap_or_default(),
+            ) && self.selected_image.is_none()
+            {
+                ui.label(
+                    egui::RichText::new("No preview for this file type.").color(theme::muted()),
+                );
+                return;
+            }
             if self.map_data.is_some() && !self.editing {
                 self.draw_map_editor(ui);
                 return;
             }
             if let Some(image) = self.selected_image.clone() {
-                if let Some(campaign) = &self.campaign {
-                    if let Some(tex) = self.textures.get(ui.ctx(), &campaign.folder.join(&image)) {
-                        ui.image((tex.id(), tex.size_vec2().min(ui.available_size())));
-                    }
-                }
-                return;
-            }
-            if self.editing {
-                let response = ui.add(
-                    egui::TextEdit::multiline(&mut self.note_text)
-                        .desired_width(f32::INFINITY)
-                        .desired_rows(30)
-                        .font(egui::TextStyle::Monospace),
+                let image_file = is_image_ext(
+                    &Path::new(&path)
+                        .extension()
+                        .map(|e| format!(".{}", e.to_string_lossy()))
+                        .unwrap_or_default(),
                 );
+                if image_file {
+                        if ui.button("Create map from image").clicked() {
+                            self.open_new_map(Some(image.clone()));
+                        }
+                    if let Some(campaign) = &self.campaign {
+                            if let Some(tex) =
+                                self.textures.get(ui.ctx(), &campaign.folder.join(&image))
+                            {
+                            let size = tex.resolution_vec2();
+                            let available = ui.available_size();
+                                let scale =
+                                    (available.x / size.x).min(available.y / size.y).min(1.0);
+                            ui.image((tex.id(), size * scale));
+                        }
+                    }
+                    return;
+                }
+                ui.horizontal_wrapped(|ui| {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "Selected image: {}",
+                                display_file_name(&image)
+                            ))
+                            .color(theme::muted()),
+                        );
+                    if ui.button("Show to players").clicked() {
+                        self.show_to_players();
+                    }
+                    if ui.button("Deselect").clicked() {
+                        self.selected_image = None;
+                    }
+                });
+            }
+            if self.editing && self.map_data.is_none() {
+                self.draw_note_editor(ui);
+                self.editor.popup_open = ui.ctx().any_popup_open();
+            } else if self.editing {
+                note_spelling::configure(ui.ctx(), &self.data_dir);
+                let response =
+                    note_spelling::show(ui, &mut self.note_text, "map-source", 30, None).response;
                 if response.changed() {
                     self.note_dirty = true;
                 }
             } else {
                 let mut follow = None;
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    follow = draw_markdown(
-                        ui,
-                        &self.note_text,
-                        self.campaign.as_ref(),
-                        &path,
-                        &mut self.textures,
-                        &mut self.selected_image,
-                    );
+                    egui::ScrollArea::vertical()
+                        .id_salt(("reading", &path))
+                        .show(ui, |ui| {
+                    follow = self.draw_readable_note(ui, &path);
                 });
                 if let Some(target) = follow {
                     self.open_file(&target);
                 }
             }
         });
+
+        self.apply_note_combat_actions(&ctx);
+        self.apply_note_portrait_actions(&ctx);
 
         if self.mode == TableMode::Vtt {
             egui::Window::new("Seats")
@@ -1439,8 +1706,25 @@ impl eframe::App for DmApp {
                     let status = self.host.status();
                     for seat in status.seats {
                         ui.horizontal(|ui| {
-                            ui.label(format!("{} · {} · {}", seat.username, seat.character_name, seat.token_label));
-                            if ui.small_button("Kick").clicked() {
+                            let seat_status = match seat.status {
+                                tableside_core::vtt::VttSeatStatus::SignedIn => "Signed in",
+                                tableside_core::vtt::VttSeatStatus::Kicked => "Kicked",
+                                tableside_core::vtt::VttSeatStatus::Reset => "Password reset",
+                                tableside_core::vtt::VttSeatStatus::Created => "Account created",
+                            };
+                            ui.label(format!(
+                                "{} · {} · {} · {}",
+                                seat.username, seat.character_name, seat_status, seat.token_label
+                            ));
+                            if ui
+                                .add_enabled(
+                                    status.sharing
+                                        && seat.status
+                                            != tableside_core::vtt::VttSeatStatus::Kicked,
+                                    egui::Button::new("Kick").small(),
+                                )
+                                .clicked()
+                            {
                                 self.host.kick(&seat.id);
                             }
                             if ui.small_button("Reset").clicked() {
@@ -1450,15 +1734,24 @@ impl eframe::App for DmApp {
                                 self.host.remove_seat(&seat.id);
                             }
                         });
-                        if let Some(map) = &self.map_data {
-                            ui.horizontal(|ui| {
-                                for token in &map.tokens {
-                                    if ui.small_button(format!("Assign {}", token.label)).clicked() {
-                                        self.host.assign_token(&seat.id, Some(token.id.clone()));
-                                    }
+                        let tokens = self.host.assignable_tokens();
+                        ui.horizontal_wrapped(|ui| {
+                            for token in &tokens {
+                                let assigned =
+                                    seat.assigned_token_id.as_deref() == Some(token.id.as_str());
+                                if ui
+                                    .selectable_label(assigned, format!("Assign {}", token.label))
+                                    .clicked()
+                                {
+                                    self.host.assign_token(&seat.id, Some(token.id.clone()));
                                 }
-                            });
-                        }
+                            }
+                            if seat.assigned_token_id.is_some()
+                                && ui.small_button("Unassign").clicked()
+                            {
+                                self.host.assign_token(&seat.id, None);
+                            }
+                        });
                     }
                 });
         }
@@ -1466,431 +1759,36 @@ impl eframe::App for DmApp {
 }
 
 impl DmApp {
-    fn draw_node(&mut self, ui: &mut egui::Ui, node: &CampaignTreeNode, depth: usize) {
-        if node.kind == "dir" {
-            egui::CollapsingHeader::new(&node.name)
-                .id_salt(&node.relative_path)
-                .default_open(depth == 0 && node.name.eq_ignore_ascii_case("Start Here"))
-                .show(ui, |ui| {
-                    if let Some(children) = &node.children {
-                        for child in children {
-                            self.draw_node(ui, child, depth + 1);
-                        }
-                    }
-                });
-        } else if ui
-            .selectable_label(self.open_path.as_deref() == Some(node.relative_path.as_str()), &node.name)
-            .clicked()
-        {
-            self.open_file(&node.relative_path);
-        }
-    }
-
-    fn draw_map_editor(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.map_tool, MapTool::Pan, "Pan");
-            ui.selectable_value(&mut self.map_tool, MapTool::FogCover, "Fog");
-            ui.selectable_value(&mut self.map_tool, MapTool::FogClear, "Clear fog");
-            ui.selectable_value(&mut self.map_tool, MapTool::Token, "Token");
-            if ui.button("Save map").clicked() {
-                self.save_note();
-            }
-        });
-        let Some(campaign) = self.campaign.clone() else { return };
-        let Some(path) = self.open_path.clone() else { return };
-        let Some(map) = self.map_data.clone() else { return };
-        let Some(image) = resolve_map_image(&campaign, &path, &map.image) else {
-            ui.label("Map image is missing.");
-            return;
-        };
-        let Some(tex) = self.textures.get(ui.ctx(), &campaign.folder.join(&image)) else {
-            ui.label("Could not load the map image.");
-            return;
-        };
-        let available = ui.available_size();
-        let (rect, response) = ui.allocate_exact_size(available, Sense::click_and_drag());
-        let fitted = fit(rect, tex.size_vec2());
-        ui.painter().image(
-            tex.id(),
-            fitted,
-            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            Color32::WHITE,
-        );
-        if matches!(self.map_tool, MapTool::FogCover | MapTool::FogClear)
-            && (response.dragged() || response.clicked())
-        {
-            if let Some(pos) = response.interact_pointer_pos() {
-                if fitted.contains(pos) {
-                    let x = (pos.x - fitted.min.x) / fitted.width();
-                    let y = (pos.y - fitted.min.y) / fitted.height();
-                    if self.fog_cells.is_empty() {
-                        self.fog_cells = decode_fog("", DEFAULT_FOG_SIZE);
-                    }
-                    let value = if self.map_tool == MapTool::FogCover { 1 } else { 0 };
-                    paint_fog_disk(&mut self.fog_cells, x, y, 0.04, value);
-                    self.note_dirty = true;
-                    self.publish_shown_map();
-                }
-            }
-        }
-        let size = if self.fog_cells.is_empty() {
-            map.fog_size
-        } else {
-            tableside_core::fog::fog_size_of(&self.fog_cells)
-        };
-        let cells = if self.fog_cells.is_empty() {
-            decode_fog(&map.fog, size)
-        } else {
-            self.fog_cells.clone()
-        };
-        let cw = fitted.width() / size as f32;
-        let ch = fitted.height() / size as f32;
-        for y in 0..size {
-            for x in 0..size {
-                if cells.get((y * size + x) as usize).copied().unwrap_or(0) != 0 {
-                    let cell = Rect::from_min_size(
-                        Pos2::new(fitted.min.x + x as f32 * cw, fitted.min.y + y as f32 * ch),
-                        Vec2::new(cw + 0.4, ch + 0.4),
-                    );
-                    ui.painter()
-                        .rect_filled(cell, 0.0, Color32::from_black_alpha(160));
-                }
-            }
-        }
-        for pin in &map.pins {
-            let center = Pos2::new(
-                fitted.min.x + pin.x * fitted.width(),
-                fitted.min.y + pin.y * fitted.height(),
-            );
-            ui.painter().circle_filled(center, 8.0, GOLD);
-            ui.painter().text(
-                center + Vec2::new(10.0, 0.0),
-                egui::Align2::LEFT_CENTER,
-                &pin.label,
-                egui::FontId::proportional(14.0),
-                GOLD,
-            );
-        }
-        let mut tokens = map.tokens.clone();
-        for token in &mut tokens {
-            let center = Pos2::new(
-                fitted.min.x + token.x * fitted.width(),
-                fitted.min.y + token.y * fitted.height(),
-            );
-            let color = match token.kind {
-                tableside_core::map::TokenKind::Pc => Color32::from_rgb(0x4C, 0x8B, 0xF5),
-                tableside_core::map::TokenKind::Monster => Color32::from_rgb(0xC4, 0x4B, 0x3A),
-                tableside_core::map::TokenKind::Npc => Color32::from_rgb(0xC9, 0xA2, 0x27),
-            };
-            ui.painter().circle_filled(center, 16.0, color);
-            ui.painter()
-                .circle_stroke(center, 16.0, egui::Stroke::new(2.0, Color32::WHITE));
-            ui.painter().text(
-                center,
-                egui::Align2::CENTER_CENTER,
-                token.label.chars().next().unwrap_or('?'),
-                egui::FontId::proportional(14.0),
-                Color32::WHITE,
-            );
-            ui.painter().text(
-                center + Vec2::new(0.0, 18.0),
-                egui::Align2::CENTER_TOP,
-                &token.label,
-                egui::FontId::proportional(12.0),
-                Color32::WHITE,
-            );
-            if self.map_tool == MapTool::Token && response.dragged() {
-                if let Some(pos) = response.interact_pointer_pos() {
-                    if (pos - center).length() < 18.0 && fitted.contains(pos) {
-                        token.x = ((pos.x - fitted.min.x) / fitted.width()).clamp(0.0, 1.0);
-                        token.y = ((pos.y - fitted.min.y) / fitted.height()).clamp(0.0, 1.0);
-                    }
-                }
-            }
-        }
-        let moved = self
-            .map_data
-            .as_ref()
-            .map(|data| data.tokens != tokens)
-            .unwrap_or(false);
-        if let Some(data) = self.map_data.as_mut() {
-            data.tokens = tokens;
-        }
-        if moved || self.note_dirty {
-            self.publish_shown_map();
-        }
-        ui.horizontal_wrapped(|ui| {
-            for character in campaign.party.iter().chain(campaign.npcs.iter()).chain(campaign.bestiary.iter()) {
-                if ui.button(format!("Add {}", character.name)).clicked() {
-                    if let Some(data) = self.map_data.as_mut() {
-                        data.tokens.push(tableside_core::map::MapToken {
-                            id: format!("tok-{}", data.tokens.len() + 1),
-                            kind: match character.kind {
-                                CombatantKind::Pc => tableside_core::map::TokenKind::Pc,
-                                CombatantKind::Npc => tableside_core::map::TokenKind::Npc,
-                                CombatantKind::Monster => tableside_core::map::TokenKind::Monster,
-                            },
-                            source: character.relative_path.clone(),
-                            x: 0.5,
-                            y: 0.5,
-                            space: tableside_core::map::CreatureSpace::Medium,
-                            label: character.name.clone(),
-                            image: String::new(),
-                            combatant_id: None,
-                        });
-                    }
-                }
-            }
-        });
-    }
-
-    fn draw_combat(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Combat");
-        let mut start = false;
-        let mut next = false;
-        let mut prev = false;
-        let mut end = false;
-        let mut add_party = false;
-        let mut show = false;
-        let mut dirty = false;
-        ui.horizontal(|ui| {
-            if ui.button("Add all players").clicked() {
-                add_party = true;
-            }
-            if ui.button("Start combat").clicked() {
-                start = true;
-            }
-            if ui.button("Roll NPCs").clicked() {
-                if let Some(campaign) = self.campaign.as_mut() {
-                    for row in &mut campaign.combat.combatants {
-                        if row.kind != CombatantKind::Pc {
-                            row.initiative = roll_expr("1d20").total;
-                        }
-                    }
-                    campaign.combat.sort();
-                }
-                self.persist_combat();
-            }
-        });
-        ui.horizontal(|ui| {
-            if ui.button("Previous turn").clicked() {
-                prev = true;
-            }
-            if ui.button("Next turn").clicked() {
-                next = true;
-            }
-            if ui.button("End combat").clicked() {
-                end = true;
-            }
-        });
-        if ui.button("Show to players").clicked() {
-            show = true;
-        }
-        if let Some(campaign) = self.campaign.as_mut() {
-            if add_party {
-                for pc in campaign.party.clone() {
-                    if campaign.combat.combatants.iter().any(|c| c.name == pc.name) {
-                        continue;
-                    }
-                    campaign.combat.combatants.push(Combatant {
-                        id: pc.id.clone(),
-                        name: pc.name.clone(),
-                        kind: CombatantKind::Pc,
-                        initiative: 10,
-                        hp: pc.hp,
-                        max_hp: pc.max_hp,
-                        ac: pc.ac,
-                        willpower: None,
-                        max_willpower: None,
-                        hunger: None,
-                        notes: None,
-                        source_id: Some(pc.relative_path),
-                        conditions: Vec::new(),
-                    });
-                }
-            }
-            if start {
-                for row in &mut campaign.combat.combatants {
-                    if row.kind != CombatantKind::Pc && row.initiative == 0 {
-                        row.initiative = roll_expr("1d20").total;
-                    }
-                }
-                campaign.combat.start();
-                campaign.combat.show_order_to_players = true;
-            }
-            if next {
-                campaign.combat.next_turn();
-            }
-            if prev {
-                campaign.combat.previous_turn();
-            }
-            if end {
-                campaign.combat = Default::default();
-            }
-            if show {
-                campaign.combat.show_order_to_players = !campaign.combat.show_order_to_players;
-            }
-            dirty = add_party || start || next || prev || end || show;
-            ui.label(format!("Round {}", campaign.combat.round));
-            let ids: Vec<String> = campaign.combat.combatants.iter().map(|c| c.id.clone()).collect();
-            for id in ids {
-                if let Some(row) = campaign.combat.combatants.iter_mut().find(|c| c.id == id) {
-                    ui.horizontal(|ui| {
-                        ui.label(&row.name);
-                        dirty |= ui
-                            .add(egui::DragValue::new(&mut row.initiative).prefix("Init "))
-                            .changed();
-                        dirty |= ui.add(egui::DragValue::new(&mut row.hp).prefix("HP ")).changed();
-                        ui.label(format!("/ {}", row.max_hp));
-                    });
-                }
-            }
-        }
-        if dirty {
-            self.persist_combat();
-        }
-    }
-
-    fn draw_music(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Music");
-        let before = self.volumes;
-        ui.add(egui::Slider::new(&mut self.volumes.0, 0.0..=1.0).text("Master"));
-        ui.add(egui::Slider::new(&mut self.volumes.1, 0.0..=1.0).text("Music"));
-        ui.add(egui::Slider::new(&mut self.volumes.2, 0.0..=1.0).text("Ambience"));
-        ui.add(egui::Slider::new(&mut self.volumes.3, 0.0..=1.0).text("Sfx"));
-        if before != self.volumes {
-            self.mixer
-                .set_volumes(self.volumes.0, self.volumes.1, self.volumes.2);
-            self.publish_mixer();
-            self.save_audio_prefs();
-        }
-        ui.horizontal(|ui| {
-            if ui.button(if self.mixer.music_paused() { "Play" } else { "Pause" }).clicked() {
-                if self.mixer.music_paused() {
-                    self.mixer.resume_music();
-                } else {
-                    self.mixer.pause_music();
-                }
-            }
-            if ui.button("Skip").clicked() {
-                if let Some(playlist_id) = self.music_playlist.clone() {
-                    let len = self
-                        .audio_lib
-                        .music
-                        .iter()
-                        .find(|playlist| playlist.id == playlist_id)
-                        .map(|playlist| playlist.tracks.len())
-                        .unwrap_or(0);
-                    let next = self.music_index + 1;
-                    if next < len {
-                        self.play_playlist_track(&playlist_id, next);
-                    } else if self.music_loop && len > 0 {
-                        self.play_playlist_track(&playlist_id, 0);
-                    } else {
-                        self.mixer.stop_music();
-                        self.music_playing = None;
-                        self.music_playlist = None;
-                        self.publish_mixer();
-                    }
-                }
-            }
-            ui.checkbox(&mut self.music_loop, "Loop");
-        });
-        if let Some(path) = &self.music_playing {
-            ui.label(format!("Now playing {path}"));
-        }
-        if ui.button("Stop all").clicked() {
-            self.mixer.stop_all();
-            self.music_playing = None;
-            self.music_playlist = None;
-            self.ambience_playing = None;
-            self.live_sfx.clear();
-            self.publish_mixer();
-        }
-        let Some(campaign) = self.campaign.clone() else { return };
-        ui.label("Music moods");
-        for playlist in self.audio_lib.music.clone() {
-            ui.collapsing(&playlist.name, |ui| {
-                if ui.button(format!("Play {}", playlist.name)).clicked() {
-                    self.play_playlist_track(&playlist.id, 0);
-                }
-                for (index, track) in playlist.tracks.iter().enumerate() {
-                    if ui.button(&track.name).clicked() {
-                        self.play_playlist_track(&playlist.id, index);
-                    }
-                }
-            });
-        }
-        ui.label("Ambience");
-        for playlist in self.audio_lib.ambience.clone() {
-            for track in playlist.tracks {
-                if ui.button(&track.name).clicked() {
-                    self.mixer.play_ambience(
-                        &campaign.folder.join(&track.relative_path),
-                        self.volumes.0 * self.volumes.2,
-                    );
-                    self.ambience_playing = Some(track.relative_path);
-                    self.publish_mixer();
-                }
-            }
-        }
-        ui.label("Soundboard");
-        for playlist in self.audio_lib.sfx.clone() {
-            for track in playlist.tracks {
-                if ui.button(&track.name).clicked() {
-                    self.mixer
-                        .play_sfx(&campaign.folder.join(&track.relative_path), self.volumes.0 * self.volumes.3);
-                    self.sfx_seq += 1;
-                    let id = format!("sfx-{}", self.sfx_seq);
-                    self.live_sfx.push((id, track.relative_path.clone()));
-                    if self.live_sfx.len() > 4 {
-                        self.live_sfx.remove(0);
-                    }
-                    self.publish_mixer();
-                }
-            }
-        }
-        if self.audio_lib.music.is_empty() && self.audio_lib.ambience.is_empty() && self.audio_lib.sfx.is_empty() {
-            ui.label("Drop audio files into Audio/Music, Audio/Ambience, or Audio/Sfx.");
-        }
-    }
-
-    fn draw_lookup(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Lookup");
-        ui.text_edit_singleline(&mut self.lookup_query);
-        let hits: Vec<(String, String, String, String)> = search(&self.lookup, &self.lookup_query, None)
-            .into_iter()
-            .map(|hit| {
-                (
-                    hit.kind.clone(),
-                    hit.name.clone(),
-                    hit.detail.clone(),
-                    hit.text.clone(),
-                )
-            })
-            .collect();
-        for (kind, name, detail, text) in hits {
-            let open = self.lookup_open.as_deref() == Some(name.as_str());
-            if ui
-                .selectable_label(open, format!("{kind} · {name}"))
-                .clicked()
-            {
-                self.lookup_open = Some(name.clone());
-            }
-            if open {
-                ui.label(detail);
-                if !text.is_empty() {
-                    ui.label(text);
-                }
-            } else {
-                ui.label(detail);
-            }
-        }
-        if self.lookup.is_empty() {
-            ui.label("The bundled SRD pack was not found.");
-        }
-    }
 }
+
+#[path = "console.rs"]
+mod console;
+
+#[path = "dm_tools.rs"]
+mod dm_tools;
+
+#[path = "combat_panel.rs"]
+mod combat_panel;
+#[path = "file_sync.rs"]
+mod file_sync;
+#[path = "live_token_sizes.rs"]
+mod live_token_sizes;
+#[path = "map_editor.rs"]
+mod map_editor;
+#[path = "markdown.rs"]
+mod markdown;
+#[path = "note_editor.rs"]
+mod note_editor;
+#[path = "note_header.rs"]
+mod note_header;
+#[path = "note_portrait.rs"]
+mod note_portrait;
+#[path = "note_spelling.rs"]
+mod note_spelling;
+#[path = "web_sheet_ui.rs"]
+mod web_sheet_ui;
+#[path = "help.rs"]
+mod help;
 
 fn draw_markdown(
     ui: &mut egui::Ui,
@@ -1900,69 +1798,19 @@ fn draw_markdown(
     textures: &mut TextureCache,
     selected: &mut Option<String>,
 ) -> Option<String> {
-    let mut follow = None;
-    for line in markdown.lines() {
-        if let Some(image) = wiki_image(line) {
-            if let Some(campaign) = campaign {
-                if let Some(rel) = resolve_map_image(campaign, note_path, &image) {
-                    if let Some(tex) = textures.get(ui.ctx(), &campaign.folder.join(&rel)) {
-                        let response = ui.add(egui::Image::new((tex.id(), tex.size_vec2().min(Vec2::new(ui.available_width(), 360.0)))).sense(Sense::click()));
-                        if response.clicked() {
-                            *selected = Some(rel);
-                        }
-                        continue;
-                    }
-                }
-            }
-        }
-        if let Some(rest) = line.strip_prefix("# ") {
-            ui.heading(rest.trim_matches('*'));
-        } else if let Some(rest) = line.strip_prefix("## ") {
-            ui.label(egui::RichText::new(rest).size(18.0).color(GOLD));
-        } else if line.trim().starts_with("> [!") {
-            ui.colored_label(GOLD, line);
-        } else if !line.trim().is_empty() {
-            if let Some(clicked) = draw_note_line(ui, line, campaign) {
-                follow = Some(clicked);
-            }
-        } else {
-            ui.add_space(6.0);
-        }
-    }
-    follow
+    markdown::draw(ui, markdown, campaign, note_path, textures, selected)
 }
 
-fn draw_note_line(ui: &mut egui::Ui, line: &str, campaign: Option<&Campaign>) -> Option<String> {
-    let mut follow = None;
-    ui.horizontal_wrapped(|ui| {
-        let mut rest = line;
-        while let Some(start) = rest.find("[[") {
-            let before = &rest[..start];
-            if !before.is_empty() {
-                ui.label(egui::RichText::new(before).color(INK));
-            }
-            let after = &rest[start + 2..];
-            let Some(end) = after.find("]]") else {
-                ui.label(egui::RichText::new(&rest[start..]).color(INK));
-                return;
-            };
-            let raw = &after[..end];
-            let label = raw.split('|').nth(1).unwrap_or(raw).trim();
-            let target = campaign.and_then(|campaign| resolve_note_link(campaign, raw));
-            if let Some(path) = target {
-                if ui.link(label).clicked() {
-                    follow = Some(path);
-                }
-            } else {
-                ui.label(egui::RichText::new(label).color(GOLD));
-            }
-            rest = &after[end + 2..];
-        }
-        if !rest.is_empty() {
-            ui.label(egui::RichText::new(rest).color(INK));
-        }
-    });
-    follow
+fn display_file_name(path: &str) -> String {
+    if let Some(url) = tableside_core::remote_images::url_for_path(Path::new(path)) {
+        return url;
+    }
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let stem = name
+        .strip_suffix(".md")
+        .or_else(|| name.strip_suffix(".markdown"))
+        .unwrap_or(name);
+    stem.strip_prefix("PC — ").unwrap_or(stem).to_string()
 }
 
 fn wiki_image(line: &str) -> Option<String> {
@@ -1973,6 +1821,91 @@ fn wiki_image(line: &str) -> Option<String> {
 
 fn first_wiki_image(markdown: &str) -> Option<String> {
     markdown.lines().find_map(wiki_image)
+}
+
+impl DmApp {
+    fn draw_start_screen(&mut self, ui: &mut egui::Ui) {
+        let has_campaign = self.campaign.is_some();
+        egui::ScrollArea::vertical()
+            .id_salt("start-screen")
+            .show(ui, |ui| {
+                ui.set_max_width(560.0);
+                ui.add_space(18.0);
+                ui.label(
+                    egui::RichText::new(if has_campaign {
+                        "Pick a note to begin"
+                    } else {
+                        APP_NAME
+                    })
+                    .family(theme::bold())
+                    .size(26.0)
+                    .color(gold()),
+                );
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new(if has_campaign {
+                        "Start Here has the overview. Then open a session, game night sheet, or map from the file tree. Right-click a folder to add players, NPCs, places, or shops."
+                    } else {
+                        "Local dual-monitor tool for in-person games. Pick a system and a look when you create a campaign (D&D 5e, Pathfinder 2e, or Vampire 5th). Your laptop is the DM console; the second screen shows maps and art — no account, no cloud. First launch opens Greystead, a D&D 5e level-1 one-shot; Sample loads the same folder."
+                    })
+                    .size(14.0)
+                    .color(theme::ink()),
+                );
+                if !has_campaign {
+                    ui.add_space(10.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .add(egui::Button::new(
+                                egui::RichText::new("Open Sample").family(theme::bold()),
+                            ))
+                            .clicked()
+                        {
+                            self.open_sample();
+                        }
+                        if ui.button("Open campaign folder").clicked() {
+                            if let Some(folder) =
+                                self.folder_dialog("Open campaign folder").pick_folder()
+                            {
+                                self.open_chosen_campaign(folder);
+                            }
+                        }
+                    });
+                }
+                ui.add_space(12.0);
+                for (title, body) in [
+                    (
+                        "1. Show the table",
+                        "Click a map or portrait in a note, then Show to players (or Alt+S).",
+                    ),
+                    (
+                        "2. Run combat",
+                        "Open Combat. Use night-sheet Add to initiative (NPCs auto-roll), or Add all players plus the Bestiary list. Next turn: Alt+T. Previous: Alt+Shift+T.",
+                    ),
+                    (
+                        "3. Look up rules",
+                        "Lookup searches the pack for this campaign. D&D 5e uses the bundled SRD; optional PHB/DMG text in Additional books adds extra chips.",
+                    ),
+                ] {
+                    theme::card(theme::line()).show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(title)
+                                .family(theme::bold())
+                                .size(14.0)
+                                .color(gold()),
+                        );
+                        ui.label(egui::RichText::new(body).size(13.0).color(theme::ink()));
+                    });
+                    ui.add_space(6.0);
+                }
+                ui.label(
+                    egui::RichText::new(
+                        "Open Help & settings in the header for the campaign look, night-sheet, and Lookup recipes.",
+                    )
+                    .size(12.0)
+                    .color(theme::muted()),
+                );
+            });
+    }
 }
 
 fn fit(bounds: Rect, size: Vec2) -> Rect {
@@ -2041,3 +1974,21 @@ fn monitor_count() -> usize {
     #[allow(unreachable_code)]
     1
 }
+
+#[path = "music.rs"]
+mod music;
+
+#[path = "display.rs"]
+pub(crate) mod display;
+
+#[path = "quick_links.rs"]
+mod quick_links;
+#[path = "file_preview.rs"]
+mod file_preview;
+
+#[path = "table_effects.rs"]
+mod table_effects;
+#[path = "electron_display.rs"]
+pub(super) mod electron_display;
+#[path = "window_state.rs"]
+pub(crate) mod window_state;
