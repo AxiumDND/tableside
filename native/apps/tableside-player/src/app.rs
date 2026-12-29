@@ -13,7 +13,7 @@ use tableside_core::vtt::VttTableSnapshot;
 use crate::audio::PlayerAudio;
 use crate::beyond::BeyondPane;
 use crate::crawl::draw_crawl;
-use crate::net::TableClient;
+use crate::net::{TableClient, TableRequestError};
 use crate::update::{self, UpdateCheck};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -136,7 +136,7 @@ impl PlayerApp {
                     app.fingerprint = Some(fingerprint);
                     match app.client.login("mira", "longenough") {
                         Ok(session) => app.session_name = Some(session.character_name),
-                        Err(error) => app.error = Some(error),
+                        Err(error) => app.apply_login_error(error),
                     }
                 }
                 Err(error) => app.error = Some(error),
@@ -238,8 +238,37 @@ impl PlayerApp {
                 self.snapshot = Some(snapshot);
                 self.error = None;
             }
-            Err(error) => self.error = Some(error),
+            Err(error) => self.handle_table_error(error),
         }
+    }
+
+    fn handle_table_error(&mut self, error: TableRequestError) {
+        if error.session_ended() {
+            self.leave_table(Some(error.message));
+        } else {
+            self.error = Some(error.message);
+        }
+    }
+
+    fn apply_login_error(&mut self, error: TableRequestError) {
+        if error.reset_required {
+            self.reset_mode = true;
+            self.confirm.clear();
+        }
+        self.error = Some(error.message);
+    }
+
+    fn leave_table(&mut self, error: Option<String>) {
+        self.client.forget_session();
+        self.session_name = None;
+        self.snapshot = None;
+        self.textures.clear();
+        self.password.clear();
+        self.confirm.clear();
+        self.audio.reset();
+        self.view_key.clear();
+        self.reset_mode = false;
+        self.error = error;
     }
 
     fn texture(&mut self, ctx: &egui::Context, url: &str) -> Option<egui::TextureHandle> {
@@ -299,20 +328,13 @@ impl eframe::App for PlayerApp {
                                 self.session_name = Some(session.character_name);
                                 self.error = None;
                             }
-                            Err(error) => self.error = Some(error),
+                            Err(error) => self.handle_table_error(error),
                         }
                     }
                 }
                 if self.session_name.is_some() && ui.button("Sign out").clicked() {
                     let result = self.client.logout();
-                    self.session_name = None;
-                    self.snapshot = None;
-                    self.textures.clear();
-                    self.password.clear();
-                    self.confirm.clear();
-                    self.audio.reset();
-                    self.view_key.clear();
-                    self.error = result.err().map(|e| format!("Signed out on this PC. {e}"));
+                    self.leave_table(result.err().map(|e| format!("Signed out on this PC. {e}")));
                 }
                 if ui
                     .button(if self.show_beyond {
@@ -590,36 +612,51 @@ impl PlayerApp {
         ui.separator();
         ui.label("Username");
         ui.text_edit_singleline(&mut self.username);
+        if self.reset_mode {
+            ui.label("New password");
+            ui.add(egui::TextEdit::singleline(&mut self.password).password(true));
+            ui.label("Confirm password");
+            ui.add(egui::TextEdit::singleline(&mut self.confirm).password(true));
+            ui.horizontal(|ui| {
+                if ui.button("Set new password").clicked() {
+                    match self
+                        .client
+                        .reset_password(&self.username, &self.password, &self.confirm)
+                    {
+                        Ok(session) => {
+                            self.character = session.character_name.clone();
+                            self.session_name = Some(session.character_name);
+                            self.reset_mode = false;
+                            self.error = None;
+                        }
+                        Err(error) => self.error = Some(error),
+                    }
+                }
+                if ui.button("Sign in").clicked() {
+                    self.reset_mode = false;
+                    self.password.clear();
+                    self.confirm.clear();
+                    self.error = None;
+                }
+            });
+            return;
+        }
         ui.label("Password");
         ui.add(egui::TextEdit::singleline(&mut self.password).password(true));
         ui.label("Confirm password (new seat)");
         ui.add(egui::TextEdit::singleline(&mut self.confirm).password(true));
         ui.label("Character name");
         ui.text_edit_singleline(&mut self.character);
-        ui.checkbox(&mut self.reset_mode, "The DM reset my password");
         ui.horizontal(|ui| {
             if ui.button("Sign in").clicked() {
                 match self.client.login(&self.username, &self.password) {
                     Ok(session) => {
                         self.character = session.character_name.clone();
                         self.session_name = Some(session.character_name);
-                        self.error = None;
-                    }
-                    Err(error) => self.error = Some(error),
-                }
-            }
-            if self.reset_mode && ui.button("Set new password").clicked() {
-                match self
-                    .client
-                    .reset_password(&self.username, &self.password, &self.confirm)
-                {
-                    Ok(session) => {
-                        self.character = session.character_name.clone();
-                        self.session_name = Some(session.character_name);
                         self.reset_mode = false;
                         self.error = None;
                     }
-                    Err(error) => self.error = Some(error),
+                    Err(error) => self.apply_login_error(error),
                 }
             }
             if ui.button("Create seat").clicked() {
@@ -632,6 +669,7 @@ impl PlayerApp {
                     Ok(session) => {
                         self.character = session.character_name.clone();
                         self.session_name = Some(session.character_name);
+                        self.reset_mode = false;
                         self.error = None;
                     }
                     Err(error) => self.error = Some(error),
@@ -1087,7 +1125,7 @@ impl PlayerApp {
                                 let y = (pos.y - fitted.min.y) / fitted.height();
                                 match self.client.move_token(&id, x, y) {
                                     Ok(next) => self.snapshot = Some(next),
-                                    Err(error) => self.error = Some(error),
+                                    Err(error) => self.handle_table_error(error),
                                 }
                             }
                         }
@@ -1432,6 +1470,39 @@ mod camera_tests {
         let a = (pointer - before.min) / before.size();
         let b = (pointer - after.min) / after.size();
         assert!((a - b).length() < 0.001);
+    }
+
+    #[test]
+    fn kick_reset_and_closed_share_return_to_sign_in() {
+        let kicked = TableRequestError {
+            message: "Sign in with your username and password.".into(),
+            status: Some(401),
+            reset_required: false,
+        };
+        let closed = TableRequestError {
+            message: "The DM has not opened the table.".into(),
+            status: Some(403),
+            reset_required: false,
+        };
+        let offline = TableRequestError {
+            message: "connection refused".into(),
+            status: None,
+            reset_required: false,
+        };
+        assert!(kicked.session_ended());
+        assert!(closed.session_ended());
+        assert!(!offline.session_ended());
+    }
+
+    #[test]
+    fn password_reset_opens_the_new_password_form() {
+        let reset = TableRequestError {
+            message: "The DM reset this password. Choose a new password.".into(),
+            status: Some(409),
+            reset_required: true,
+        };
+        assert!(reset.reset_required);
+        assert!(!reset.session_ended());
     }
 
     #[test]

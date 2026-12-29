@@ -23,9 +23,52 @@ struct Inner {
     fingerprint: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct TableRequestError {
+    pub message: String,
+    pub status: Option<u16>,
+    pub reset_required: bool,
+}
+
+impl TableRequestError {
+    pub fn session_ended(&self) -> bool {
+        matches!(self.status, Some(401 | 403))
+    }
+}
+
+impl std::fmt::Display for TableRequestError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl From<TableRequestError> for String {
+    fn from(error: TableRequestError) -> Self {
+        error.message
+    }
+}
+
+impl From<String> for TableRequestError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            status: None,
+            reset_required: false,
+        }
+    }
+}
+
+impl From<&str> for TableRequestError {
+    fn from(message: &str) -> Self {
+        message.to_string().into()
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct ErrorBody {
     error: Option<String>,
+    #[serde(default, rename = "resetRequired")]
+    reset_required: bool,
 }
 
 impl TableClient {
@@ -49,7 +92,9 @@ impl TableClient {
             let mut inner = self.inner.lock();
             if let Some(pinned) = &inner.fingerprint {
                 if pinned != &fingerprint {
-                    return Err("The house certificate changed. Ask the DM before trusting it.".into());
+                    return Err(
+                        "The house certificate changed. Ask the DM before trusting it.".into(),
+                    );
                 }
             }
             inner.origin = origin.clone();
@@ -67,7 +112,10 @@ impl TableClient {
             return Err(read_error(response));
         }
         let body: serde_json::Value = response.json().map_err(|e| e.to_string())?;
-        let protocol = body.get("protocolVersion").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
+        let protocol = body
+            .get("protocolVersion")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as u32;
         if protocol != 0 && protocol != PROTOCOL_VERSION {
             return Err("Install the player client from the same release as the DM.".into());
         }
@@ -83,7 +131,7 @@ impl TableClient {
         self.inner.lock().cookie.is_some()
     }
 
-    pub fn me(&self) -> Result<VttPlayerSession, String> {
+    pub fn me(&self) -> Result<VttPlayerSession, TableRequestError> {
         let inner = self.inner.lock();
         let http = inner.http.as_ref().ok_or("Connect to a table first.")?;
         let mut req = http.get(format!("{}/api/me", inner.origin));
@@ -92,9 +140,9 @@ impl TableClient {
         }
         let response = req.send().map_err(|e| e.to_string())?;
         if !response.status().is_success() {
-            return Err(read_error(response));
+            return Err(read_request_error(response));
         }
-        response.json().map_err(|e| e.to_string())
+        response.json().map_err(|e| e.to_string().into())
     }
 
     pub fn register(
@@ -116,8 +164,12 @@ impl TableClient {
         )
     }
 
-    pub fn login(&self, username: &str, password: &str) -> Result<VttPlayerSession, String> {
-        self.post_session(
+    pub fn login(
+        &self,
+        username: &str,
+        password: &str,
+    ) -> Result<VttPlayerSession, TableRequestError> {
+        self.post_session_result(
             "/api/login",
             serde_json::json!({
                 "code": self.inner.lock().code,
@@ -127,7 +179,7 @@ impl TableClient {
         )
     }
 
-    pub fn rename(&self, character_name: &str) -> Result<VttPlayerSession, String> {
+    pub fn rename(&self, character_name: &str) -> Result<VttPlayerSession, TableRequestError> {
         let inner = self.inner.lock();
         let http = inner.http.as_ref().ok_or("Connect to a table first.")?;
         let mut req = http
@@ -138,9 +190,9 @@ impl TableClient {
         }
         let response = req.send().map_err(|e| e.to_string())?;
         if !response.status().is_success() {
-            return Err(read_error(response));
+            return Err(read_request_error(response));
         }
-        response.json().map_err(|e| e.to_string())
+        response.json().map_err(|e| e.to_string().into())
     }
 
     pub fn logout(&self) -> Result<(), String> {
@@ -154,15 +206,12 @@ impl TableClient {
         } else {
             Ok(())
         };
-        inner.cookie = None;
-        let _ = fs::remove_file(cookie_path());
-        // Recreate the HTTP client so its cookie store also forgets the session.
-        if let Ok(pem) = fs::read_to_string(cert_pem_path()) {
-            if let Ok(http) = client_with_cert(&pem) {
-                inner.http = Some(http);
-            }
-        }
+        forget_cookie(&mut inner);
         result
+    }
+
+    pub fn forget_session(&self) {
+        forget_cookie(&mut self.inner.lock());
     }
 
     pub fn reset_password(
@@ -182,7 +231,7 @@ impl TableClient {
         )
     }
 
-    pub fn table(&self) -> Result<VttTableSnapshot, String> {
+    pub fn table(&self) -> Result<VttTableSnapshot, TableRequestError> {
         let inner = self.inner.lock();
         let http = inner.http.as_ref().ok_or("Connect to a table first.")?;
         let mut req = http.get(format!("{}/api/table", inner.origin));
@@ -191,31 +240,38 @@ impl TableClient {
         }
         let response = req.send().map_err(|e| e.to_string())?;
         if !response.status().is_success() {
-            return Err(read_error(response));
+            return Err(read_request_error(response));
         }
-        response.json().map_err(|e| e.to_string())
+        response.json().map_err(|e| e.to_string().into())
     }
 
     pub fn picture(&self, path: &str) -> Result<Vec<u8>, String> {
         self.get_bytes(path)
     }
 
-    pub fn move_token(&self, token_id: &str, x: f32, y: f32) -> Result<VttTableSnapshot, String> {
+    pub fn move_token(
+        &self,
+        token_id: &str,
+        x: f32,
+        y: f32,
+    ) -> Result<VttTableSnapshot, TableRequestError> {
         let inner = self.inner.lock();
         let http = inner.http.as_ref().ok_or("Connect to a table first.")?;
-        let mut req = http.post(format!("{}/api/token-move", inner.origin)).json(&serde_json::json!({
-            "tokenId": token_id,
-            "x": x,
-            "y": y
-        }));
+        let mut req =
+            http.post(format!("{}/api/token-move", inner.origin))
+                .json(&serde_json::json!({
+                    "tokenId": token_id,
+                    "x": x,
+                    "y": y
+                }));
         if let Some(cookie) = &inner.cookie {
             req = req.header("Cookie", cookie);
         }
         let response = req.send().map_err(|e| e.to_string())?;
         if !response.status().is_success() {
-            return Err(read_error(response));
+            return Err(read_request_error(response));
         }
-        response.json().map_err(|e| e.to_string())
+        response.json().map_err(|e| e.to_string().into())
     }
 
     fn get_bytes(&self, path: &str) -> Result<Vec<u8>, String> {
@@ -234,10 +290,25 @@ impl TableClient {
         if !response.status().is_success() {
             return Err(read_error(response));
         }
-        response.bytes().map(|b| b.to_vec()).map_err(|e| e.to_string())
+        response
+            .bytes()
+            .map(|b| b.to_vec())
+            .map_err(|e| e.to_string())
     }
 
-    fn post_session(&self, path: &str, body: serde_json::Value) -> Result<VttPlayerSession, String> {
+    fn post_session(
+        &self,
+        path: &str,
+        body: serde_json::Value,
+    ) -> Result<VttPlayerSession, String> {
+        self.post_session_result(path, body).map_err(Into::into)
+    }
+
+    fn post_session_result(
+        &self,
+        path: &str,
+        body: serde_json::Value,
+    ) -> Result<VttPlayerSession, TableRequestError> {
         let mut inner = self.inner.lock();
         let http = inner.http.as_ref().ok_or("Connect to a table first.")?;
         let response = http
@@ -255,9 +326,20 @@ impl TableClient {
             save_cookie(&value);
         }
         if !response.status().is_success() {
-            return Err(read_error(response));
+            return Err(read_request_error(response));
         }
-        response.json().map_err(|e| e.to_string())
+        response.json().map_err(|e| e.to_string().into())
+    }
+}
+
+fn forget_cookie(inner: &mut Inner) {
+    inner.cookie = None;
+    let _ = fs::remove_file(cookie_path());
+    // Recreate the HTTP client so its cookie store also forgets the session.
+    if let Ok(pem) = fs::read_to_string(cert_pem_path()) {
+        if let Ok(http) = client_with_cert(&pem) {
+            inner.http = Some(http);
+        }
     }
 }
 
@@ -299,8 +381,10 @@ fn capture_peer_cert(host: &str, stream: std::net::TcpStream) -> Result<Vec<u8>,
             der: captured.clone(),
         }))
         .with_no_client_auth();
-    let server_name = rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|e| e.to_string())?;
-    let mut conn = rustls::ClientConnection::new(Arc::new(config), server_name).map_err(|e| e.to_string())?;
+    let server_name =
+        rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|e| e.to_string())?;
+    let mut conn =
+        rustls::ClientConnection::new(Arc::new(config), server_name).map_err(|e| e.to_string())?;
     let mut stream = stream;
     while conn.is_handshaking() {
         conn.complete_io(&mut stream).map_err(|e| e.to_string())?;
@@ -432,7 +516,10 @@ fn der_to_pem(der: &[u8]) -> String {
 }
 
 fn pem_to_der(pem: &str) -> Option<Vec<u8>> {
-    let body: String = pem.lines().filter(|line| !line.starts_with("-----")).collect();
+    let body: String = pem
+        .lines()
+        .filter(|line| !line.starts_with("-----"))
+        .collect();
     base64::Engine::decode(&base64::engine::general_purpose::STANDARD, body).ok()
 }
 
@@ -446,11 +533,25 @@ fn hex_encode(bytes: &[u8]) -> String {
 }
 
 fn read_error(response: reqwest::blocking::Response) -> String {
-    response
-        .json::<ErrorBody>()
-        .ok()
-        .and_then(|body| body.error)
-        .unwrap_or_else(|| "The table refused that request.".into())
+    read_request_error(response).message
+}
+
+fn read_request_error(response: reqwest::blocking::Response) -> TableRequestError {
+    let status = response.status().as_u16();
+    match response.json::<ErrorBody>() {
+        Ok(body) => TableRequestError {
+            message: body
+                .error
+                .unwrap_or_else(|| "The table refused that request.".into()),
+            status: Some(status),
+            reset_required: body.reset_required,
+        },
+        Err(_) => TableRequestError {
+            message: "The table refused that request.".into(),
+            status: Some(status),
+            reset_required: false,
+        },
+    }
 }
 
 fn pin_path() -> PathBuf {
@@ -482,7 +583,9 @@ fn save_link(value: &str) {
 }
 
 fn load_pin() -> Option<String> {
-    fs::read_to_string(pin_path()).ok().map(|s| s.trim().to_string())
+    fs::read_to_string(pin_path())
+        .ok()
+        .map(|s| s.trim().to_string())
 }
 
 fn save_pin(value: &str) {
@@ -522,5 +625,42 @@ mod tests {
             rustls::pki_types::UnixTime::now(),
         );
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn unauthorized_and_closed_table_end_the_session() {
+        let kicked = TableRequestError {
+            message: "Sign in with your username and password.".into(),
+            status: Some(401),
+            reset_required: false,
+        };
+        let closed = TableRequestError {
+            message: "The DM has not opened the table.".into(),
+            status: Some(403),
+            reset_required: false,
+        };
+        let refused = TableRequestError {
+            message: "The table refused that request.".into(),
+            status: Some(500),
+            reset_required: false,
+        };
+        let offline = TableRequestError::from("connection refused");
+        assert!(kicked.session_ended());
+        assert!(closed.session_ended());
+        assert!(!refused.session_ended());
+        assert!(!offline.session_ended());
+    }
+
+    #[test]
+    fn login_reset_required_is_read_from_the_host_body() {
+        let body: ErrorBody = serde_json::from_str(
+            r#"{"error":"The DM reset this password. Choose a new password.","resetRequired":true}"#,
+        )
+        .unwrap();
+        assert!(body.reset_required);
+        assert_eq!(
+            body.error.as_deref(),
+            Some("The DM reset this password. Choose a new password.")
+        );
     }
 }
