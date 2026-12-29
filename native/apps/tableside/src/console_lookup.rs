@@ -50,7 +50,7 @@ impl DmApp {
         }
     }
 
-    pub(super) fn reload_books(&mut self) {
+    pub(in crate::app) fn reload_books(&mut self) {
         self.lookup.retain(|r| {
             // Bundled records are identified by their system source.
             matches!(r.source.as_str(), "srd" | "axium" | "pf2e" | "v5")

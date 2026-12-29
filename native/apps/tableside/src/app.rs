@@ -162,7 +162,17 @@ pub struct DmApp {
     pending_update: Option<UpdateOffer>,
     update_prompt: bool,
     show_left: bool,
+    show_center: bool,
     show_right: bool,
+    library_width: f32,
+    inspector_width: f32,
+    session_mode: SessionMode,
+    preview_expanded: bool,
+    dice_drawer_open: bool,
+    palette_open: bool,
+    palette_query: String,
+    workspace_snapshot: Option<(bool, bool, bool, i32, i32, String, bool, bool, String)>,
+    reduced_motion: bool,
     editor: note_editor::EditorState,
     launch_check_started: bool,
     update_from_button: bool,
@@ -247,7 +257,17 @@ impl DmApp {
             pending_update: None,
             update_prompt: false,
             show_left: true,
+            show_center: true,
             show_right: true,
+            library_width: 264.0,
+            inspector_width: 320.0,
+            session_mode: SessionMode::Prep,
+            preview_expanded: false,
+            dice_drawer_open: false,
+            palette_open: false,
+            palette_query: String::new(),
+            workspace_snapshot: None,
+            reduced_motion: prefers_reduced_motion(),
             editor: note_editor::EditorState::default(),
             launch_check_started: false,
             update_from_button: false,
@@ -933,492 +953,9 @@ impl DmApp {
             self.host.set_player_state(player.clone());
         }
     }
-}
 
-impl eframe::App for DmApp {
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.flush_window_state();
-        if !self.file_sync.allow_close {
-            self.save_before_leaving();
-        }
-        self.runtime.block_on(self.host.stop());
-    }
-
-    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        #[cfg(target_os = "linux")]
-        while gtk::events_pending() {
-            gtk::main_iteration_do(false);
-        }
-        let monitors = monitor_count();
-        if monitors != self.monitors {
-            self.monitors = monitors;
-            if monitors > 1 {
-                self.show_tv = true;
-            } else if !force_player() {
-                self.show_tv = false;
-            }
-        }
-        if self.player.lock().crawl.is_some()
-            || self.player.lock().video.is_some()
-            || self.player.lock().hyperspace.is_some()
-            || self.player.lock().hourglass.is_some()
-            || self.player.lock().phone.is_some()
-            || self.player.lock().box_of_doom.is_some()
-        {
-            ctx.request_repaint();
-            ctx.request_repaint_of(egui::ViewportId::from_hash_of("tableside-tv"));
-        }
-        if self.player.lock().video.is_none() {
-            self.video.stop();
-        }
-        self.handle_console_shortcuts(ctx);
-        self.handle_dropped_files(ctx);
-        self.tick_audio(ctx);
-        self.handle_close_request(ctx);
-        self.sync_remote_map_moves();
-        self.tick_file_sync(ctx);
-        self.poll_updates();
-        self.tick_display();
-        self.tick_window_state(ctx, frame);
-        self.sync_file_preview();
-        self.sync_quick_calendar(ctx);
-        ctx.request_repaint_after(std::time::Duration::from_millis(250));
-    }
-
-    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+    fn draw_center_pane(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        self.sync_console(&ctx);
-        if self.show_tv {
-            let player = self.player.clone();
-            let folder = self.campaign.as_ref().map(|c| c.folder.clone());
-            let mut tv = egui::ViewportBuilder::default()
-                .with_title("Tableside — Players")
-                .with_inner_size([1280.0, 720.0]);
-            let fullscreen = self.display_ui.fullscreen.unwrap_or(self.monitors > 1);
-            if self.monitors > 1 {
-                let monitor = self
-                    .display_ui
-                    .monitor
-                    .filter(|m| *m < self.monitors)
-                    .unwrap_or(1);
-                tv = tv.with_monitor(monitor);
-            }
-            tv = tv.with_fullscreen(fullscreen);
-            static TV_ICON: std::sync::OnceLock<Option<Arc<egui::IconData>>> =
-                std::sync::OnceLock::new();
-            if let Some(icon) = TV_ICON.get_or_init(|| {
-                eframe::icon_data::from_png_bytes(include_bytes!("../../../resources/icon.png"))
-                    .ok()
-                    .map(Arc::new)
-            }) {
-                tv = tv.with_icon(icon.clone());
-            }
-            let mut close = false;
-            let mut toggle_fullscreen = false;
-            ctx.show_viewport_immediate(
-                egui::ViewportId::from_hash_of("tableside-tv"),
-                tv,
-                |ui, _class| {
-                    close = ui.input(|i| i.viewport().close_requested());
-                    toggle_fullscreen = ui.input(|i| {
-                        i.key_pressed(egui::Key::F11)
-                            || (fullscreen && i.key_pressed(egui::Key::Escape))
-                    });
-                    let state = player.lock().clone();
-                    self.restore_tv_style(ui);
-                    draw_tv(
-                        ui,
-                        &state,
-                        folder.as_deref(),
-                        &mut self.tv_textures,
-                        &mut self.video,
-                    );
-                    if fullscreen {
-                        let idle = ui.input(|i| {
-                            let id = egui::Id::unique("tableside-tv-pointer");
-                            let now = i.time;
-                            let moved = i.pointer.delta() != Vec2::ZERO;
-                            ui.ctx().data_mut(|d| {
-                                if moved {
-                                    d.insert_temp(id, now);
-                                }
-                                let last = d.get_temp::<f64>(id).unwrap_or(now);
-                                now - last > 2.0
-                            })
-                        });
-                        if idle {
-                            ui.ctx().set_cursor_icon(egui::CursorIcon::None);
-                        }
-                    }
-                },
-            );
-            if close {
-                self.show_tv = false;
-            }
-            if toggle_fullscreen {
-                self.display_ui.fullscreen = Some(!fullscreen);
-            }
-        }
-
-        egui::Panel::top("header")
-            .frame(theme::panel(theme::panel_fill(), 10))
-            .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                if let Some(icon) = &self.header_icon {
-                    ui.image((icon.id(), Vec2::splat(28.0)));
-                }
-                theme::heading(ui, APP_NAME, 23.0);
-                    ui.label(
-                        egui::RichText::new(format!("v{APP_VERSION}"))
-                            .small()
-                            .color(theme::muted()),
-                    );
-                ui.separator();
-                if ui
-                    .selectable_label(self.mode == TableMode::Table, "Table mode")
-                    .clicked()
-                {
-                    self.mode = TableMode::Table;
-                    self.host.end_share();
-                    self.runtime.block_on(self.host.stop());
-                }
-                if ui
-                    .selectable_label(self.mode == TableMode::Vtt, "VTT mode")
-                    .clicked()
-                {
-                    self.mode = TableMode::Vtt;
-                }
-                ui.separator();
-                    let campaign_name = self
-                        .campaign
-                        .as_ref()
-                        .map(|c| c.name.clone())
-                    .unwrap_or_else(|| "No campaign".into());
-                ui.label(egui::RichText::new(campaign_name).family(theme::bold()));
-                self.draw_campaign_menu(ui);
-                    if ui
-                        .selectable_label(
-                            self.show_right && self.right == RightPanel::Settings,
-                            "Settings",
-                        )
-                    .on_hover_text("Help & settings (Ctrl+,)")
-                    .clicked()
-                {
-                    if self.show_right && self.right == RightPanel::Settings {
-                        self.show_right = false;
-                    } else {
-                        self.right = RightPanel::Settings;
-                        self.show_right = true;
-                    }
-                }
-                ui.separator();
-                for (panel, label) in [
-                    (RightPanel::Combat, "Combat"),
-                    (RightPanel::Music, "Music"),
-                    (RightPanel::Lookup, "Lookup"),
-                ] {
-                    let selected = self.show_right && self.right == panel;
-                    if ui.selectable_label(selected, label).clicked() {
-                        if selected {
-                            self.show_right = false;
-                        } else {
-                            self.right = panel;
-                            self.show_right = true;
-                        }
-                    }
-                }
-                self.draw_dm_tool_header(ui);
-                if ui.selectable_label(self.show_web, "Web sheet").clicked() {
-                    self.toggle_web_sheet();
-                }
-            });
-            ui.separator();
-            ui.horizontal_wrapped(|ui| {
-                if ui.selectable_label(self.show_left, "Files").clicked() {
-                    self.show_left = !self.show_left;
-                }
-                if ui.button("Show to players").clicked() {
-                    self.show_to_players();
-                }
-                if ui.button("Clear").clicked() {
-                    self.clear_display();
-                }
-                let mut open = None;
-                if let Some(campaign) = &self.campaign {
-                    ui.separator();
-                    for folder in ["Sessions", "Party", "NPCs", "Maps", "Bestiary", "Places"] {
-                        let prefix = format!("{folder}/");
-                            let files: Vec<&String> = campaign
-                                .files
-                                .iter()
-                                .filter(|f| {
-                                    f.starts_with(&prefix)
-                                        && (f.ends_with(".md") || f.ends_with(".markdown"))
-                                })
-                            .collect();
-                        if files.is_empty() {
-                            continue;
-                        }
-                        ui.menu_button(folder, |ui| {
-                                if folder == "Maps" && ui.button("New map…").clicked() {
-                                    ui.ctx().data_mut(|d| {
-                                        d.insert_temp(egui::Id::unique("create-new-map"), true)
-                                    });
-                                    ui.close();
-                                }
-                                egui::ScrollArea::vertical()
-                                    .max_height(400.0)
-                                    .show(ui, |ui| {
-                                for file in files {
-                                            if ui
-                                                .selectable_label(
-                                                    self.open_path.as_deref()
-                                                        == Some(file.as_str()),
-                                                    display_file_name(file),
-                                                )
-                                                .clicked()
-                                            {
-                                        open = Some(file.clone());
-                                        ui.close();
-                                    }
-                                }
-                            });
-                        });
-                    }
-                }
-                if let Some(file) = open {
-                    self.open_file(&file);
-                }
-                    if ctx
-                        .data_mut(|d| d.remove_temp::<bool>(egui::Id::unique("create-new-map")))
-                        .unwrap_or(false)
-                    {
-                        self.open_new_map(None);
-                    }
-            });
-            if self.mode == TableMode::Vtt {
-                ui.horizontal(|ui| {
-                    if ui.button("Share table").clicked() {
-                        match self.runtime.block_on(self.host.share(share_port())) {
-                            Ok(status) => {
-                                self.status = status
-                                    .table_link
-                                    .unwrap_or_else(|| "Sharing.".into());
-                            }
-                            Err(error) => self.status = format!("Could not share: {error}"),
-                        }
-                    }
-                    if ui.button("End share").clicked() {
-                        self.host.end_share();
-                    }
-                });
-                let status = self.host.status();
-                ui.label(status.host_detail);
-                if let Some(link) = status.table_link {
-                    ui.horizontal(|ui| {
-                        ui.label("Table link");
-                        ui.monospace(&link);
-                        if ui.button("Copy").clicked() {
-                            ui.ctx().copy_text(link);
-                        }
-                    });
-                    if ui
-                        .button("Rotate table link")
-                        .on_hover_text(
-                            "Old links stop working. Usernames and passwords still work on the new link.",
-                        )
-                        .clicked()
-                    {
-                        self.host.rotate_link();
-                        self.status = "Table link rotated.".into();
-                    }
-                }
-                self.draw_public_host(ui);
-                ui.label(self.host.status().setup_note);
-            }
-            if !self.status.is_empty()
-                    && !matches!(
-                        self.status.as_str(),
-                        "Campaign open." | "Opened the last campaign from this PC."
-                    )
-            {
-                    ui.label(
-                        egui::RichText::new(&self.status)
-                            .small()
-                            .color(theme::muted()),
-                    );
-            }
-        });
-        self.draw_quick_links(ui);
-        self.draw_update_prompt(&ctx);
-        self.draw_console_dialogs(&ctx);
-        self.draw_close_failure(&ctx);
-        self.draw_new_map(&ctx);
-        self.draw_dice_log(&ctx);
-
-if self.show_left {
-        egui::Panel::left("files")
-            .resizable(true)
-            .default_size(264.0)
-            .frame(theme::panel(theme::panel_fill(), 12))
-            .show(ui, |ui| {
-                self.draw_digital_rain(ui);
-                if self.console.prefs["showPlayerPreview"].as_bool().unwrap_or(true) {
-                    ui.horizontal(|ui| {
-                        theme::heading(ui, "Players see", 18.0);
-                        if ui.small_button("Hide").on_hover_text("Hide player preview").clicked() {
-                            self.set_pref("showPlayerPreview", serde_json::json!(false));
-                        }
-                        if ui.small_button("Clear").on_hover_text("Clear the player screen").clicked() {
-                            self.clear_display();
-                        }
-                    });
-                let width = ui.available_width();
-                let (preview, _) = ui.allocate_exact_size(
-                    Vec2::new(width, width * 9.0 / 16.0),
-                    Sense::hover(),
-                );
-                let state = self.player.lock().clone();
-                let folder = self.campaign.as_ref().map(|c| c.folder.clone());
-                ui.painter()
-                    .with_clip_rect(preview.intersect(ui.clip_rect()))
-                    .rect_filled(preview, 0.0, Color32::BLACK);
-                crate::tv::draw_preview(
-                    ui,
-                    preview,
-                    &state,
-                    folder.as_deref(),
-                    &mut self.textures,
-                    &mut self.video,
-                    self.console.classic_style.clone(),
-                );
-                let caption = if let Some(legend) = &state.legend {
-                    legend.title.clone()
-                } else if let Some(crawl) = &state.crawl {
-                    crawl.title.clone()
-                } else if let Some(gallery) = &state.gallery {
-                    gallery.title.clone()
-                } else if let Some(video) = &state.video {
-                    video.title.clone()
-                } else if let Some(phone) = &state.phone {
-                    format!("Call · {}", phone.title)
-                } else if state.hyperspace.is_some() {
-                    "Hyperspace".into()
-                } else if state.box_of_doom.is_some() {
-                    "Box of Doom".into()
-                } else if state.hourglass.is_some() {
-                    "Hourglass".into()
-                } else if let Some(dice) = &state.dice {
-                    format!("{} = {}", dice.expr, dice.total)
-                } else if let Some(handout) = &state.handout {
-                    handout.title.clone()
-                } else if !state.image_title.is_empty() {
-                    state.image_title.clone()
-                } else {
-                    state.campaign_title.clone()
-                };
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(&caption).small().color(theme::muted()),
-                    )
-                    .truncate(),
-                )
-                .on_hover_text(&caption);
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .button(if self.show_tv {
-                            "Hide player TV"
-                        } else {
-                            "Show player TV"
-                        })
-                        .clicked()
-                    {
-                        self.show_tv = !self.show_tv;
-                    }
-                    if self.show_tv {
-                        let fullscreen =
-                            self.display_ui.fullscreen.unwrap_or(self.monitors > 1);
-                        if ui
-                            .button(if fullscreen { "Windowed" } else { "Fullscreen" })
-                            .clicked()
-                        {
-                            self.display_ui.fullscreen = Some(!fullscreen);
-                        }
-                    }
-                    if self.monitors > 1 {
-                        ui.menu_button("Display", |ui| {
-                            for monitor in 0..self.monitors {
-                                let selected = self.display_ui.monitor.unwrap_or(1) == monitor;
-                                if ui
-                                    .selectable_label(
-                                        selected,
-                                        self.display_ui.windows.monitor_description(monitor),
-                                    )
-                                    .clicked()
-                                {
-                                    self.choose_monitor(monitor, ui.ctx());
-                                    self.show_tv = true;
-                                    ui.close();
-                                }
-                            }
-                        });
-                    }
-                });
-                } else {
-                    ui.horizontal(|ui| {
-                        if ui.small_button("Show player preview").clicked() {
-                            self.set_pref("showPlayerPreview", serde_json::json!(true));
-                        }
-                        if ui.small_button(if self.show_tv { "Hide player TV" } else { "Show player TV" }).clicked() {
-                            self.show_tv = !self.show_tv;
-                        }
-                    });
-                }
-                ui.separator();
-                self.draw_files_header(ui);
-                let dice_height = self.dice_panel_height();
-                let tree_height = (ui.available_height() - dice_height).max(80.0);
-                egui::ScrollArea::vertical()
-                    .id_salt("tree")
-                    .max_height(tree_height)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                    self.draw_file_tree(ui);
-                });
-                ui.separator();
-                    self.draw_dice_tray(ui);
-            });
-}
-
-if self.show_right {
-        egui::Panel::right("rail")
-            .resizable(true)
-            .default_size(320.0)
-            .frame(theme::panel(theme::panel_fill(), 12))
-            .show(ui, |ui| match self.right {
-                RightPanel::Combat => self.draw_combat(ui),
-                RightPanel::Music => self.draw_music(ui),
-                RightPanel::Lookup => self.draw_lookup(ui),
-                RightPanel::Settings => self.draw_settings(ui),
-                RightPanel::Tool(tool) => {
-                    // Keep the resizable rail at the width chosen by the user.
-                    let rect = ui.max_rect();
-                    let mut child = ui.new_child(
-                        egui::UiBuilder::new()
-                            .id_salt("dm-tool-content")
-                            .max_rect(rect)
-                            .layout(egui::Layout::top_down(egui::Align::Min)),
-                    );
-                    child.set_clip_rect(ui.clip_rect().intersect(rect));
-                    self.draw_dm_tool(&mut child, tool);
-                    ui.advance_cursor_after_rect(rect);
-                }
-            });
-}
-
-        egui::CentralPanel::default()
-            .frame(theme::panel(theme::bg(), 18))
-            .show(ui, |ui| {
                 self.draw_digital_rain(ui);
                 if !self.show_web {
                     self.web.place(None, 1.0);
@@ -1430,6 +967,13 @@ if self.show_right {
             };
             ui.horizontal_wrapped(|ui| {
                 theme::heading(ui, display_file_name(&path), 18.0).on_hover_text(&path);
+                if ui
+                    .small_button("Hide content")
+                    .on_hover_text("Collapse content (Ctrl+\\)")
+                    .clicked()
+                {
+                    self.toggle_content();
+                }
                 if self.editing {
                     if ui.button("Save").clicked() {
                         self.save_note();
@@ -1694,7 +1238,146 @@ if self.show_right {
                     self.open_file(&target);
                 }
             }
-        });
+    }
+}
+
+impl eframe::App for DmApp {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.flush_window_state();
+        if !self.file_sync.allow_close {
+            self.save_before_leaving();
+        }
+        self.runtime.block_on(self.host.stop());
+    }
+
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        #[cfg(target_os = "linux")]
+        while gtk::events_pending() {
+            gtk::main_iteration_do(false);
+        }
+        let monitors = monitor_count();
+        if monitors != self.monitors {
+            self.monitors = monitors;
+            if monitors > 1 {
+                self.show_tv = true;
+            } else if !force_player() {
+                self.show_tv = false;
+            }
+        }
+        if self.player.lock().crawl.is_some()
+            || self.player.lock().video.is_some()
+            || self.player.lock().hyperspace.is_some()
+            || self.player.lock().hourglass.is_some()
+            || self.player.lock().phone.is_some()
+            || self.player.lock().box_of_doom.is_some()
+        {
+            ctx.request_repaint();
+            ctx.request_repaint_of(egui::ViewportId::from_hash_of("tableside-tv"));
+        }
+        if self.player.lock().video.is_none() {
+            self.video.stop();
+        }
+        self.handle_workspace_shortcuts(ctx);
+        self.handle_console_shortcuts(ctx);
+        self.handle_dropped_files(ctx);
+        self.tick_audio(ctx);
+        self.handle_close_request(ctx);
+        self.sync_remote_map_moves();
+        self.tick_file_sync(ctx);
+        self.poll_updates();
+        self.tick_display();
+        self.tick_window_state(ctx, frame);
+        self.sync_file_preview();
+        self.sync_quick_calendar(ctx);
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.sync_console(&ctx);
+        if self.show_tv {
+            let player = self.player.clone();
+            let folder = self.campaign.as_ref().map(|c| c.folder.clone());
+            let mut tv = egui::ViewportBuilder::default()
+                .with_title("Tableside — Players")
+                .with_inner_size([1280.0, 720.0]);
+            let fullscreen = self.display_ui.fullscreen.unwrap_or(self.monitors > 1);
+            if self.monitors > 1 {
+                let monitor = self
+                    .display_ui
+                    .monitor
+                    .filter(|m| *m < self.monitors)
+                    .unwrap_or(1);
+                tv = tv.with_monitor(monitor);
+            }
+            tv = tv.with_fullscreen(fullscreen);
+            static TV_ICON: std::sync::OnceLock<Option<Arc<egui::IconData>>> =
+                std::sync::OnceLock::new();
+            if let Some(icon) = TV_ICON.get_or_init(|| {
+                eframe::icon_data::from_png_bytes(include_bytes!("../../../resources/icon.png"))
+                    .ok()
+                    .map(Arc::new)
+            }) {
+                tv = tv.with_icon(icon.clone());
+            }
+            let mut close = false;
+            let mut toggle_fullscreen = false;
+            ctx.show_viewport_immediate(
+                egui::ViewportId::from_hash_of("tableside-tv"),
+                tv,
+                |ui, _class| {
+                    close = ui.input(|i| i.viewport().close_requested());
+                    toggle_fullscreen = ui.input(|i| {
+                        i.key_pressed(egui::Key::F11)
+                            || (fullscreen && i.key_pressed(egui::Key::Escape))
+                    });
+                    let state = player.lock().clone();
+                    self.restore_tv_style(ui);
+                    draw_tv(
+                        ui,
+                        &state,
+                        folder.as_deref(),
+                        &mut self.tv_textures,
+                        &mut self.video,
+                    );
+                    if fullscreen {
+                        let idle = ui.input(|i| {
+                            let id = egui::Id::unique("tableside-tv-pointer");
+                            let now = i.time;
+                            let moved = i.pointer.delta() != Vec2::ZERO;
+                            ui.ctx().data_mut(|d| {
+                                if moved {
+                                    d.insert_temp(id, now);
+                                }
+                                let last = d.get_temp::<f64>(id).unwrap_or(now);
+                                now - last > 2.0
+                            })
+                        });
+                        if idle {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+                        }
+                    }
+                },
+            );
+            if close {
+                self.show_tv = false;
+            }
+            if toggle_fullscreen {
+                self.display_ui.fullscreen = Some(!fullscreen);
+            }
+        }
+
+        self.draw_slim_header(ui);
+        self.draw_session_strip(ui);
+        self.draw_vtt_share_row(ui);
+        self.draw_update_prompt(&ctx);
+        self.draw_console_dialogs(&ctx);
+        self.draw_close_failure(&ctx);
+        self.draw_new_map(&ctx);
+        self.draw_dice_log(&ctx);
+        self.draw_dice_drawer(ui);
+        self.draw_command_palette(&ctx);
+        self.draw_workspace_panes(ui, frame);
 
         self.apply_note_combat_actions(&ctx);
         self.apply_note_portrait_actions(&ctx);
@@ -1983,6 +1666,7 @@ pub(crate) mod display;
 
 #[path = "quick_links.rs"]
 mod quick_links;
+include!("workspace.rs");
 #[path = "file_preview.rs"]
 mod file_preview;
 

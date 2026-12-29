@@ -10,16 +10,16 @@ use super::dm_tools;
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum DmTool {
+pub(in crate::app) enum DmTool {
     Improvise,
     Npc,
     Links,
 }
 
 impl DmTool {
-    pub(super) const ALL: [DmTool; 3] = [Self::Npc, Self::Improvise, Self::Links];
+    pub(in crate::app) const ALL: [DmTool; 3] = [Self::Npc, Self::Improvise, Self::Links];
 
-    pub(super) fn label(self) -> &'static str {
+    pub(in crate::app) fn label(self) -> &'static str {
         match self {
             Self::Improvise => "Improvise",
             Self::Npc => "NPC",
@@ -27,7 +27,7 @@ impl DmTool {
         }
     }
 
-    pub(super) fn id(self) -> &'static str {
+    pub(in crate::app) fn id(self) -> &'static str {
         match self {
             Self::Improvise => "improvise",
             Self::Npc => "npc",
@@ -339,30 +339,11 @@ enum NpcAction {
 }
 
 impl DmApp {
-    pub(super) fn toggle_dm_tool(&mut self, tool: dm_tools::DmTool) {
-        if self.show_right && self.right == RightPanel::Tool(tool) {
-            self.show_right = false;
-        } else {
-            self.right = RightPanel::Tool(tool);
-            self.show_right = true;
-            self.dm_tools.npc.saved_at = None;
-        }
-    }
-
-    pub(super) fn draw_dm_tool_header(&mut self, ui: &mut egui::Ui) {
-        for tool in DmTool::ALL {
-            let selected = self.show_right && self.right == RightPanel::Tool(tool);
-            if ui.selectable_label(selected, tool.label()).clicked() {
-                self.toggle_dm_tool(tool);
-            }
-        }
-    }
-
-    pub(super) fn draw_dm_tool(&mut self, ui: &mut egui::Ui, tool: DmTool) {
+    pub(in crate::app) fn draw_dm_tool(&mut self, ui: &mut egui::Ui, tool: DmTool) {
         ui.horizontal(|ui| {
             theme::heading(ui, tool.label(), 18.0);
             if ui.small_button("Close").clicked() {
-                self.show_right = false;
+                self.set_pane(Pane::Inspector, false);
             }
         });
         ui.horizontal_wrapped(|ui| {

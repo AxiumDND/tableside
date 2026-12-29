@@ -16,7 +16,7 @@
       },
       {
         "kind": "4.",
-        "text": "Open Combat or Music from the header when you need them. Under the header, Quick holds left and right panel glyphs, Party (name, AC, save DC, passive perception), NPCs (click a portrait to Show it on the player TV while you speak as that character), Conditions, Skills (5e ability + used for), Lookup, Prep (NPC names, Links), Table (Dice, Timer, Improvise), and the in-world Calendar (Hide when unused; Show to players is a sun or moon on the TV). Dice live at the bottom of the left column."
+        "text": "The session strip under the header holds Show to players, Clear, Party, NPCs, Conditions, Skills, Lookup, Prep, Table, the calendar chip, Preview, Dice, Combat, and Music. Ctrl+K opens the command palette. The library, content, and inspector panes each collapse; Ctrl+B, Ctrl+\\, and Ctrl+Shift+B toggle them. Dice opens as a drawer, and Players see is a preview chip."
       },
       {
         "kind": "muted",
@@ -41,11 +41,11 @@
       },
       {
         "kind": "bullet",
-        "text": "Header: campaign name, **Table mode** / **VTT mode**, Campaign, Combat, Music, **Help & settings**. Campaign look lives under Settings (also on `Start Here`). DM-only — the player TV stays black. **Table mode** is the default in-person night: this console and the local player TV. **VTT mode** can **Share table**: this PC hosts the table and shares one table link for the native player client. Players choose a username and password, set a character name, and sign in later with that username. Signed-in players see the shared map, fog, and tokens, may pan and zoom a map, follow art as a fixed picture, and move only the PC token the DM assigned. The player client does not show dice. Internet setup is not verified."
+        "text": "Header: campaign name, **Table** / **VTT**, Campaign, **Settings**, and More. Campaign look lives under Settings (also on `Start Here`). DM-only — the player TV stays black. **Table mode** is the default in-person night: this console and the local player TV. **VTT mode** can **Share table**: this PC hosts the table and shares one table link for the native player client. Share controls appear only in VTT mode. Players choose a username and password, set a character name, and sign in later with that username. Signed-in players see the shared map, fog, and tokens, may pan and zoom a map, follow art as a fixed picture, and move only the PC token the DM assigned. The player client does not show dice. Internet setup is not verified."
       },
       {
         "kind": "bullet",
-        "text": "Left: **Players see** preview, file tree, dice tray — open by default. The left panel icon on the Quick bar hides it so notes get the full width; click it again to bring the sidebar back. Hide the preview if you need height inside the sidebar."
+        "text": "Left library: search, file tree, and Add — open by default. The collapse control sits on the left of the library bar. Drag the splitter to resize, or drag past the minimum to collapse. **Players see** is a preview chip on the session strip; click it to expand the 16:9 card."
       },
       {
         "kind": "bullet",
@@ -53,7 +53,7 @@
       },
       {
         "kind": "bullet",
-        "text": "Right: Combat, Music, a Quick-bar tool page, or this panel — one at a time. The right panel icon on the Quick bar hides it; click it again to bring back the last rail. Lookup, Prep, and Table on that bar open Lookup, NPC, Links, Dice, Timer, and Improvise."
+        "text": "Right inspector: Combat, Music, Lookup, NPC, Improvise, Links, and Settings as tabs. The collapse control sits on the right edge of the inspector bar. A compact combat strip stays visible when another tab is open or the inspector is collapsed. Lookup, Combat, Music, and Dice stay on the session strip."
       },
       {
         "kind": "heading",
@@ -227,7 +227,7 @@
       },
       {
         "kind": "bullet",
-        "text": "`Calendar/Calendar.md` holds the in-world clock as `[!calendar]…[!/calendar]`. The Quick bar shows the date and time in a darker block; hour, day, and Morning buttons write back to that note. Hide collapses it to a Calendar chip. Show to players puts sunrise, morning, afternoon, sunset, or night on the top-right of the player TV — a symbol, not the clock."
+        "text": "`Calendar/Calendar.md` holds the in-world clock as `[!calendar]…[!/calendar]`. The session-strip calendar chip shows the date. Open it for hour, day, and Morning; those buttons write back to that note. Hide calendar chip collapses it. Show sun on TV puts sunrise, morning, afternoon, sunset, or night on the top-right of the player TV — a symbol, not the clock."
       },
       {
         "kind": "bullet",
@@ -357,7 +357,7 @@
       },
       {
         "kind": "1.",
-        "text": "Open a campaign, then press Lookup on the Quick bar."
+        "text": "Open a campaign, then press Lookup on the session strip."
       },
       {
         "kind": "2.",
@@ -393,7 +393,7 @@
       },
       {
         "kind": "paragraph",
-        "text": "On the Quick bar, Prep → NPC. Choose a race (5e) or ancestry (Pathfinder 2e), then a **Name flavor** (Classic fantasy, Norse, Greek mythology, Celtic, Roman, Arabic / desert-fantasy, Slavic, East Asian–inspired). Vampire nights use name tradition instead. Roll names, pick an AI-generated portrait, then New NPC… to write a sheet under `NPCs/` with name, species, art, and stats. Turn off bundled AI art in **Help & settings → Settings → Artwork**."
+        "text": "On the session strip, Prep → NPC. Choose a race (5e) or ancestry (Pathfinder 2e), then a **Name flavor** (Classic fantasy, Norse, Greek mythology, Celtic, Roman, Arabic / desert-fantasy, Slavic, East Asian–inspired). Vampire nights use name tradition instead. Roll names, pick an AI-generated portrait, then New NPC… to write a sheet under `NPCs/` with name, species, art, and stats. Turn off bundled AI art in **Help & settings → Settings → Artwork**."
       },
       {
         "kind": "heading",

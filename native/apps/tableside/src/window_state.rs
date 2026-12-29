@@ -284,7 +284,7 @@ impl super::DmApp {
         self.display_ui.windows.saved_monitor = Some(saved);
     }
 
-    pub(super) fn choose_monitor(&mut self, index: usize, ctx: &egui::Context) {
+    pub(in crate::app) fn choose_monitor(&mut self, index: usize, ctx: &egui::Context) {
         self.display_ui.monitor = Some(index);
         let state = &mut self.display_ui.windows;
         let monitor = state.monitors.get(index).cloned().unwrap_or_default();

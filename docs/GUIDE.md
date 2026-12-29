@@ -39,7 +39,7 @@ With no campaign yet, Tableside copies **Greystead — The Pale Well** (a level-
 | **Sample** | Open the bundled Greystead one-shot (empty start screen only) |
 | **Table mode / VTT mode** | Header switch. **Table mode** (default) is this in-person night. **VTT mode** can **Share table**: this PC serves a local player site and one table link. Players create a username and password, or sign in later. Signed-in players see the shared map, pan and zoom it, and move the PC token the DM assigned. Art stays a fixed follow of the DM picture. Internet port forward and the 5G check are not verified. |
 | **Campaign** | Menu: recent folders, then **Open campaign…** (any folder) or **New campaign…** (system, look, empty folder) |
-| **Quick links** | Strip under the header: sidebar glyphs, **Party**, **Conditions**, **Lookup**, **Prep**, **Table**, **Calendar** (hide when unused; optional sun / moon on the player TV) |
+| **Session strip** | One strip under the header: library toggle, Back / Next, **Show to players**, **Clear**, **Party**, **NPCs**, **Conditions**, **Skills**, **Lookup**, **Prep**, **Table**, calendar chip, **Preview**, **Dice**, **Combat**, **Music**, and the command palette |
 
 **Open** reads any folder and fills in missing standard folders. Folders without `"system"` in `campaign.json` run as D&D 5e. You can change the **look** later (Classic, Light, Sci-fi, Vampire, Cyberpunk, Digital rain) from **Help & settings** or **Start Here**. You cannot change the system pack mid-campaign.
 
@@ -47,18 +47,18 @@ With no campaign yet, Tableside copies **Greystead — The Pale Well** (a level-
 
 | Window | What it is for |
 | --- | --- |
-| **DM console** | Notes, combat, music, Quick-bar tools, dice. Only you see this. |
+| **DM console** | Notes, combat, music, session-strip tools, dice. Only you see this. |
 | **Player view** | Fullscreen on the TV. Picture, map (crop / fog / tokens), initiative overlay, or crawl. Black when idle. |
 
-Click the left **Players see** preview to place the player window on the table TV. **Close** on that preview shuts the player window so you can use the TV for something else. **Show to players** or picking a monitor opens it again.
+Click **Preview** on the session strip to expand **Players see**, then place the player window on the table TV. **Hide preview** leaves the chip in place. **Show to players** or picking a monitor opens the player window again.
 
-**Clear** (header, preview, or `Alt+X`) blanks the TV. It does **not** stop music.
+**Clear** (session strip, preview, or `Alt+X`) blanks the TV. It does **not** stop music.
 
 ## A typical night
 
 ### 1. Open tonight’s notes
 
-The left **Files** list is your campaign folder. Click a note to open it in the center. The **Quick** strip under the header keeps Party AC / save DC / PP, condition text, Lookup / Prep / Table, and the in-world date one click away. **−Day** / **◀h** sit before the date; **▶h** / **+Day** / **Morning** sit after Day / Night. **⚙** picks Gregorian, Forgotten Realms, Greyhawk, or a custom week. The left and right panel buttons on that strip hide the file column and the right rail.
+The left **Library** is your campaign folder. Click a note to open it in the center. The session strip under the header keeps Party AC / save DC / PP, condition text, Lookup / Prep / Table, and the in-world date one click away. Click the calendar chip for **−Day** / **◀h** / **▶h** / **+Day** / **Morning**. **Calendar settings** picks Gregorian, Forgotten Realms, Greyhawk, or a custom week. Collapse the library with the control on the left of its bar, the content pane from **Hide content**, and the inspector with the control on the right of the inspector bar. `Ctrl+B`, `Ctrl+\`, and `Ctrl+Shift+B` do the same.
 
 - Folders start collapsed. Opening a file expands its folder.
 - Click the search icon next to Files, or press `Ctrl+F` / `/`, to find a note by name. `Esc` clears, then hides the box.
@@ -172,7 +172,7 @@ Other looks still show the card so the note stays readable. Play stays disabled 
 
 ### 7. Look something up
 
-**Quick → Lookup** searches the open campaign’s system pack offline.
+**Lookup** on the session strip searches the open campaign’s system pack offline.
 
 | Pack | What you get |
 | --- | --- |
@@ -184,17 +184,17 @@ Filter chips narrow the category. From a result you can **Add to combat** (monst
 
 Optional PHB / DMG text dumps go in the app `Additional Books/` folder — not in the campaign. Details: [Additional Books/README.md](../Additional%20Books/README.md). Use the **Additional books** link in Lookup.
 
-**Quick → Prep → NPC** rolls a few names from race (5e) or ancestry (Pathfinder 2e), with a **Name flavor** picker (Classic fantasy, Norse, Greek mythology, Celtic, Roman, Arabic / desert-fantasy, Slavic, East Asian–inspired). Vampire uses name tradition instead. Copy one, or **New NPC…** to write a sheet under `NPCs/`.
+**Prep → NPC** rolls a few names from race (5e) or ancestry (Pathfinder 2e), with a **Name flavor** picker (Classic fantasy, Norse, Greek mythology, Celtic, Roman, Arabic / desert-fantasy, Slavic, East Asian–inspired). Vampire uses name tradition instead. Copy one, or **New NPC…** to write a sheet under `NPCs/`.
 
-**Quick → Table → Improvise** is 2024 potions of healing and on-the-fly hazard damage.
+**Table → Improvise** is 2024 potions of healing and on-the-fly hazard damage.
 
-**Quick → Prep → Links** is a short list of curated D&D reference sites (opens in your browser).
+**Prep → Links** is a short list of curated D&D reference sites (opens in your browser).
 
-**Quick → Table → Timer** fades a full hourglass onto the player TV. **Show** first, then **Start** when the table should begin deciding. Change the minutes while it waits to retune the glass. Pause, reset, or fade out. Optional chime on the Music soundboard Sfx layer at zero.
+**Table → Timer** fades a full hourglass onto the player TV. **Show** first, then **Start** when the table should begin deciding. Change the minutes while it waits to retune the glass. Pause, reset, or fade out. Optional chime on the Music soundboard Sfx layer at zero.
 
 ### 8. Roll dice
 
-The **dice tray** sits at the bottom of the left column. Quick d4–d20 buttons, plus a custom expression (`2d6+3`). **View log** opens every roll this session with the full breakdown. Choose the player TV **dice bag** look (Ivory resin by default, or Obsidian, Ruby translucent, and others) under Help & settings → Settings → Dice. Tray rolls and sheet chips (Init, scores, saves, attacks, damage) throw 3D dice across the player TV. Most dice land the result face flat to the screen; a d4 sits on a face as a pyramid, result at the top point. A d100 throws tens (00–90) and ones (0–9). The total and modifier stay on the right-hand card. Rolls also feed combat.
+**Dice** on the session strip opens the dice drawer. The strip keeps the last roll visible. The drawer has d4–d20 buttons, plus a custom expression (`2d6+3`). **Table → Dice** is still Box of Doom. **View log** opens every roll this session with the full breakdown. Choose the player TV **dice bag** look (Ivory resin by default, or Obsidian, Ruby translucent, and others) under Help & settings → Settings → Dice. Tray rolls and sheet chips (Init, scores, saves, attacks, damage) throw 3D dice across the player TV. Most dice land the result face flat to the screen; a d4 sits on a face as a pyramid, result at the top point. A d100 throws tens (00–90) and ones (0–9). The total and modifier stay on the right-hand card. Rolls also feed combat.
 
 ## After the session
 
@@ -212,6 +212,10 @@ The **dice tray** sits at the bottom of the left column. Quick d4–d20 buttons,
 | `Alt+X` | Clear the player screen (does not stop music) |
 | `Alt+T` | Next combat turn |
 | `Alt+←` | Back in note history |
+| `Ctrl+K` | Command palette |
+| `Ctrl+B` | Collapse or expand the library |
+| `Ctrl+Shift+B` | Collapse or expand the inspector |
+| `Ctrl+\` | Collapse or expand the content pane |
 | `Ctrl+F` or `/` | Find a file |
 | `Ctrl+S` | Save while editing |
 | `Esc` | Cancel edit, or close search / dialogs |
@@ -220,7 +224,7 @@ The **dice tray** sits at the bottom of the left column. Quick d4–d20 buttons,
 
 | Symptom | Fix |
 | --- | --- |
-| No player window | Click **Players see**, or pick a monitor, or press **Show to players** |
+| No player window | Expand **Preview**, pick a monitor, or press **Show to players** |
 | Picture does not change | Select the image first (caption says selected), then Show |
 | Music is silent | Check **Output**, Master / Music mute, and that files sit in `Audio/Music/<mood>/` — not in `Audio/` itself |
 | Crawl Play is grey | Campaign look must be Sci-fi |

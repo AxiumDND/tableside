@@ -522,7 +522,7 @@ impl DmApp {
         self.publish_player();
     }
 
-    pub(super) fn clear_display(&mut self) {
+    pub(in crate::app) fn clear_display(&mut self) {
         {
             let mut player = self.player.lock();
             player.clear_picture();

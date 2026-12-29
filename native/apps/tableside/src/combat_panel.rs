@@ -284,18 +284,14 @@ impl DmApp {
         }
     }
 
-    pub(super) fn dice_panel_height(&self) -> f32 {
-        let mut height = 272.0;
-        if !self.combat_ui.dice.is_empty() {
-            height += 30.0;
+    pub(in crate::app) fn last_roll_label(&self) -> String {
+        match self.combat_ui.dice.first() {
+            Some(entry) => format!("{} = {}", entry.result.expr, entry.result.total),
+            None => "Dice".into(),
         }
-        if !self.combat_ui.dice_error.is_empty() {
-            height += 22.0;
-        }
-        height
     }
 
-    pub(super) fn draw_dice_tray(&mut self, ui: &mut egui::Ui) {
+    pub(in crate::app) fn draw_dice_tray(&mut self, ui: &mut egui::Ui) {
         ui.scope(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(4.0, 5.0);
             ui.spacing_mut().button_padding = Vec2::new(5.0, 3.0);
@@ -707,7 +703,7 @@ impl DmApp {
         self.persist_combat();
     }
 
-    pub(super) fn draw_combat(&mut self, ui: &mut egui::Ui) {
+    pub(in crate::app) fn draw_combat(&mut self, ui: &mut egui::Ui) {
         theme::heading(ui, "Combat", 20.0);
         let mut actions: Vec<CombatAction> = Vec::new();
         let mut dirty = false;
@@ -726,12 +722,12 @@ impl DmApp {
             ui.spacing_mut().item_spacing = Vec2::new(5.0, 5.0);
             ui.spacing_mut().button_padding = Vec2::new(7.0, 3.0);
             let combat = &mut campaign.combat;
+            if empty {
+                return;
+            }
             ui.horizontal_wrapped(|ui| {
                 if combat.round == 0 {
-                    if ui
-                        .add_enabled(!empty, egui::Button::new("Start combat"))
-                        .clicked()
-                    {
+                    if ui.button("Start combat").clicked() {
                         combat.start();
                         dirty = true;
                     }
@@ -846,10 +842,22 @@ impl DmApp {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(5.0, 5.0);
                 if campaign.combat.combatants.is_empty() {
-                    ui.label(
-                        egui::RichText::new("No combatants yet. Add the players to begin.")
-                            .color(theme::muted()),
-                    );
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Add all players").clicked() {
+                            actions.push(CombatAction::AddParty);
+                        }
+                    });
+                    if !encounters.is_empty() {
+                        ui.label(egui::RichText::new("Encounters in this note").color(theme::gold()));
+                        for (i, encounter) in encounters.iter().enumerate() {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(&encounter.title);
+                                if ui.small_button("Add to initiative").clicked() {
+                                    actions.push(CombatAction::AddEncounter(i));
+                                }
+                            });
+                        }
+                    }
                 }
                 let active_id = campaign.combat.active_id.clone();
                 let started = campaign.combat.round > 0;
@@ -1107,7 +1115,9 @@ impl DmApp {
                 ui.add_space(4.0);
                 ui.separator();
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Add all players").clicked() {
+                    if !campaign.combat.combatants.is_empty()
+                        && ui.button("Add all players").clicked()
+                    {
                         actions.push(CombatAction::AddParty);
                     }
                     if let Some(map) = self.map_data.as_ref() {
@@ -1122,7 +1132,7 @@ impl DmApp {
                     }
                 });
 
-                if !encounters.is_empty() {
+                if !encounters.is_empty() && !campaign.combat.combatants.is_empty() {
                     ui.label(egui::RichText::new("Encounters in this note").color(theme::gold()));
                     for (i, encounter) in encounters.iter().enumerate() {
                         ui.horizontal_wrapped(|ui| {

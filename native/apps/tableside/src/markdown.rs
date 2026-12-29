@@ -1555,7 +1555,7 @@ impl Renderer<'_, '_, '_> {
                 ui.label(egui::RichText::new(label).size(16.0).color(ink()));
                 ui.label(
                     egui::RichText::new(
-                        "Advance hours and days from the Quick bar. This block is the in-world clock.",
+                        "Advance hours and days from the session-strip calendar chip. This block is the in-world clock.",
                     )
                     .size(13.0)
                     .color(muted()),

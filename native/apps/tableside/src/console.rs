@@ -59,14 +59,14 @@ enum Dialog {
     DiscardEdits,
 }
 
-pub(super) struct ConsoleState {
+pub(in crate::app) struct ConsoleState {
     pub(super) prefs: Value,
     pub(super) campaign_prefs: Value,
     dialog: Option<Dialog>,
     dialog_error: String,
     dialog_focus: bool,
     search_focus: bool,
-    lookup_focus: bool,
+    pub(in crate::app) lookup_focus: bool,
     search_content: bool,
     pub(super) search_cache: Option<(String, bool, Vec<FileSearchHit>)>,
     expanded: HashSet<String>,
@@ -131,7 +131,7 @@ impl DmApp {
         self.console.classic_style = Some(ctx.global_style());
         self.console.prefs = settings::app_settings(&self.data_dir);
         let prefs = self.console.prefs.clone();
-        self.show_left = prefs["showLeftSidebar"].as_bool().unwrap_or(true);
+        self.restore_workspace();
         match prefs.get("rightPanel") {
             Some(Value::Null) => self.show_right = false,
             Some(Value::String(panel)) => {
@@ -150,6 +150,7 @@ impl DmApp {
             }
             _ => {}
         }
+        self.ensure_pane_open();
         let zoom = prefs["consoleZoom"].as_f64().unwrap_or(1.0) as f32;
         ctx.set_zoom_factor(zoom.clamp(0.7, 1.6));
         self.console_campaign_loaded();
@@ -180,7 +181,7 @@ impl DmApp {
         }
     }
 
-    fn report_settings(&mut self, result: std::io::Result<()>) {
+    pub(in crate::app) fn report_settings(&mut self, result: std::io::Result<()>) {
         if let Err(error) = result {
             self.status = format!("Could not save settings: {error}");
         }
@@ -519,11 +520,12 @@ impl DmApp {
 
     pub(super) fn focus_file_search(&mut self) {
         self.show_left = true;
+        self.show_center = true;
         self.show_file_search = true;
         self.console.search_focus = true;
     }
 
-    pub(super) fn draw_files_header(&mut self, ui: &mut egui::Ui) {
+    pub(in crate::app) fn draw_files_header(&mut self, ui: &mut egui::Ui) {
         let mut actions = Vec::new();
         ui.horizontal_wrapped(|ui| {
             theme::heading(ui, "Files", 18.0);
@@ -701,7 +703,7 @@ impl DmApp {
         }
     }
 
-    pub(super) fn draw_file_tree(&mut self, ui: &mut egui::Ui) {
+    pub(in crate::app) fn draw_file_tree(&mut self, ui: &mut egui::Ui) {
         let mut actions = Vec::new();
         let Some(campaign) = &self.campaign else {
             ui.label(egui::RichText::new("Open a campaign to see files.").color(theme::muted()));
@@ -1206,7 +1208,7 @@ impl DmApp {
         self.status = format!("Moved to {to}.");
     }
 
-    pub(super) fn go_next_file(&mut self) {
+    pub(in crate::app) fn go_next_file(&mut self) {
         let next = self
             .campaign
             .as_ref()
@@ -1675,7 +1677,11 @@ fn menu_action(ui: &mut egui::Ui, actions: &mut Vec<FileAction>, label: &str, ac
     }
 }
 
-const SHORTCUTS: [(&str, &str); 16] = [
+const SHORTCUTS: [(&str, &str); 20] = [
+    ("Ctrl+K", "Command palette"),
+    ("Ctrl+B", "Collapse or expand the library"),
+    ("Ctrl+Shift+B", "Collapse or expand the inspector"),
+    ("Ctrl+\\", "Collapse or expand the content pane"),
     ("Ctrl+F or /", "Search campaign files"),
     ("Ctrl+Shift+F", "Search Lookup"),
     ("Ctrl+O", "Open a campaign"),
@@ -1698,11 +1704,11 @@ const SHORTCUTS: [(&str, &str); 16] = [
 ];
 
 impl DmApp {
-    pub(super) fn draw_settings(&mut self, ui: &mut egui::Ui) {
+    pub(in crate::app) fn draw_settings(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             theme::heading(ui, "Help & settings", 20.0);
             if ui.small_button("Close").clicked() {
-                self.show_right = false;
+                self.set_pane(Pane::Inspector, false);
             }
         });
         ui.separator();
@@ -1716,10 +1722,21 @@ impl DmApp {
                 egui::CollapsingHeader::new("Layout")
                     .default_open(false)
                     .show(ui, |ui| {
-                        ui.checkbox(&mut self.show_left, "Show Files sidebar");
-                        let mut preview = self.pref_bool("showPlayerPreview", true);
-                        if ui.checkbox(&mut preview, "Show player preview").changed() {
-                            self.set_pref("showPlayerPreview", json!(preview));
+                        let mut library = self.show_left;
+                        if ui.checkbox(&mut library, "Show library").changed() {
+                            self.set_pane(Pane::Library, library);
+                        }
+                        let mut content = self.show_center;
+                        if ui.checkbox(&mut content, "Show content").changed() {
+                            self.set_pane(Pane::Content, content);
+                        }
+                        let mut inspector = self.show_right;
+                        if ui.checkbox(&mut inspector, "Show inspector").changed() {
+                            self.set_pane(Pane::Inspector, inspector);
+                        }
+                        let mut preview = self.preview_expanded;
+                        if ui.checkbox(&mut preview, "Expand player preview").changed() {
+                            self.preview_expanded = preview;
                         }
                         let mut zoom = ui.ctx().zoom_factor();
                         if ui
@@ -2017,7 +2034,7 @@ impl DmApp {
         }
     }
 
-    pub(super) fn draw_digital_rain(&self, ui: &egui::Ui) {
+    pub(in crate::app) fn draw_digital_rain(&self, ui: &egui::Ui) {
         if self.console_theme() != "matrix"
             || self.console.campaign_prefs["digitalRain"].as_bool() == Some(false)
         {
@@ -2106,10 +2123,9 @@ impl DmApp {
             }
             if pressed(Key::Comma) {
                 if self.show_right && self.right == RightPanel::Settings {
-                    self.show_right = false;
+                    self.set_pane(Pane::Inspector, false);
                 } else {
-                    self.right = RightPanel::Settings;
-                    self.show_right = true;
+                    self.open_inspector(RightPanel::Settings);
                 }
             }
             let zoom = ctx.zoom_factor();

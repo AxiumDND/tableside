@@ -1079,7 +1079,7 @@ pub fn write_into_note(
 
 pub fn note_template(definition: &CalendarDefinition, now: CalendarInstant) -> String {
     format!(
-        "# Calendar\n\nThe live date sits on the Quick bar. Advance hours and days there. This note is the setup — type, months, weekdays, and how long a day is.\n\n{}\n",
+        "# Calendar\n\nThe live date sits on the session strip. Advance hours and days there. This note is the setup — type, months, weekdays, and how long a day is.\n\n{}\n",
         fence("", &serialize(definition, now))
     )
 }
