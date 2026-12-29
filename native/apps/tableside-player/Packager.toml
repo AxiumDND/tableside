@@ -1,7 +1,7 @@
 name = "Tableside-Player"
 product-name = "Tableside Player"
 identifier = "com.tableside.player"
-version = "1.9.1"
+version = "2.0.0"
 authors = ["Tableside"]
 description = "Tableside downloadable player client"
 homepage = "https://github.com/AxiumDND/tableside"
