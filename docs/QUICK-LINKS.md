@@ -22,7 +22,7 @@ The header keeps campaign, Table / VTT, Settings, and overflow. Mid-session fact
 | **Table** | Dice (Box of Doom), Timer, and Improvise. |
 | **Calendar chip** | Short date. Opens −Day / hour / +Day / Morning, the calendar note, **Show sun on TV**, hide the chip, and Calendar settings. Setup is `Calendar/Calendar.md`. Notes: [CALENDAR.md](CALENDAR.md). |
 | **Preview** | Opens Players see. Hover shows the current caption. The expanded card has Hide preview, Clear, Show player TV, Windowed / Fullscreen, and Display. |
-| **Dice** | Opens the dice drawer. After a roll, the strip shows the last result. |
+| **Dice** | After a roll, the strip shows the last result. With the library collapsed, this opens the dice tray as a drawer. |
 | **Combat** / **Music** | Opens that inspector tab. |
 | **Prep / Session / Map** | Pane presets. Prep opens the library and content. Session keeps content and Combat. Map keeps the battlemap large. |
 | **⌘K** | Command palette (`Ctrl+K`). |

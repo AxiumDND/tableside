@@ -16,7 +16,7 @@
       },
       {
         "kind": "4.",
-        "text": "The session strip under the header holds Show to players, Clear, Party, NPCs, Conditions, Skills, Lookup, Prep, Table, the calendar chip, Preview, Dice, Combat, and Music. Ctrl+K opens the command palette. The library, content, and inspector panes each collapse; Ctrl+B, Ctrl+\\, and Ctrl+Shift+B toggle them. Dice opens as a drawer, and Players see is a preview chip."
+        "text": "The session strip under the header holds Show to players, Clear, Party, NPCs, Conditions, Skills, Lookup, Prep, Table, the calendar chip, Preview, Dice, Combat, and Music. Ctrl+K opens the command palette. The library, content, and inspector panes each collapse; Ctrl+B, Ctrl+\\, and Ctrl+Shift+B toggle them. The dice tray sits at the bottom of the library. When the library is collapsed, Dice on the strip opens that tray as a drawer. Players see is a preview chip."
       },
       {
         "kind": "muted",
@@ -45,7 +45,7 @@
       },
       {
         "kind": "bullet",
-        "text": "Left library: search, file tree, and Add — open by default. The collapse control sits on the left of the library bar. Drag the splitter to resize, or drag past the minimum to collapse. **Players see** is a preview chip on the session strip; click it to expand the 16:9 card."
+        "text": "Left library: search, file tree, Add, and the dice tray at the bottom — open by default. The collapse control sits on the left of the library bar. Drag the splitter to resize, or drag past the minimum to collapse. **Players see** is a preview chip on the session strip; click it to expand the 16:9 card."
       },
       {
         "kind": "bullet",
@@ -430,7 +430,7 @@
       },
       {
         "kind": "paragraph",
-        "text": "Bottom of the left column: d4–d100 plus a custom expression such as `2d6+3`. Use Adv or Dis for d20 rolls. Uncheck Show rolls to players to keep tray and statblock rolls off the player TV; uncheck Play roll sound to mute the clatter (one die, two dice, and a handful each have their own recording). The tray keeps the latest roll plus four lines; View log opens every roll this session with the faces and bonus. Clear log empties both. Tray rolls and sheet chips (Init, scores, saves, to-hit, damage) throw 3D dice across the player TV, including the modifier on the right-hand card. Most dice land the result face flat to the screen; a d4 sits on a face as a pyramid, with the result at the top point. A d100 throws a tens die (00–90) and a ones die (0–9). The compact Players-see preview and Box of Doom stay on the card. In 5e campaigns, damage chips on statblocks also offer Crit (double the dice)."
+        "text": "Bottom of the left library: d4–d100 plus a custom expression such as `2d6+3`. When the library is collapsed, Dice on the session strip opens the same tray as a drawer. Use Adv or Dis for d20 rolls. Uncheck Show rolls to players to keep tray and statblock rolls off the player TV; uncheck Play roll sound to mute the clatter (one die, two dice, and a handful each have their own recording). The tray keeps the latest roll plus four lines; View log opens every roll this session with the faces and bonus. Clear log empties both. Tray rolls and sheet chips (Init, scores, saves, to-hit, damage) throw 3D dice across the player TV, including the modifier on the right-hand card. Most dice land the result face flat to the screen; a d4 sits on a face as a pyramid, with the result at the top point. A d100 throws a tens die (00–90) and a ones die (0–9). The compact Players-see preview and Box of Doom stay on the card. In 5e campaigns, damage chips on statblocks also offer Crit (double the dice)."
       },
       {
         "kind": "heading",

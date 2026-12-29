@@ -87,6 +87,21 @@ pub(super) fn collapse_blocked(open: [bool; 3], pane: usize) -> bool {
     open[pane] && open.iter().filter(|flag| **flag).count() == 1
 }
 
+/// The always-on dice tray lives at the bottom of the expanded library, matching Electron.
+pub(super) fn library_hosts_dice_tray(library_expanded: bool) -> bool {
+    library_expanded
+}
+
+/// When the library is collapsed, Dice on the session strip still opens the tray as a drawer.
+pub(super) fn dice_drawer_should_show(drawer_open: bool, library_expanded: bool) -> bool {
+    drawer_open && !library_expanded
+}
+
+fn preview_card_height(width: f32) -> f32 {
+    // Separator, heading row, 16:9 preview, and TV controls.
+    72.0 + width * 9.0 / 16.0
+}
+
 impl DmApp {
     pub(super) fn restore_workspace(&mut self) {
         let prefs = &self.console.prefs;
@@ -497,10 +512,17 @@ impl DmApp {
                     self.draw_session_menus(ui);
                     ui.separator();
                     let last = self.last_roll_label();
+                    let library_open = self.show_left;
+                    let dice_hover = if library_open {
+                        "Dice tray is at the bottom of the library"
+                    } else {
+                        "Dice drawer"
+                    };
                     if ui
-                        .selectable_label(self.dice_drawer_open, last)
-                        .on_hover_text("Dice drawer")
+                        .selectable_label(self.dice_drawer_open && !library_open, last)
+                        .on_hover_text(dice_hover)
                         .clicked()
+                        && !library_open
                     {
                         self.dice_drawer_open = !self.dice_drawer_open;
                     }
@@ -862,7 +884,7 @@ impl DmApp {
     }
 
     pub(super) fn draw_dice_drawer(&mut self, ui: &mut egui::Ui) {
-        if !self.dice_drawer_open {
+        if !dice_drawer_should_show(self.dice_drawer_open, self.show_left) {
             return;
         }
         egui::Panel::bottom("dice-drawer")
@@ -942,14 +964,30 @@ impl DmApp {
             theme::heading(ui, "Library", 16.0);
         });
         self.draw_files_header(ui);
+        let dice_height = if library_hosts_dice_tray(expanded) {
+            self.dice_panel_height()
+        } else {
+            0.0
+        };
+        let preview_height = if self.show_left && self.preview_expanded {
+            preview_card_height(ui.available_width())
+        } else {
+            0.0
+        };
+        let tree_height = (ui.available_height() - dice_height - preview_height).max(80.0);
         egui::ScrollArea::vertical()
             .id_salt("tree")
+            .max_height(tree_height)
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 self.draw_file_tree(ui);
             });
         if self.show_left {
             self.draw_preview_card(ui);
+        }
+        if library_hosts_dice_tray(expanded) {
+            ui.separator();
+            self.draw_dice_tray(ui);
         }
     }
 
@@ -1275,7 +1313,11 @@ impl DmApp {
             PaletteAction::Lookup => self.open_inspector(RightPanel::Lookup),
             PaletteAction::Combat => self.open_inspector(RightPanel::Combat),
             PaletteAction::Music => self.open_inspector(RightPanel::Music),
-            PaletteAction::Dice => self.dice_drawer_open = true,
+            PaletteAction::Dice => {
+                if !self.show_left {
+                    self.dice_drawer_open = true;
+                }
+            }
             PaletteAction::ToggleLibrary => self.toggle_library(),
             PaletteAction::ToggleContent => self.toggle_content(),
             PaletteAction::ToggleInspector => self.toggle_inspector(),
@@ -1663,5 +1705,24 @@ mod tests {
         ] {
             assert_eq!(SessionMode::from_id(mode.id()), mode);
         }
+    }
+
+    #[test]
+    fn expanded_library_hosts_the_dice_tray() {
+        assert!(super::library_hosts_dice_tray(true));
+        assert!(!super::library_hosts_dice_tray(false));
+    }
+
+    #[test]
+    fn dice_drawer_covers_a_collapsed_library() {
+        assert!(super::dice_drawer_should_show(true, false));
+        assert!(!super::dice_drawer_should_show(true, true));
+        assert!(!super::dice_drawer_should_show(false, false));
+        assert!(!super::dice_drawer_should_show(false, true));
+    }
+
+    #[test]
+    fn preview_card_reserves_a_sixteen_by_nine_well() {
+        assert!((super::preview_card_height(320.0) - (72.0 + 180.0)).abs() < f32::EPSILON);
     }
 }
