@@ -1,7 +1,7 @@
 name = "Tableside"
 product-name = "Tableside"
 identifier = "com.tableside.dm"
-version = "2.0.0"
+version = "2.1.0"
 authors = ["Tableside"]
 description = "Tableside DM console, local player TV, and house host"
 homepage = "https://github.com/AxiumDND/tableside"
