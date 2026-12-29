@@ -24,7 +24,7 @@ impl DmApp {
         self.show_web = true;
     }
 
-    pub(super) fn toggle_web_sheet(&mut self) {
+    pub(in crate::app) fn toggle_web_sheet(&mut self) {
         self.show_web = !self.show_web;
         if self.show_web {
             if let Some(url) = self.current_web_sheet() {

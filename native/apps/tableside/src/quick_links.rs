@@ -4,23 +4,23 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use tableside_core::calendar::{self, CalendarType, CampaignCalendar, QuickCondition};
-use tableside_core::quick_links::{self as data, QuickSheet};
+use tableside_core::quick_links::{self as data};
 
 #[derive(Default)]
 pub(super) struct QuickState {
     folder: Option<PathBuf>,
     initialized: bool,
     refreshed: Option<Instant>,
-    calendar_path: String,
-    calendar: Option<CampaignCalendar>,
-    npc_query: String,
-    condition_query: String,
-    skill_query: String,
-    picked_condition: Option<String>,
-    picked_skill: Option<String>,
+    pub(in crate::app) calendar_path: String,
+    pub(in crate::app) calendar: Option<CampaignCalendar>,
+    pub(in crate::app) npc_query: String,
+    pub(in crate::app) condition_query: String,
+    pub(in crate::app) skill_query: String,
+    pub(in crate::app) picked_condition: Option<String>,
+    pub(in crate::app) picked_skill: Option<String>,
     pub(super) settings: Option<CalendarDraft>,
-    dice_open: bool,
-    timer_open: bool,
+    pub(in crate::app) dice_open: bool,
+    pub(in crate::app) timer_open: bool,
     timer_minutes: u32,
 }
 
@@ -65,73 +65,6 @@ fn same_path(a: &str, b: &str) -> bool {
     } else {
         a == b
     }
-}
-
-fn menu<R>(
-    ui: &mut egui::Ui,
-    label: &str,
-    width: f32,
-    active: bool,
-    content: impl FnOnce(&mut egui::Ui) -> R,
-) -> bool {
-    let button = egui::Button::new(label).selected(active);
-    let config = egui::containers::menu::MenuConfig::new()
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-    let (_, inner) = egui::containers::menu::MenuButton::from_button(button)
-        .config(config)
-        .ui(ui, |ui| {
-            ui.set_width(width);
-            ui.spacing_mut().item_spacing = Vec2::new(6.0, 5.0);
-            content(ui)
-        });
-    inner.is_some()
-}
-
-fn filter(ui: &mut egui::Ui, query: &mut String) -> String {
-    ui.add(
-        egui::TextEdit::singleline(query)
-            .hint_text("Filter…")
-            .desired_width(f32::INFINITY),
-    );
-    query.trim().to_lowercase()
-}
-
-fn dash(value: &str) -> &str {
-    if value.trim().is_empty() {
-        "—"
-    } else {
-        value.trim()
-    }
-}
-
-fn panel_toggle(ui: &mut egui::Ui, left: bool, open: bool) -> egui::Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(28.0, 24.0), Sense::click());
-    let color = if open { gold() } else { theme::muted() };
-    let painter = ui.painter();
-    let visuals = ui.style().interact(&response);
-    painter.rect(
-        rect,
-        4.0,
-        visuals.weak_bg_fill,
-        visuals.bg_stroke,
-        egui::StrokeKind::Inside,
-    );
-    let icon = Rect::from_center_size(rect.center(), Vec2::new(16.0, 12.0));
-    let stroke = egui::Stroke::new(1.2, color);
-    painter.rect_stroke(icon, 1.0, stroke, egui::StrokeKind::Inside);
-    let x = if left {
-        icon.left() + 5.0
-    } else {
-        icon.right() - 5.0
-    };
-    painter.line_segment(
-        [Pos2::new(x, icon.top()), Pos2::new(x, icon.bottom())],
-        stroke,
-    );
-    let name = if left { "left sidebar" } else { "right panel" };
-    let label = format!("{} {name}", if open { "Hide" } else { "Show" });
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
-    response.on_hover_text(label)
 }
 
 impl DmApp {
@@ -200,14 +133,29 @@ impl DmApp {
         }
     }
 
-    fn publish_quick_calendar(&mut self, ctx: &egui::Context) {
+    pub(in crate::app) fn publish_quick_calendar(&mut self, ctx: &egui::Context) {
         self.refresh_quick_calendar();
         self.sync_quick_calendar(ctx);
     }
 
-    fn set_calendar_pref(&mut self, ctx: &egui::Context, key: &str, value: bool) {
+    pub(in crate::app) fn set_calendar_pref(&mut self, ctx: &egui::Context, key: &str, value: bool) {
         self.set_pref(key, serde_json::json!(value));
         self.publish_quick_calendar(ctx);
+    }
+
+    pub(in crate::app) fn shift_calendar_days(&mut self, days: i64) -> Result<(), String> {
+        let path = self.quick.calendar_path.clone();
+        self.change_calendar(&path, Change::Shift(Shift::Days(days)))
+    }
+
+    pub(in crate::app) fn shift_calendar_hours(&mut self, hours: i64) -> Result<(), String> {
+        let path = self.quick.calendar_path.clone();
+        self.change_calendar(&path, Change::Shift(Shift::Hours(hours)))
+    }
+
+    pub(in crate::app) fn shift_calendar_morning(&mut self) -> Result<(), String> {
+        let path = self.quick.calendar_path.clone();
+        self.change_calendar(&path, Change::Shift(Shift::Morning))
     }
 
     fn change_calendar(&mut self, path: &str, change: Change) -> Result<(), String> {
@@ -267,7 +215,7 @@ impl DmApp {
         Ok(())
     }
 
-    fn quick_open_note(&mut self, path: &str) {
+    pub(in crate::app) fn quick_open_note(&mut self, path: &str) {
         if self.is_open_note(path) {
             self.show_web = false;
             return;
@@ -287,7 +235,7 @@ impl DmApp {
         self.open_file(path);
     }
 
-    fn show_quick_portrait(&mut self, image: &str, title: &str) {
+    pub(in crate::app) fn show_quick_portrait(&mut self, image: &str, title: &str) {
         {
             let mut player = self.player.lock();
             player.image_src = Some(tabledm_file_url(image));
@@ -303,7 +251,7 @@ impl DmApp {
         self.status = format!("Showing {title} to players.");
     }
 
-    fn open_calendar_settings(&mut self) {
+    pub(in crate::app) fn open_calendar_settings(&mut self) {
         let Some(folder) = self.campaign.as_ref().map(|c| c.folder.clone()) else {
             self.status = "Open a campaign to set its calendar.".into();
             return;
@@ -340,7 +288,7 @@ impl DmApp {
         });
     }
 
-    fn quick_conditions(&self) -> Vec<QuickCondition> {
+    pub(in crate::app) fn quick_conditions(&self) -> Vec<QuickCondition> {
         let system = self
             .campaign
             .as_ref()
@@ -374,407 +322,7 @@ impl DmApp {
         conditions
     }
 
-    pub(super) fn draw_quick_links(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        self.sync_quick_calendar(&ctx);
-        egui::Panel::top("quick-links")
-            .frame(theme::panel(theme::panel_fill(), 5))
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing = Vec2::new(5.0, 4.0);
-                ui.spacing_mut().button_padding = Vec2::new(7.0, 3.0);
-                ui.spacing_mut().interact_size.y = 23.0;
-                ui.horizontal_wrapped(|ui| {
-                    if panel_toggle(ui, true, self.show_left).clicked() {
-                        self.show_left = !self.show_left;
-                    }
-                    let mut open: Option<String> = None;
-                    let mut portrait: Option<(String, String)> = None;
-
-                    menu(ui, "Party", 400.0, false, |ui| {
-                        let party: Vec<QuickSheet> =
-                            self.campaign.as_ref().map(data::party).unwrap_or_default();
-                        if party.is_empty() {
-                            ui.label("No Party sheets yet.");
-                            return;
-                        }
-                        egui::ScrollArea::vertical()
-                            .max_height(320.0)
-                            .show(ui, |ui| {
-                                egui::Grid::new("quick-party")
-                                    .num_columns(4)
-                                    .striped(true)
-                                    .spacing([12.0, 5.0])
-                                    .show(ui, |ui| {
-                                        ui.strong("Name");
-                                        ui.strong("AC").on_hover_text("Armor Class");
-                                        ui.strong("DC").on_hover_text("Spell save DC");
-                                        ui.strong("PP").on_hover_text("Passive Perception");
-                                        ui.end_row();
-                                        for row in &party {
-                                            if ui
-                                                .add(
-                                                    egui::Button::new(&row.name)
-                                                        .frame(false)
-                                                        .min_size(Vec2::new(230.0, 22.0)),
-                                                )
-                                                .clicked()
-                                            {
-                                                open = Some(row.path.clone());
-                                                ui.close();
-                                            }
-                                            ui.label(dash(&row.ac));
-                                            ui.label(dash(&row.save_dc));
-                                            ui.label(dash(&row.passive_perception));
-                                            ui.end_row();
-                                        }
-                                    });
-                            });
-                    });
-
-                    let npcs_open = menu(ui, "NPCs", 352.0, false, |ui| {
-                        let npcs = self.campaign.as_ref().map(data::npcs).unwrap_or_default();
-                        if npcs.is_empty() {
-                            ui.label("No NPC sheets yet.");
-                            return;
-                        }
-                        let query = filter(ui, &mut self.quick.npc_query);
-                        let shown: Vec<_> = npcs
-                            .iter()
-                            .filter(|n| n.name.to_lowercase().contains(&query))
-                            .collect();
-                        if shown.is_empty() {
-                            ui.label("No matching NPCs");
-                        }
-                        let folder = self.campaign.as_ref().map(|c| c.folder.clone());
-                        egui::ScrollArea::vertical()
-                            .max_height(320.0)
-                            .show(ui, |ui| {
-                                for row in shown {
-                                    ui.horizontal(|ui| {
-                                        let texture = match (&folder, &row.portrait) {
-                                            (Some(folder), Some(image)) => {
-                                                self.textures.get(ui.ctx(), &folder.join(image))
-                                            }
-                                            _ => None,
-                                        };
-                                        if let Some(tex) = texture {
-                                            ui.add(
-                                                egui::Image::new((tex.id(), Vec2::splat(28.0)))
-                                                    .corner_radius(3.0),
-                                            );
-                                        } else {
-                                            let (rect, _) = ui.allocate_exact_size(
-                                                Vec2::splat(28.0),
-                                                Sense::hover(),
-                                            );
-                                            ui.painter().rect_stroke(
-                                                rect,
-                                                3.0,
-                                                egui::Stroke::new(1.0, theme::line()),
-                                                egui::StrokeKind::Inside,
-                                            );
-                                        }
-                                        let hint = if row.portrait.is_some() {
-                                            format!("Show {} on the player TV", row.name)
-                                        } else {
-                                            format!("{} has no portrait — open the sheet", row.name)
-                                        };
-                                        if ui
-                                            .add(
-                                                egui::Button::new(&row.name)
-                                                    .frame(false)
-                                                    .min_size(Vec2::new(190.0, 28.0)),
-                                            )
-                                            .on_hover_text(hint)
-                                            .clicked()
-                                        {
-                                            if let Some(image) = &row.portrait {
-                                                portrait = Some((image.clone(), row.name.clone()));
-                                            } else {
-                                                open = Some(row.path.clone());
-                                            }
-                                            ui.close();
-                                        }
-                                        if row.portrait.is_some()
-                                            && ui
-                                                .small_button("Open")
-                                                .on_hover_text(format!("Open {}'s sheet", row.name))
-                                                .clicked()
-                                        {
-                                            open = Some(row.path.clone());
-                                            ui.close();
-                                        }
-                                    });
-                                }
-                            });
-                    });
-                    if !npcs_open {
-                        self.quick.npc_query.clear();
-                    }
-
-                    let conditions_open = menu(ui, "Conditions", 352.0, false, |ui| {
-                        let conditions = self.quick_conditions();
-                        let query = filter(ui, &mut self.quick.condition_query);
-                        let shown: Vec<_> = conditions
-                            .iter()
-                            .filter(|c| {
-                                c.name.to_lowercase().contains(&query)
-                                    || c.desc.to_lowercase().contains(&query)
-                            })
-                            .collect();
-                        if shown.is_empty() {
-                            ui.label("No matching conditions");
-                        }
-                        egui::ScrollArea::vertical()
-                            .max_height(288.0)
-                            .show(ui, |ui| {
-                                for item in shown {
-                                    let selected = self.quick.picked_condition.as_deref()
-                                        == Some(item.id.as_str());
-                                    if ui.selectable_label(selected, &item.name).clicked() {
-                                        self.quick.picked_condition = if selected {
-                                            None
-                                        } else {
-                                            Some(item.id.clone())
-                                        };
-                                    }
-                                    if selected && !item.desc.is_empty() {
-                                        ui.add(
-                                            egui::Label::new(
-                                                egui::RichText::new(&item.desc)
-                                                    .small()
-                                                    .color(theme::muted()),
-                                            )
-                                            .wrap(),
-                                        );
-                                    }
-                                }
-                            });
-                    });
-                    if !conditions_open {
-                        self.quick.condition_query.clear();
-                        self.quick.picked_condition = None;
-                    }
-
-                    let skills_open = menu(ui, "Skills", 352.0, false, |ui| {
-                        let system = self
-                            .campaign
-                            .as_ref()
-                            .map(|c| c.system)
-                            .unwrap_or(SystemId::Dnd5e);
-                        if system != SystemId::Dnd5e {
-                            ui.label("Skills quick-reference is for D&D 5e.");
-                            return;
-                        }
-                        let query = filter(ui, &mut self.quick.skill_query);
-                        let shown: Vec<_> = calendar::quick_data()
-                            .skills
-                            .iter()
-                            .filter(|s| {
-                                s.name.to_lowercase().contains(&query)
-                                    || s.ability.to_lowercase().contains(&query)
-                                    || s.used_for.to_lowercase().contains(&query)
-                            })
-                            .collect();
-                        if shown.is_empty() {
-                            ui.label("No matching skills");
-                        }
-                        egui::ScrollArea::vertical()
-                            .max_height(288.0)
-                            .show(ui, |ui| {
-                                for item in shown {
-                                    let selected = self.quick.picked_skill.as_deref()
-                                        == Some(item.id.as_str());
-                                    let button =
-                                        egui::Button::selectable(selected, item.name.as_str())
-                                            .right_text(
-                                                egui::RichText::new(&item.ability)
-                                                    .small()
-                                                    .color(theme::muted()),
-                                            )
-                                            .min_size(Vec2::new(ui.available_width(), 22.0));
-                                    if ui.add(button).clicked() {
-                                        self.quick.picked_skill = if selected {
-                                            None
-                                        } else {
-                                            Some(item.id.clone())
-                                        };
-                                    }
-                                    if selected {
-                                        ui.add(
-                                            egui::Label::new(
-                                                egui::RichText::new(&item.used_for)
-                                                    .small()
-                                                    .color(theme::muted()),
-                                            )
-                                            .wrap(),
-                                        );
-                                    }
-                                }
-                            });
-                    });
-                    if !skills_open {
-                        self.quick.skill_query.clear();
-                        self.quick.picked_skill = None;
-                    }
-
-                    ui.separator();
-                    let lookup = self.show_right && self.right == RightPanel::Lookup;
-                    if ui.selectable_label(lookup, "Lookup").clicked() {
-                        if lookup {
-                            self.show_right = false;
-                        } else {
-                            self.right = RightPanel::Lookup;
-                            self.show_right = true;
-                        }
-                    }
-                    ui.menu_button("Prep ▾", |ui| {
-                        if ui.button("NPC").clicked() {
-                            self.toggle_dm_tool(dm_tools::DmTool::Npc);
-                            ui.close();
-                        }
-                        if ui.button("Links").clicked() {
-                            self.toggle_dm_tool(dm_tools::DmTool::Links);
-                            ui.close();
-                        }
-                    });
-                    ui.menu_button("Table ▾", |ui| {
-                        if ui.selectable_label(self.quick.dice_open, "Dice").clicked() {
-                            self.quick.dice_open = !self.quick.dice_open;
-                            ui.close();
-                        }
-                        if ui
-                            .selectable_label(self.quick.timer_open, "Timer")
-                            .clicked()
-                        {
-                            self.quick.timer_open = !self.quick.timer_open;
-                            ui.close();
-                        }
-                        if ui.button("Improvise").clicked() {
-                            self.toggle_dm_tool(dm_tools::DmTool::Improvise);
-                            ui.close();
-                        }
-                    });
-
-                    ui.separator();
-                    self.draw_quick_calendar(ui, &ctx, &mut open);
-                    if panel_toggle(ui, false, self.show_right).clicked() {
-                        self.show_right = !self.show_right;
-                    }
-
-                    if let Some((image, title)) = portrait {
-                        self.show_quick_portrait(&image, &title);
-                    }
-                    if let Some(path) = open {
-                        self.quick_open_note(&path);
-                    }
-                });
-            });
-        self.draw_calendar_settings(&ctx);
-        self.draw_quick_table_tools(&ctx);
-    }
-
-    fn draw_quick_calendar(
-        &mut self,
-        ui: &mut egui::Ui,
-        ctx: &egui::Context,
-        open: &mut Option<String>,
-    ) {
-        let Some(clock) = self.quick.calendar.clone() else {
-            let enabled = self.campaign.is_some();
-            if ui
-                .add_enabled(enabled, egui::Button::new("Set calendar…"))
-                .clicked()
-            {
-                self.open_calendar_settings();
-            }
-            return;
-        };
-        let visible = self.console.prefs["showQuickBarCalendar"]
-            .as_bool()
-            .unwrap_or(true);
-        if !visible {
-            if ui
-                .button("Calendar")
-                .on_hover_text("Show the in-world calendar")
-                .clicked()
-            {
-                self.set_calendar_pref(ctx, "showQuickBarCalendar", true);
-            }
-            return;
-        }
-        let read = calendar::format(&clock.definition, clock.now);
-        let path = self.quick.calendar_path.clone();
-        let mut shift = None;
-        if ui.button("−Day").on_hover_text("Back one day").clicked() {
-            shift = Some(Shift::Days(-1));
-        }
-        if ui.button("◀h").on_hover_text("Back one hour").clicked() {
-            shift = Some(Shift::Hours(-1));
-        }
-        if ui
-            .add(egui::Button::new(read.short_label()).fill(theme::bg()))
-            .on_hover_text(read.full_label())
-            .clicked()
-        {
-            *open = Some(path.clone());
-        }
-        let light_color = if read.light == calendar::CalendarLight::Day {
-            gold()
-        } else {
-            theme::muted()
-        };
-        ui.label(
-            egui::RichText::new(read.light.label())
-                .small()
-                .color(light_color),
-        );
-        if ui.button("▶h").on_hover_text("Forward one hour").clicked() {
-            shift = Some(Shift::Hours(1));
-        }
-        if ui.button("+Day").on_hover_text("Advance one day").clicked() {
-            shift = Some(Shift::Days(1));
-        }
-        if ui
-            .button("Morning")
-            .on_hover_text("Jump to the next dawn")
-            .clicked()
-        {
-            shift = Some(Shift::Morning);
-        }
-        if let Some(shift) = shift {
-            if let Err(error) = self.change_calendar(&path, Change::Shift(shift)) {
-                self.status = error;
-            }
-            self.publish_quick_calendar(ctx);
-        }
-        let mut show = self.console.prefs["showCalendarLightToPlayers"]
-            .as_bool()
-            .unwrap_or(false);
-        if ui
-            .checkbox(&mut show, "Show to players")
-            .on_hover_text("Show a sunrise, sun, sunset, or moon on the player TV")
-            .changed()
-        {
-            self.set_calendar_pref(ctx, "showCalendarLightToPlayers", show);
-        }
-        if ui
-            .button("Hide")
-            .on_hover_text("Hide the calendar until you need it")
-            .clicked()
-        {
-            self.set_calendar_pref(ctx, "showQuickBarCalendar", false);
-        }
-        if ui
-            .button("Calendar settings")
-            .on_hover_text("Change the calendar type, date, and day length")
-            .clicked()
-        {
-            self.open_calendar_settings();
-        }
-    }
-
-    fn draw_quick_table_tools(&mut self, ctx: &egui::Context) {
+    pub(in crate::app) fn draw_quick_table_tools(&mut self, ctx: &egui::Context) {
         if self.quick.dice_open {
             let mut open = true;
             egui::Window::new("Dice")
@@ -866,7 +414,7 @@ impl DmApp {
         }
     }
 
-    fn draw_calendar_settings(&mut self, ctx: &egui::Context) {
+    pub(in crate::app) fn draw_calendar_settings(&mut self, ctx: &egui::Context) {
         let Some(mut draft) = self.quick.settings.take() else {
             return;
         };
@@ -889,7 +437,7 @@ impl DmApp {
             theme::heading(ui, "Calendar", 20.0);
             ui.label(
                 egui::RichText::new(format!(
-                    "Setup lives in {}. The Quick bar is the live clock. Show to players puts a sunrise, sun, sunset, or moon on the TV.",
+                    "Setup lives in {}. The session strip is the live clock. Show sun on TV puts a sunrise, sun, sunset, or moon on the TV.",
                     draft.path
                 ))
                 .small()
@@ -902,8 +450,8 @@ impl DmApp {
             egui::ScrollArea::vertical()
                 .max_height(max_height)
                 .show(ui, |ui| {
-                    ui.checkbox(&mut bar, "Show on Quick bar");
-                    ui.checkbox(&mut players, "Show to players");
+                    ui.checkbox(&mut bar, "Show calendar chip");
+                    ui.checkbox(&mut players, "Show sun on TV");
                     ui.separator();
                     ui.strong("Type");
                     for kind in CalendarType::ALL {

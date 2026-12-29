@@ -1,8 +1,8 @@
 # In-world calendar
 
-**Status:** first pass (1.8.23). The live clock is DM-only. **Show to players** is a light-of-day mark on the TV, not a clock.
+**Status:** first pass (1.8.23). The live clock is DM-only. **Show sun on TV** is a light-of-day mark on the TV, not a clock.
 
-The live clock sits on the **Quick** bar. **−Day** / **◀h** sit before a darker date-and-time block, then Day / Night / Dawn / Dusk. After that: **▶h**, **+Day** (same hour, next date), **Morning** (next dawn), **Show to players**, **Hide**, and **⚙**. Click the date to open the note. **Hide** collapses the cluster to a **Calendar** chip. **Show to players** puts sunrise / morning / afternoon / sunset / night on the top-right of the player TV — a symbol and a short word, never the date or hour.
+The live clock sits on the session strip as a date chip. Open the chip for **−Day**, **◀h**, **▶h**, **+Day**, **Morning**, **Open calendar note**, **Show sun on TV**, **Hide calendar chip**, and **Calendar settings**. **Show sun on TV** puts sunrise / morning / afternoon / sunset / night on the top-right of the player TV — a symbol and a short word, never the date or hour.
 
 ## Where it lives
 
@@ -12,14 +12,14 @@ The clock is a Markdown note, not a hidden JSON file.
 Calendar/Calendar.md
 ```
 
-Open / New campaign creates a `Calendar/` folder. Existing campaigns get it the next time the folder is opened. **Set calendar…** on the Quick bar writes `Calendar/Calendar.md` if it is missing.
+Open / New campaign creates a `Calendar/` folder. Existing campaigns get it the next time the folder is opened. **Calendar settings** on the session-strip chip writes `Calendar/Calendar.md` if it is missing.
 
 The source of truth is a fenced `[!calendar]` block. Advancing time rewrites that block. You can edit the note by hand; the bar re-reads it when the campaign tree refreshes.
 
 ```markdown
 # Calendar
 
-The live date sits on the Quick bar.
+The live date sits on the session strip.
 
 [!calendar]
 type: custom
@@ -73,13 +73,13 @@ Dawn and dusk are hour numbers on that day. The exact dawn/dusk hour labels **Da
 - Hours in a day, dawn, dusk, era suffix
 - Custom: weekday list, month/festival rows, optional leap day
 - **Open note** / **Save calendar**
-- **Show on Quick bar** / **Show to players** (same as the bar)
+- **Show calendar chip** / **Show sun on TV** (same as the chip)
 
-Save writes the `[!calendar]` fence. The Quick bar updates immediately. Hiding the bar does not turn off the player mark.
+Save writes the `[!calendar]` fence. The session strip updates immediately. Hiding the chip does not turn off the player mark.
 
 ## Player TV
 
-When **Show to players** is on, the TV shows one mark in the top-right:
+When **Show sun on TV** is on, the TV shows one mark in the top-right:
 
 | Clock | Mark |
 | --- | --- |

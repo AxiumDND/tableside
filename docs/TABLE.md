@@ -6,11 +6,11 @@ How the DM console and player window work during a session. **New to Tableside?*
 
 | Area | Role |
 | --- | --- |
-| Header | Campaign name, **Table mode** / **VTT mode**, **Campaign** menu (recents + Open / New), Combat / Music / Help & settings |
-| Quick links | Strip under the header: left/right panel glyphs, **Party**, **NPCs** (show portrait on the TV), **Conditions**, **Skills**, **Lookup**, **Prep** (NPC / Links), **Table** (Dice / Timer / Improvise), **Calendar**. The calendar can hide; **Show to players** is a sun / moon mark on the TV, not the clock. |
-| Left column | Mini **Players see** preview, campaign file tree, dice tray |
-| Center | Open note, image, PDF, or audio preview |
-| Right (optional) | Combat tracker, Music mixer, a Quick-bar tool page (Lookup, NPC, Improvise, Dice, Timer, Links), or Help & settings |
+| Header | Campaign name, **Campaign** menu (recents + Open / New), **Table** / **VTT**, **Settings**, and **More** |
+| Session strip | Library toggle, Back / Next, **Show to players**, **Clear**, **Party**, **NPCs**, **Conditions**, **Skills**, **Lookup**, **Prep**, **Table**, calendar chip, **Preview**, **Dice**, **Combat**, **Music**. Prep / Session / Map and the command palette stay on the strip when they fit, otherwise in **More**. The calendar chip opens day and hour controls; **Show sun on TV** is a sun / moon mark, not the open file. |
+| Library | Search, Add, and the campaign file tree. Collapse from the left of the library bar. |
+| Center | Open note, image, PDF, map, or audio preview. **Hide content** collapses this pane. |
+| Inspector | Combat, Music, Lookup, NPC, Improvise, Links, and Settings as tabs. The collapse control sits on the right of the inspector bar. |
 
 **Table mode** is the default. It is the in-person night below: this console plus the local player TV. **VTT mode** is the remote-table path. **Share table** starts a local HTTPS player site on this PC and shows one table link. A new player opens that link in a laptop browser, chooses a username and password, and sets a character name they can change later. Returning players sign in with the same username and password. Accounts and password hashes stay in Tableside user data on this PC, not in the campaign folder. The DM can kick or remove a seat, reset a password, and rotate the table link. After **Show to players** on a battle map, signed-in players see that map, fog, and tokens. They may pan and zoom the map. When the DM shows art, the player view stays fixed on that picture. The DM assigns each seat a PC token; a player can move only that token. The host snaps the drop to the 5 ft grid, writes the map note, and updates the other seats and the local TV. Players cannot paint fog or move someone else’s token. Switching back to **Table mode** ends the share and stops the player site. House port forward, a public hostname, and the 5G login-page check are setup only and are not verified. The last chosen mode is remembered; the public host does not start until **Share table**.
 
@@ -21,7 +21,7 @@ Two Electron windows open: the DM console, and a fullscreen **player** window on
 1. **Sample** — copies Greystead (the 5e level-1 one-shot) into user data and opens it (safe to edit). On install or update, the copy is replaced when the bundled `sampleRevision` is newer. First launch with no campaign folder does the same.
 2. **Campaign** (header) — one menu. Other recent folders (name + path) are listed first; the open folder is omitted. Missing folders drop off the list when you try them. **Open campaign…** picks any folder on disk. Folders without `"system"` in `campaign.json` run as D&D 5e. **New campaign…** picks a system (D&D 5e, Pathfinder 2e, or Vampire 5th), then a look, then an empty folder; Tableside scaffolds the standard layout. Changing system later is not supported. Theme can change any time from Start Here. The empty start screen uses the same **Campaign** menu next to **Sample**.
 
-With more than one display, click the **Players see** preview to put the player window on the TV/monitor facing the table. Close that window when you do not need it. The player window is built on that screen’s pixels (a 1080p TV next to a 4K laptop stays sharp after a restart or after you unplug the TV).
+With more than one display, expand **Preview** and use **Players see** to put the player window on the TV/monitor facing the table. Close that window when you do not need it. The player window is built on that screen’s pixels (a 1080p TV next to a 4K laptop stays sharp after a restart or after you unplug the TV).
 
 ## Show maps and art
 
@@ -30,7 +30,7 @@ With more than one display, click the **Players see** preview to put the player 
 3. Press **Show to players** — the player screen fades in over ~5 seconds on black. Stills scale up or down to fit by width or height with a black inset (Help & settings → **Picture padding**, default 4%). Maps stay edge-to-edge. On Gear, Spells, Places, and Factions sheets: **Show art to players** (`Alt+S`) is picture only; **Show item to players** (`Alt+I`) adds the title, facts, and player-facing notes (`[!gmonly]` stays hidden unless you **Shift+click** / **Alt+Shift+I**).
 4. **Clear** (header or preview) blanks the player screen.
 
-The left **Players see** panel mirrors the player window. Use **Hide** there if you need vertical space.
+The **Preview** chip expands to **Players see**, which mirrors the player window. **Hide preview** returns it to the chip.
 
 PDFs open in the center pane for you; they are not sent to the player display as images. Export or screenshot maps you want to show, or use image files under `Maps/Art/`.
 
@@ -108,9 +108,9 @@ State saves to `combat.json` in the campaign folder.
 - Conditions you set on a row (Poisoned, Prone, …) also appear
 - No extra secrets (full HP pools stay on the DM tracker)
 
-## Tools (Quick bar)
+## Tools (session strip)
 
-**Lookup**, **Prep ▾**, and **Table ▾** on the Quick bar open the right rail. There is no Tools header button. Pick **Lookup**, or **NPC** / **Links** under Prep, or **Dice** / **Timer** / **Improvise** under Table. Click the same page again to close the rail. Left and right panel glyphs on that bar hide the file column and the right rail.
+**Lookup**, **Prep**, and **Table** on the session strip open the inspector. Pick **Lookup**, or **NPC** / **Links** under Prep, or **Dice** (Box of Doom) / **Timer** / **Improvise** under Table. The inspector keeps Combat, Music, Lookup, and the other tools as tabs, so opening Lookup does not hide whose turn it is. Library, content, and inspector each collapse. `Ctrl+K` opens the command palette.
 
 ### Lookup
 

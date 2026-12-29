@@ -1030,7 +1030,7 @@ impl DmApp {
         track_name(path)
     }
 
-    pub(super) fn draw_music(&mut self, ui: &mut egui::Ui) {
+    pub(in crate::app) fn draw_music(&mut self, ui: &mut egui::Ui) {
         let enabled = self.campaign.is_some();
         ui.horizontal(|ui| {
             theme::heading(ui, "Music", 20.0);

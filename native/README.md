@@ -19,7 +19,7 @@ The DM console automatically reloads campaign files that change outside Tablesid
 
 ## Previews and media
 
-The **Players see** preview in the DM console shows the full player scene, including maps, fog, tokens, scenes, and overlays. Open a campaign PDF to read and zoom its pages, or open an audio file to preview it locally without changing the table mixer. SVG images are supported in notes, portraits, maps, and the player displays.
+The **Players see** preview chip in the DM console expands to show the full player scene, including maps, fog, tokens, scenes, and overlays. Open a campaign PDF to read and zoom its pages, or open an audio file to preview it locally without changing the table mixer. SVG images are supported in notes, portraits, maps, and the player displays.
 
 The built-in audio decoder also plays WebM Vorbis and Opus audio, Ogg Opus, and ALAC, and extracts supported video soundtracks, without requiring FFmpeg.
 
@@ -100,8 +100,8 @@ The native DM console includes Help & settings, recent campaigns, file creation 
 
 The bundled templates and reference data in `native/crates/tableside-core/data/console.json` are generated from the original app with `node scripts/export-native-console.mjs`.
 
-The Improvise, NPC, and Links panels are available from the header and the right rail. Their data in `native/crates/tableside-core/data/dm-tools.json` is generated with `node scripts/export-native-dm-tools.mjs`.
+The Improvise, NPC, and Links panels are inspector tabs, opened from Prep, Table, or the command palette. Their data in `native/crates/tableside-core/data/dm-tools.json` is generated with `node scripts/export-native-dm-tools.mjs`.
 
-## Quick links and in-world calendar
+## Session strip and in-world calendar
 
-The Quick links bar below the DM console header shows party and NPC sheets, conditions, skills, and tool shortcuts. Its calendar reads and writes the same `Calendar/Calendar.md` note as Electron and supports Gregorian, Forgotten Realms, Greyhawk, and custom calendars. **Show to players** displays only the light of day on the local TV and remote player client. Calendar presets and quick-reference data are generated with `node scripts/export-native-calendar.mjs`.
+The session strip below the DM console header shows party and NPC sheets, conditions, skills, lookup, dice, combat, and a compact calendar chip. The calendar reads and writes the same `Calendar/Calendar.md` note as Electron and supports Gregorian, Forgotten Realms, Greyhawk, and custom calendars. **Show sun on TV** displays only the light of day on the local TV and remote player client. Calendar presets and quick-reference data are generated with `node scripts/export-native-calendar.mjs`.

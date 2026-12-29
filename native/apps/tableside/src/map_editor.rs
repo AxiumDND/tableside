@@ -549,7 +549,21 @@ impl DmApp {
                         self.set_map_tool(tool);
                     }
                 }
-                ui.separator();
+                if battle {
+                    let measuring = self.map_editor.measure.is_some();
+                    if ui.selectable_label(measuring, "Measure").clicked() {
+                        if measuring {
+                            self.map_editor.measure = None;
+                        } else {
+                            self.map_editor.clear_temporary();
+                            self.map_editor.measure = Some(MeasureKind::Line);
+                            self.set_map_tool(MapTool::Pan);
+                        }
+                    }
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
+                let battle = initial.kind.is_battle();
                 let mut kind = initial.kind;
                 ui.label("Map");
                 egui::ComboBox::from_id_salt("map-kind")
@@ -570,11 +584,10 @@ impl DmApp {
                     }
                 }
                 let shown = initial.show_pins.unwrap_or(!battle);
-                if (!battle || initial.show_pins == Some(true))
-                    && ui
-                        .selectable_label(shown, if shown { "Pins on TV" } else { "Pins DM-only" })
-                        .on_hover_text("Show labeled pins on the player TV")
-                        .clicked()
+                if ui
+                    .selectable_label(shown, if shown { "Pins on TV" } else { "Pins DM-only" })
+                    .on_hover_text("Show labeled pins on the player TV")
+                    .clicked()
                 {
                     if let Some(map) = self.map_data.as_mut() {
                         map.show_pins = Some(!shown);
@@ -599,7 +612,129 @@ impl DmApp {
                 if self.map_editor.dirty && ui.button("Save map").clicked() {
                     self.save_map_changes();
                 }
+                ui.separator();
+                if ui.small_button("−").on_hover_text("Zoom out").clicked() {
+                    self.map_editor.zoom = (self.map_editor.zoom / 1.25).max(1.0);
+                }
+                let mut zoom = self.map_editor.zoom;
+                ui.spacing_mut().slider_width = 90.0;
+                if ui
+                    .add(
+                        egui::Slider::new(&mut zoom, 1.0..=8.0)
+                            .show_value(false)
+                            .logarithmic(true),
+                    )
+                    .on_hover_text("Scroll over the map to zoom")
+                    .changed()
+                {
+                    self.map_editor.zoom = zoom;
+                }
+                if ui.small_button("+").on_hover_text("Zoom in").clicked() {
+                    self.map_editor.zoom = (self.map_editor.zoom * 1.25).min(8.0);
+                }
+                ui.label(format!(
+                    "{}%",
+                    (self.map_editor.zoom * 100.0).round() as i32
+                ));
+                if ui.button("Fit").clicked() {
+                    self.map_editor.zoom = 1.0;
+                    self.map_editor.center = (0.5, 0.5);
+                }
+                if battle {
+                    ui.checkbox(&mut self.map_editor.show_grid, "Grid");
+                    ui.menu_button("Grid settings", |ui| {
+                        if let Some(data) = self.map_data.as_mut() {
+                            let mut percent = data.token_scale * 100.0;
+                            ui.label("Square size (% of map width)");
+                            if ui
+                                .add(
+                                    egui::Slider::new(&mut percent, 0.8..=50.0)
+                                        .fixed_decimals(1),
+                                )
+                                .changed()
+                            {
+                                data.token_scale = clamp_token_scale(percent / 100.0);
+                                self.map_editor.dirty = true;
+                            }
+                            ui.label("Grid offset");
+                            let mut x = data.grid_x * 100.0;
+                            let mut y = data.grid_y * 100.0;
+                            if ui
+                                .add(egui::Slider::new(&mut x, 0.0..=100.0).text("X %"))
+                                .changed()
+                            {
+                                data.grid_x = x / 100.0;
+                                self.map_editor.dirty = true;
+                            }
+                            if ui
+                                .add(egui::Slider::new(&mut y, 0.0..=100.0).text("Y %"))
+                                .changed()
+                            {
+                                data.grid_y = y / 100.0;
+                                self.map_editor.dirty = true;
+                            }
+                        }
+                        ui.separator();
+                        if ui
+                            .selectable_label(self.map_editor.scale_armed, "Scale map")
+                            .on_hover_text(
+                                "Click two printed grid corners this many feet apart",
+                            )
+                            .clicked()
+                        {
+                            let armed = !self.map_editor.scale_armed;
+                            self.map_editor.clear_temporary();
+                            self.map_editor.scale_armed = armed;
+                        }
+                        ui.add(
+                            egui::DragValue::new(&mut self.map_editor.scale_feet)
+                                .range(5..=200)
+                                .speed(1)
+                                .suffix(" ft"),
+                        );
+                    });
+                }
             });
+            if !self.map_editor.selected.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    let count = self.map_editor.selected.len();
+                    ui.label(format!("{count} selected"));
+                    if ui.button("Add to combat").clicked() {
+                        combat_tokens = Some(self.map_editor.selected.clone());
+                    }
+                    let selected_ids = self.map_editor.selected.clone();
+                    let combatant_id = self.map_data.as_ref().and_then(|map| {
+                        map.tokens.iter().find(|t| selected_ids.contains(&t.id)).and_then(|token| {
+                            self.campaign.as_ref().and_then(|campaign| {
+                                combatant_for_token(&campaign.combat.combatants, token)
+                                    .map(|c| c.id.clone())
+                            })
+                        })
+                    });
+                    if let Some(id) = combatant_id {
+                        ui.menu_button("Cnd", |ui| {
+                            let system = self
+                                .campaign
+                                .as_ref()
+                                .map(|c| c.system)
+                                .unwrap_or(SystemId::Dnd5e);
+                            if let Some(campaign) = self.campaign.as_mut() {
+                                if let Some(row) =
+                                    campaign.combat.combatants.iter_mut().find(|c| c.id == id)
+                                {
+                                    for (cid, name) in conditions_for(system) {
+                                        let mut on = row.conditions.iter().any(|c| c == cid);
+                                        if ui.checkbox(&mut on, *name).changed() {
+                                            toggle_condition(&mut row.conditions, cid);
+                                            changed = true;
+                                        }
+                                    }
+                                }
+                            }
+                        });
+                    }
+                });
+            }
 
             if let Some(kind) = self.map_editor.confirm_kind {
                 ui.horizontal_wrapped(|ui| {
@@ -643,90 +778,7 @@ impl DmApp {
             ui.spacing_mut().interact_size.y = 23.0;
             match self.map_tool {
                 MapTool::Pan => {
-                    ui.horizontal_wrapped(|ui| {
-                        if ui.small_button("−").on_hover_text("Zoom out").clicked() {
-                            self.map_editor.zoom = (self.map_editor.zoom / 1.25).max(1.0);
-                        }
-                        let mut zoom = self.map_editor.zoom;
-                        ui.spacing_mut().slider_width = 90.0;
-                        if ui
-                            .add(
-                                egui::Slider::new(&mut zoom, 1.0..=8.0)
-                                    .show_value(false)
-                                    .logarithmic(true),
-                            )
-                            .on_hover_text("Scroll over the map to zoom")
-                            .changed()
-                        {
-                            self.map_editor.zoom = zoom;
-                        }
-                        if ui.small_button("+").on_hover_text("Zoom in").clicked() {
-                            self.map_editor.zoom = (self.map_editor.zoom * 1.25).min(8.0);
-                        }
-                        ui.label(format!(
-                            "{}%",
-                            (self.map_editor.zoom * 100.0).round() as i32
-                        ));
-                        if ui.button("Fit").clicked() {
-                            self.map_editor.zoom = 1.0;
-                            self.map_editor.center = (0.5, 0.5);
-                        }
-                        if battle {
-                            ui.separator();
-                            ui.checkbox(&mut self.map_editor.show_grid, "Grid");
-                            if ui
-                                .selectable_label(self.map_editor.scale_armed, "Scale map")
-                                .on_hover_text(
-                                    "Click two printed grid corners this many feet apart",
-                                )
-                                .clicked()
-                            {
-                                let armed = !self.map_editor.scale_armed;
-                                self.map_editor.clear_temporary();
-                                self.map_editor.scale_armed = armed;
-                            }
-                            ui.add(
-                                egui::DragValue::new(&mut self.map_editor.scale_feet)
-                                    .range(5..=200)
-                                    .speed(1)
-                                    .suffix(" ft"),
-                            );
-                            ui.menu_button("Grid settings", |ui| {
-                                if let Some(data) = self.map_data.as_mut() {
-                                    let mut percent = data.token_scale * 100.0;
-                                    ui.label("Square size (% of map width)");
-                                    if ui
-                                        .add(
-                                            egui::Slider::new(&mut percent, 0.8..=50.0)
-                                                .fixed_decimals(1),
-                                        )
-                                        .changed()
-                                    {
-                                        data.token_scale = clamp_token_scale(percent / 100.0);
-                                        self.map_editor.dirty = true;
-                                    }
-                                    ui.label("Grid offset");
-                                    let mut x = data.grid_x * 100.0;
-                                    let mut y = data.grid_y * 100.0;
-                                    if ui
-                                        .add(egui::Slider::new(&mut x, 0.0..=100.0).text("X %"))
-                                        .changed()
-                                    {
-                                        data.grid_x = x / 100.0;
-                                        self.map_editor.dirty = true;
-                                    }
-                                    if ui
-                                        .add(egui::Slider::new(&mut y, 0.0..=100.0).text("Y %"))
-                                        .changed()
-                                    {
-                                        data.grid_y = y / 100.0;
-                                        self.map_editor.dirty = true;
-                                    }
-                                }
-                            });
-                        }
-                    });
-                    if battle {
+                    if battle && self.map_editor.measure.is_some() {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(egui::RichText::new("Measure").color(theme::muted()));
                             for kind in [
@@ -2221,7 +2273,7 @@ impl DmApp {
         open
     }
 
-    pub(super) fn open_new_map(&mut self, image: Option<String>) {
+    pub(in crate::app) fn open_new_map(&mut self, image: Option<String>) {
         let Some(campaign) = &self.campaign else {
             return;
         };
@@ -2251,7 +2303,7 @@ impl DmApp {
         });
     }
 
-    pub(super) fn draw_new_map(&mut self, ctx: &egui::Context) {
+    pub(in crate::app) fn draw_new_map(&mut self, ctx: &egui::Context) {
         if self.map_editor.new_map.is_none() {
             return;
         }
