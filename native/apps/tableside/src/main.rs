@@ -1,3 +1,5 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 mod animation;
 mod app;
 mod audio;
@@ -9,10 +11,12 @@ mod tv;
 mod update;
 mod video;
 mod webpane;
+mod windows_icon;
 
 use anyhow::Result;
 
 fn main() -> Result<()> {
+    windows_icon::prepare_process(windows_icon::DM_APP_ID);
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
