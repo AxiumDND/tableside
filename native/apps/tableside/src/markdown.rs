@@ -1263,7 +1263,10 @@ impl Renderer<'_, '_, '_> {
         theme::card(line()).show(ui, |ui| {
             ui.set_width(ui.available_width());
             if self.campaign.is_some()
-                && tableside_core::combat_sheet::can_add_sheet_to_combat(self.note_path)
+                && tableside_core::combat_sheet::can_add_sheet_to_combat(
+                    self.note_path,
+                    self.source,
+                )
             {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                     if ui.button("Add to combat").clicked() {

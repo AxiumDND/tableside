@@ -725,40 +725,138 @@ pub fn has_statblock(markdown: &str) -> bool {
         || regex!(r"(?i)layout:\s*Basic (?:5e|PF2e|V5) Layout").is_match(markdown)
 }
 
-/// Party, NPC, and monster sheets, including notes that only have facts.
-pub fn is_npc_sheet(markdown: &str, path: &str) -> bool {
-    if regex!(r"(?i)roster").is_match(&stem_of(path)) {
-        return false;
-    }
-    if crate::wiki::path_has_folder(path, "gear")
+/// Files-tree and sheet-view kinds for campaign notes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteKind {
+    Pc,
+    Npc,
+    Monster,
+    Map,
+    Note,
+}
+
+fn is_roster_path(path: &str) -> bool {
+    regex!(r"(?i)roster").is_match(&stem_of(path))
+}
+
+fn excluded_sheet_folder(path: &str) -> bool {
+    crate::wiki::path_has_folder(path, "gear")
         || crate::wiki::path_has_folder(path, "spells")
         || crate::wiki::path_has_folder(path, "places")
         || crate::wiki::path_has_folder(path, "factions")
-    {
+}
+
+fn pc_file_name(path: &str) -> bool {
+    regex!(r"(?i)^pc\s*[—–-]").is_match(&stem_of(path))
+}
+
+fn sheet_callout_kind(markdown: &str, path: &str) -> Option<NoteKind> {
+    if regex!(r"(?i)\[!(?:pc|player|character)\]").is_match(markdown) {
+        return Some(NoteKind::Pc);
+    }
+    if regex!(r"(?i)\[!npc\]").is_match(markdown) {
+        return Some(NoteKind::Npc);
+    }
+    if regex!(r"(?i)\[!(?:monster|creature|bestiary)\]").is_match(markdown) {
+        return Some(NoteKind::Monster);
+    }
+    if regex!(r"(?i)\[!infobox\]").is_match(markdown) {
+        return Some(folder_sheet_kind(path).unwrap_or(NoteKind::Npc));
+    }
+    None
+}
+
+fn folder_sheet_kind(path: &str) -> Option<NoteKind> {
+    if crate::wiki::path_has_folder(path, "party") {
+        Some(NoteKind::Pc)
+    } else if crate::wiki::path_has_folder(path, "bestiary") {
+        Some(NoteKind::Monster)
+    } else if crate::wiki::path_has_folder(path, "npcs") {
+        Some(NoteKind::Npc)
+    } else {
+        None
+    }
+}
+
+fn has_sheet_facts(markdown: &str) -> bool {
+    regex!(r"(?i)\|\s*\*\*(?:AC|HP|Health|Class|CR|Player)\*\*\s*\|").is_match(markdown)
+}
+
+/// Classify a campaign note. Folder alone does not make a file a sheet.
+pub fn classify_note(markdown: &str, path: &str) -> NoteKind {
+    if crate::wiki::path_has_folder(path, "maps") || crate::map::is_map_note(markdown) {
+        return NoteKind::Map;
+    }
+    if is_roster_path(path) || excluded_sheet_folder(path) {
+        return NoteKind::Note;
+    }
+    if let Some(kind) = sheet_callout_kind(markdown, path) {
+        return kind;
+    }
+    if pc_file_name(path) {
+        return NoteKind::Pc;
+    }
+    if has_statblock(markdown) || has_sheet_facts(markdown) {
+        if let Some(kind) = folder_sheet_kind(path) {
+            return kind;
+        }
+    }
+    NoteKind::Note
+}
+
+/// Classify a campaign file for the Files tree, including legacy JSON characters.
+pub fn classify_campaign_file(path: &str, text: &str) -> NoteKind {
+    let lower = path.replace('\\', "/").to_ascii_lowercase();
+    if lower.ends_with(".json") {
+        if crate::wiki::path_has_folder(path, "party") {
+            return NoteKind::Pc;
+        }
+        if crate::wiki::path_has_folder(path, "npcs") {
+            return NoteKind::Npc;
+        }
+        if crate::wiki::path_has_folder(path, "bestiary") {
+            return NoteKind::Monster;
+        }
+    }
+    classify_note(text, path)
+}
+
+pub fn is_pc_sheet(markdown: &str, path: &str) -> bool {
+    classify_note(markdown, path) == NoteKind::Pc
+}
+
+/// Party, NPC, and monster sheets. Notes in those folders stay notes.
+pub fn is_npc_sheet(markdown: &str, path: &str) -> bool {
+    if is_roster_path(path) || excluded_sheet_folder(path) {
         return false;
     }
-    has_statblock(markdown)
-        || crate::wiki::path_has_folder(path, "npcs")
-        || crate::wiki::path_has_folder(path, "party")
-        || crate::wiki::path_has_folder(path, "bestiary")
-        || regex!(r"(?i)\[!(?:pc|npc|monster|creature|bestiary|player|character|infobox)\]")
-            .is_match(markdown)
+    matches!(
+        classify_note(markdown, path),
+        NoteKind::Pc | NoteKind::Npc | NoteKind::Monster
+    ) || has_statblock(markdown)
 }
 
-pub fn is_art_sheet_path(path: &str) -> bool {
-    [
-        "party", "npcs", "bestiary", "places", "factions", "gear", "spells",
-    ]
-    .iter()
-    .any(|kind| crate::wiki::path_has_folder(path, kind))
-        && !regex!(r"(?i)roster").is_match(&stem_of(path))
+pub fn is_art_sheet(path: &str, markdown: &str) -> bool {
+    if is_roster_path(path) {
+        return false;
+    }
+    if ["places", "factions", "gear", "spells"]
+        .iter()
+        .any(|kind| crate::wiki::path_has_folder(path, kind))
+    {
+        return true;
+    }
+    matches!(
+        classify_note(markdown, path),
+        NoteKind::Pc | NoteKind::Npc | NoteKind::Monster
+    )
 }
 
-pub fn can_add_sheet_to_combat(path: &str) -> bool {
-    (crate::wiki::path_has_folder(path, "party")
-        || crate::wiki::path_has_folder(path, "npcs")
-        || crate::wiki::path_has_folder(path, "bestiary"))
-        && !regex!(r"(?i)roster").is_match(&stem_of(path))
+pub fn can_add_sheet_to_combat(path: &str, markdown: &str) -> bool {
+    matches!(
+        classify_note(markdown, path),
+        NoteKind::Pc | NoteKind::Npc | NoteKind::Monster
+    )
 }
 
 fn sheet_facts(markdown: &str) -> Vec<(String, String)> {
@@ -1258,11 +1356,112 @@ mod tests {
     }
 
     #[test]
+    fn party_npc_and_monster_notes_are_not_pc_sheets() {
+        let greystead = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../examples/greystead");
+        let bren = std::fs::read_to_string(greystead.join("Party/PC — Bren Oak.md")).unwrap();
+        let ash = std::fs::read_to_string(greystead.join("NPCs/Ash.md")).unwrap();
+        let wolf = std::fs::read_to_string(greystead.join("Bestiary/Wolf.md")).unwrap();
+        let caves = std::fs::read_to_string(greystead.join("Maps/Pale Well Caves.md")).unwrap();
+        let overview = std::fs::read_to_string(greystead.join("Start Here/Overview.md")).unwrap();
+
+        assert_eq!(classify_note(&bren, "Party/PC — Bren Oak.md"), NoteKind::Pc);
+        assert!(is_pc_sheet(&bren, "Party/PC — Bren Oak.md"));
+        assert_eq!(classify_note(&ash, "NPCs/Ash.md"), NoteKind::Npc);
+        assert!(!is_pc_sheet(&ash, "NPCs/Ash.md"));
+        assert_eq!(classify_note(&wolf, "Bestiary/Wolf.md"), NoteKind::Monster);
+        assert!(!is_pc_sheet(&wolf, "Bestiary/Wolf.md"));
+        assert_eq!(
+            classify_note(&caves, "Maps/Pale Well Caves.md"),
+            NoteKind::Map
+        );
+        assert_eq!(
+            classify_note(&overview, "Start Here/Overview.md"),
+            NoteKind::Note
+        );
+
+        let party_note = "# Party Notes\n\nThe party is short on torches.\n";
+        let npc_note = "# Rumor Log\n\nPeople mention the mill at night.\n";
+        let monster_note = "# Sightings\n\nTracks on the ridge road.\n";
+        assert_eq!(
+            classify_note(party_note, "Party/Party Notes.md"),
+            NoteKind::Note
+        );
+        assert!(!is_npc_sheet(party_note, "Party/Party Notes.md"));
+        assert!(!is_pc_sheet(party_note, "Party/Party Notes.md"));
+        assert_eq!(classify_note(npc_note, "NPCs/Rumor Log.md"), NoteKind::Note);
+        assert!(!is_pc_sheet(npc_note, "NPCs/Rumor Log.md"));
+        assert_eq!(
+            classify_note(monster_note, "Bestiary/Sightings.md"),
+            NoteKind::Note
+        );
+        assert!(!is_pc_sheet(monster_note, "Bestiary/Sightings.md"));
+        assert!(!is_npc_sheet(
+            "[!party]\n- [[Mara]]\n",
+            "Party/Party Roster.md"
+        ));
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for folder in ["Party", "NPCs", "Bestiary", "Maps"] {
+            std::fs::create_dir(root.join(folder)).unwrap();
+        }
+        std::fs::write(root.join("campaign.json"), r#"{"name":"Notes"}"#).unwrap();
+        std::fs::write(root.join("Party/PC — Bren Oak.md"), &bren).unwrap();
+        std::fs::write(root.join("Party/Party Notes.md"), party_note).unwrap();
+        std::fs::write(
+            root.join("Party/Party Roster.md"),
+            "# Party Roster\n[!party]\n- [[PC — Bren Oak]]\n[!/party]\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("NPCs/Ash.md"), &ash).unwrap();
+        std::fs::write(root.join("NPCs/Rumor Log.md"), npc_note).unwrap();
+        std::fs::write(root.join("Bestiary/Wolf.md"), &wolf).unwrap();
+        std::fs::write(root.join("Bestiary/Sightings.md"), monster_note).unwrap();
+        let campaign = crate::campaign::load_campaign(root).unwrap();
+        assert_eq!(
+            campaign
+                .party
+                .iter()
+                .map(|c| c.relative_path.as_str())
+                .collect::<Vec<_>>(),
+            ["Party/PC — Bren Oak.md"]
+        );
+        assert_eq!(
+            campaign
+                .npcs
+                .iter()
+                .map(|c| c.relative_path.as_str())
+                .collect::<Vec<_>>(),
+            ["NPCs/Ash.md"]
+        );
+        assert_eq!(
+            campaign
+                .bestiary
+                .iter()
+                .map(|c| c.relative_path.as_str())
+                .collect::<Vec<_>>(),
+            ["Bestiary/Wolf.md"]
+        );
+        let party = crate::quick_links::party(&campaign);
+        assert_eq!(
+            party
+                .iter()
+                .map(|row| row.path.as_str())
+                .collect::<Vec<_>>(),
+            ["Party/PC — Bren Oak.md"]
+        );
+    }
+
+    #[test]
     fn builds_fallback_blocks_for_sheets_without_a_statblock() {
         let ash = "# *Ash*\n\n[!npc]\n| **Role** | Minion |\n| **CR** | 1/8 |\n[!/npc]\n";
         assert!(is_npc_sheet(ash, "NPCs/Ash.md"));
         assert!(!has_statblock(ash));
-        assert!(!is_npc_sheet("[!party]\n- [[Mara]]\n", "Party/Party Roster.md"));
+        assert!(!is_npc_sheet(
+            "[!party]\n- [[Mara]]\n",
+            "Party/Party Roster.md"
+        ));
         let block = fallback_statblock_markdown("NPCs/Ash.md", ash);
         assert!(block.contains("name: Ash"));
         assert!(block.contains("ac: 10"));

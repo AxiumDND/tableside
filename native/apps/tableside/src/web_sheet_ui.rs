@@ -10,6 +10,32 @@ struct Draft {
     error: String,
 }
 
+fn web_icon_button(ui: &mut egui::Ui, linked: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(26.0, 22.0), egui::Sense::click());
+    let color = if linked {
+        theme::gold()
+    } else {
+        theme::ink()
+    };
+    let stroke = egui::Stroke::new(1.4, color);
+    let visuals = ui.style().interact(&response);
+    ui.painter().rect(
+        rect,
+        3.0,
+        visuals.weak_bg_fill,
+        visuals.bg_stroke,
+        egui::StrokeKind::Inside,
+    );
+    let center = rect.center();
+    ui.painter().circle_stroke(center, 7.0, stroke);
+    ui.painter()
+        .hline((center.x - 7.0)..=(center.x + 7.0), center.y, stroke);
+    ui.painter()
+        .vline(center.x, (center.y - 7.0)..=(center.y + 7.0), stroke);
+    ui.painter().circle_stroke(center, 3.4, stroke);
+    response
+}
+
 impl DmApp {
     pub(super) fn current_web_sheet(&self) -> Option<String> {
         let path = self.open_path.as_deref()?;
@@ -38,94 +64,111 @@ impl DmApp {
             return;
         }
         let url = self.current_web_sheet();
-        let can_link = web_sheet::can_link(path);
+        let can_link = web_sheet::can_link(path, &self.note_text);
         if url.is_none() && !can_link {
             return;
         }
-        if let Some(url) = &url {
-            let label = if self.show_web {
-                "Show note"
-            } else {
-                "Show web sheet"
-            };
-            if ui.button(label).on_hover_text(url).clicked() {
-                if self.show_web {
-                    self.show_web = false;
-                } else {
+        let key = egui::Id::unique(("web-sheet-draft", path));
+        let open_key = egui::Id::unique(("web-sheet-box", path));
+        let mut box_open = ui.data(|d| d.get_temp::<bool>(open_key)).unwrap_or(false);
+        let hint = match &url {
+            Some(url) => format!("{url}\nRight-click to edit or remove the link"),
+            None => "Add a character or monster page".into(),
+        };
+        let response = web_icon_button(ui, url.is_some()).on_hover_text(hint);
+        if response.clicked() {
+            if url.is_some() && !box_open {
+                if let Some(url) = &url {
                     self.open_character_web_sheet(url);
                 }
+            } else {
+                box_open = true;
             }
         }
-        let key = egui::Id::unique(("web-sheet-draft", path));
-        let label = if url.is_some() {
-            "Web sheet link"
-        } else {
-            "Add web sheet"
-        };
+        if response.secondary_clicked() {
+            box_open = true;
+        }
+        ui.data_mut(|d| d.insert_temp(open_key, box_open));
+        if !box_open {
+            return;
+        }
+
+        let mut draft = ui
+            .data(|d| d.get_temp::<Draft>(key))
+            .unwrap_or_else(|| Draft {
+                url: url.clone().unwrap_or_default(),
+                error: String::new(),
+            });
+        let party = tableside_core::wiki::path_has_folder(path, "party");
         let mut action: Option<Option<String>> = None;
-        ui.menu_button(label, |ui| {
-            let mut draft = ui
-                .data(|d| d.get_temp::<Draft>(key))
-                .unwrap_or_else(|| Draft {
-                    url: url.clone().unwrap_or_default(),
-                    error: String::new(),
-                });
-            ui.label(if url.is_some() {
-                "Web sheet link"
-            } else {
-                "Add web sheet"
-            });
-            let party = tableside_core::wiki::path_has_folder(path, "party");
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut draft.url)
-                    .desired_width(320.0)
-                    .hint_text(if party {
-                        "https://www.dndbeyond.com/characters/…"
-                    } else {
-                        "https://www.dndbeyond.com/monsters/…"
-                    }),
-            );
-            let enter = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            let parsed = web_sheet::parse(&draft.url);
-            let unchanged = url.is_some() && parsed == url;
-            ui.horizontal(|ui| {
-                let submit = ui
-                    .add_enabled(
-                        !draft.url.trim().is_empty() && !unchanged,
-                        egui::Button::new(if url.is_some() {
-                            "Update link"
+        let mut close = false;
+        let mut open = true;
+        egui::Window::new("Web sheet")
+            .id(egui::Id::unique(("web-sheet-window", path)))
+            .collapsible(false)
+            .resizable(false)
+            .pivot(egui::Align2::LEFT_TOP)
+            .default_pos(response.rect.left_bottom() + egui::vec2(0.0, 8.0))
+            .open(&mut open)
+            .show(ui.ctx(), |ui| {
+                let response = ui.add(
+                    egui::TextEdit::singleline(&mut draft.url)
+                        .desired_width(320.0)
+                        .hint_text(if party {
+                            "https://www.dndbeyond.com/characters/…"
                         } else {
-                            "Add link"
+                            "https://www.dndbeyond.com/monsters/…"
                         }),
-                    )
-                    .clicked();
-                if submit || (enter && !unchanged) {
-                    if parsed.is_some() {
-                        action = Some(Some(draft.url.clone()));
-                        draft.error.clear();
-                        ui.close();
-                    } else {
-                        draft.error = if party {
-                            "Paste a character sheet link (…/characters/…)."
+                );
+                let enter = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let parsed = web_sheet::parse(&draft.url);
+                let unchanged = url.is_some() && parsed == url;
+                ui.horizontal(|ui| {
+                    let submit = ui
+                        .add_enabled(
+                            !draft.url.trim().is_empty() && !unchanged,
+                            egui::Button::new(if url.is_some() {
+                                "Update link"
+                            } else {
+                                "Add link"
+                            }),
+                        )
+                        .clicked();
+                    if submit || (enter && !unchanged) {
+                        if parsed.is_some() {
+                            action = Some(Some(draft.url.clone()));
+                            draft.error.clear();
+                            close = true;
                         } else {
-                            "Paste a monster page link (…/monsters/…)."
+                            draft.error = if party {
+                                "Paste a character sheet link (…/characters/…)."
+                            } else {
+                                "Paste a monster page link (…/monsters/…)."
+                            }
+                            .into();
                         }
-                        .into();
                     }
-                }
-                if url.is_some() && ui.button("Unlink").clicked() {
-                    action = Some(None);
-                    ui.close();
+                    if url.is_some() && ui.button("Unlink").clicked() {
+                        action = Some(None);
+                        close = true;
+                    }
+                    if ui.button("Close").clicked() {
+                        close = true;
+                    }
+                });
+                if !draft.error.is_empty() {
+                    ui.colored_label(theme::blood(), &draft.error);
                 }
             });
-            if !draft.error.is_empty() {
-                ui.colored_label(theme::blood(), &draft.error);
-            }
-            ui.data_mut(|d| d.insert_temp(key, draft));
-        });
+        if !open || close {
+            box_open = false;
+        }
+        ui.data_mut(|d| d.insert_temp(key, draft));
+        ui.data_mut(|d| d.insert_temp(open_key, box_open));
         if let Some(action) = action {
             self.change_web_sheet(path, action.as_deref());
             ui.data_mut(|d| d.remove::<Draft>(key));
+            ui.data_mut(|d| d.insert_temp(open_key, false));
         }
     }
 
