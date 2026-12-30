@@ -1,16 +1,14 @@
-import { deflateSync } from 'node:zlib'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { inflateSync, deflateSync } from 'node:zlib'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+// Rebuilds the shipped Campaign Tome icons from the 512px master.
+// Run: node scripts/make-app-icon.mjs
 
-const INK = [20, 24, 32, 255]
-const AMBER = [230, 211, 138, 255]
-const AMBER_SIDE = [168, 150, 86, 255]
-const AMBER_DIM = [122, 110, 68, 255]
-const PARCHMENT = [230, 235, 242, 255]
-const LINE = [52, 60, 74, 255]
+const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+const masterPath = join(root, 'scripts', 'campaign-tome-master.png')
+const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256]
 
 function crc32(buf) {
   let crc = 0xffffffff
@@ -50,105 +48,119 @@ function encodePng(width, height, rgba) {
   ])
 }
 
-function pointInConvex(x, y, pts) {
-  let sign = 0
-  for (let i = 0; i < pts.length; i += 1) {
-    const [ax, ay] = pts[i]
-    const [bx, by] = pts[(i + 1) % pts.length]
-    const cross = (bx - ax) * (y - ay) - (by - ay) * (x - ax)
-    const s = Math.sign(cross)
-    if (s === 0) continue
-    if (sign === 0) sign = s
-    else if (s !== sign) return false
+function paeth(a, b, c) {
+  const p = a + b - c
+  const pa = Math.abs(p - a)
+  const pb = Math.abs(p - b)
+  const pc = Math.abs(p - c)
+  if (pa <= pb && pa <= pc) return a
+  if (pb <= pc) return b
+  return c
+}
+
+function decodePng(buf) {
+  if (buf.subarray(0, 8).toString('binary') !== '\x89PNG\r\n\x1a\n') {
+    throw new Error('campaign tome master is not a PNG')
   }
-  return sign !== 0
+  let offset = 8
+  let width = 0
+  let height = 0
+  let colorType = 0
+  const idat = []
+  while (offset + 8 <= buf.length) {
+    const length = buf.readUInt32BE(offset)
+    const type = buf.subarray(offset + 4, offset + 8).toString('ascii')
+    const data = buf.subarray(offset + 8, offset + 8 + length)
+    if (type === 'IHDR') {
+      width = data.readUInt32BE(0)
+      height = data.readUInt32BE(4)
+      const bitDepth = data[8]
+      colorType = data[9]
+      const interlace = data[12]
+      if (bitDepth !== 8 || (colorType !== 2 && colorType !== 6) || interlace !== 0) {
+        throw new Error('campaign tome master must be an 8-bit RGB or RGBA PNG')
+      }
+    } else if (type === 'IDAT') {
+      idat.push(data)
+    } else if (type === 'IEND') {
+      break
+    }
+    offset += 12 + length
+  }
+  const bpp = colorType === 6 ? 4 : 3
+  const stride = width * bpp
+  const inflated = inflateSync(Buffer.concat(idat))
+  const rgba = Buffer.alloc(width * height * 4)
+  let src = 0
+  let prev = Buffer.alloc(stride)
+  for (let y = 0; y < height; y += 1) {
+    const filter = inflated[src]
+    src += 1
+    const row = Buffer.from(inflated.subarray(src, src + stride))
+    src += stride
+    for (let i = 0; i < stride; i += 1) {
+      const a = i >= bpp ? row[i - bpp] : 0
+      const b = prev[i]
+      const c = i >= bpp ? prev[i - bpp] : 0
+      if (filter === 1) row[i] = (row[i] + a) & 255
+      else if (filter === 2) row[i] = (row[i] + b) & 255
+      else if (filter === 3) row[i] = (row[i] + ((a + b) >> 1)) & 255
+      else if (filter === 4) row[i] = (row[i] + paeth(a, b, c)) & 255
+      else if (filter !== 0) throw new Error(`unsupported PNG filter ${filter}`)
+    }
+    for (let x = 0; x < width; x += 1) {
+      const di = (y * width + x) * 4
+      const si = x * bpp
+      rgba[di] = row[si]
+      rgba[di + 1] = row[si + 1]
+      rgba[di + 2] = row[si + 2]
+      rgba[di + 3] = bpp === 4 ? row[si + 3] : 255
+    }
+    prev = row
+  }
+  return { width, height, rgba }
 }
 
-function mix(dst, i, color, a) {
-  const inv = 1 - a
-  dst[i] = Math.round(dst[i] * inv + color[0] * a)
-  dst[i + 1] = Math.round(dst[i + 1] * inv + color[1] * a)
-  dst[i + 2] = Math.round(dst[i + 2] * inv + color[2] * a)
-  dst[i + 3] = 255
-}
-
-function fillPoly(rgba, size, pts, color, coverage = 1) {
-  const xs = pts.map((p) => p[0])
-  const ys = pts.map((p) => p[1])
-  const minX = Math.max(0, Math.floor(Math.min(...xs)))
-  const maxX = Math.min(size - 1, Math.ceil(Math.max(...xs)))
-  const minY = Math.max(0, Math.floor(Math.min(...ys)))
-  const maxY = Math.min(size - 1, Math.ceil(Math.max(...ys)))
-  for (let y = minY; y <= maxY; y += 1) {
-    for (let x = minX; x <= maxX; x += 1) {
-      let hits = 0
-      for (let oy = 0.25; oy < 1; oy += 0.5) {
-        for (let ox = 0.25; ox < 1; ox += 0.5) {
-          if (pointInConvex(x + ox, y + oy, pts)) hits += 1
+function resizeArea(src, sw, sh, size) {
+  const dst = Buffer.alloc(size * size * 4)
+  for (let y = 0; y < size; y += 1) {
+    const y0 = (y * sh) / size
+    const y1 = ((y + 1) * sh) / size
+    const iy0 = Math.floor(y0)
+    const iy1 = Math.min(sh, Math.ceil(y1))
+    for (let x = 0; x < size; x += 1) {
+      const x0 = (x * sw) / size
+      const x1 = ((x + 1) * sw) / size
+      const ix0 = Math.floor(x0)
+      const ix1 = Math.min(sw, Math.ceil(x1))
+      let r = 0
+      let g = 0
+      let b = 0
+      let a = 0
+      let weight = 0
+      for (let sy = iy0; sy < iy1; sy += 1) {
+        const cy = Math.min(y1, sy + 1) - Math.max(y0, sy)
+        if (cy <= 0) continue
+        for (let sx = ix0; sx < ix1; sx += 1) {
+          const cx = Math.min(x1, sx + 1) - Math.max(x0, sx)
+          if (cx <= 0) continue
+          const w = cx * cy
+          const i = (sy * sw + sx) * 4
+          r += src[i] * w
+          g += src[i + 1] * w
+          b += src[i + 2] * w
+          a += src[i + 3] * w
+          weight += w
         }
       }
-      if (!hits) continue
-      mix(rgba, (y * size + x) * 4, color, (hits / 4) * coverage)
+      const di = (y * size + x) * 4
+      dst[di] = Math.round(r / weight)
+      dst[di + 1] = Math.round(g / weight)
+      dst[di + 2] = Math.round(b / weight)
+      dst[di + 3] = Math.round(a / weight)
     }
   }
-}
-
-function strokePoly(rgba, size, pts, color, width) {
-  for (let i = 0; i < pts.length; i += 1) {
-    const [ax, ay] = pts[i]
-    const [bx, by] = pts[(i + 1) % pts.length]
-    const dx = bx - ax
-    const dy = by - ay
-    const len = Math.hypot(dx, dy) || 1
-    const nx = (-dy / len) * width
-    const ny = (dx / len) * width
-    fillPoly(
-      rgba,
-      size,
-      [
-        [ax + nx, ay + ny],
-        [bx + nx, by + ny],
-        [bx - nx, by - ny],
-        [ax - nx, ay - ny]
-      ],
-      color
-    )
-  }
-}
-
-function drawIcon(size) {
-  const rgba = Buffer.alloc(size * size * 4, 0)
-  for (let i = 0; i < rgba.length; i += 4) {
-    rgba[i] = INK[0]
-    rgba[i + 1] = INK[1]
-    rgba[i + 2] = INK[2]
-    rgba[i + 3] = 255
-  }
-  const p = (x, y) => [x * size, y * size]
-  const w = size >= 48 ? 1.15 : size >= 32 ? 1.0 : 0.85
-
-  fillPoly(rgba, size, [p(0.08, 0.72), p(0.92, 0.72), p(0.98, 0.9), p(0.02, 0.9)], AMBER_DIM)
-  fillPoly(rgba, size, [p(0.3, 0.74), p(0.7, 0.74), p(0.72, 0.86), p(0.28, 0.86)], PARCHMENT)
-  if (size >= 32) {
-    strokePoly(
-      rgba,
-      size,
-      [p(0.38, 0.76), p(0.62, 0.76), p(0.63, 0.84), p(0.37, 0.84)],
-      LINE,
-      w * 0.35
-    )
-  }
-
-  const left = [p(0.2, 0.22), p(0.38, 0.16), p(0.38, 0.68), p(0.16, 0.72)]
-  const center = [p(0.38, 0.16), p(0.62, 0.16), p(0.62, 0.68), p(0.38, 0.68)]
-  const right = [p(0.62, 0.16), p(0.8, 0.22), p(0.84, 0.72), p(0.62, 0.68)]
-  fillPoly(rgba, size, left, AMBER_SIDE)
-  fillPoly(rgba, size, right, AMBER_SIDE)
-  fillPoly(rgba, size, center, AMBER)
-  strokePoly(rgba, size, left, INK, w * 0.45)
-  strokePoly(rgba, size, right, INK, w * 0.45)
-  strokePoly(rgba, size, center, INK, w * 0.45)
-  return rgba
+  return dst
 }
 
 function dib32(size, rgba) {
@@ -199,11 +211,19 @@ function encodeIco(images) {
   return Buffer.concat([header, ...entries, ...blobs])
 }
 
-const png256 = encodePng(256, 256, drawIcon(256))
+const master = decodePng(readFileSync(masterPath))
+if (master.width !== master.height) {
+  throw new Error('campaign tome master must be square')
+}
+
+const frames = new Map(
+  ICO_SIZES.map((size) => [size, resizeArea(master.rgba, master.width, master.height, size)])
+)
+const png256 = encodePng(256, 256, frames.get(256))
 const ico = encodeIco(
-  [16, 24, 32, 48, 64, 128, 256].map((size) => ({
+  ICO_SIZES.map((size) => ({
     size,
-    data: size === 256 ? png256 : dib32(size, drawIcon(size))
+    data: size === 256 ? png256 : dib32(size, frames.get(size))
   }))
 )
 
