@@ -38,7 +38,7 @@ With no campaign yet, Tableside copies **Greystead — The Pale Well** (a level-
 | --- | --- |
 | **Sample** | Open the bundled Greystead one-shot (empty start screen only) |
 | **Table mode / VTT mode** | Header switch. **Table mode** (default) is this in-person night. **VTT mode** can **Share table**: this PC serves a local player site and one table link. Players create a username and password, or sign in later. Signed-in players see the shared map, pan and zoom it, and move the PC token the DM assigned. Art stays a fixed follow of the DM picture. Internet port forward and the 5G check are not verified. |
-| **Campaign** | Menu: recent folders, then **Open campaign…** (any folder) or **New campaign…** (system, look, empty folder) |
+| **Campaign** | Title-bar menu: recent folders, then **Open campaign…** (any folder) or **New campaign…** (system, look, empty folder) |
 | **Session strip** | One strip under the header: Back / Next, **Show to players**, **Clear**, **Party**, **NPCs**, **Conditions**, **Skills**, **Lookup**, **Prep**, and **Table** |
 
 **Open** reads any folder and fills in missing standard folders. Folders without `"system"` in `campaign.json` run as D&D 5e. You can change the **look** later (Classic, Light, Sci-fi, Vampire, Cyberpunk, Digital rain) from **Help & settings** or **Start Here**. You cannot change the system pack mid-campaign.

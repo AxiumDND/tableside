@@ -4,7 +4,7 @@ The session strip is the DM console row under the header. It replaces the old Qu
 
 ## Why
 
-The header keeps campaign, Table / VTT, the version under the Tableside name, and **Settings** / **Views** at the top-right. Mid-session facts stay on this strip so Show to players, Clear, and Lookup stay one click away. Dice, Combat, Music, Preview, Calendar, pane presets, the command palette, and Go live in **Views**.
+The title bar keeps campaign, Table / VTT, the version under the Tableside name, and **Settings** / **Views** at the top-right. Mid-session facts stay on this strip so Show to players, Clear, and Lookup stay one click away. Dice, Combat, Music, Preview, Calendar, pane presets, the command palette, and Go live in **Views**.
 
 ## On the strip
 

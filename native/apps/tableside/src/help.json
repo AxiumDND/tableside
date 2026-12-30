@@ -41,7 +41,7 @@
       },
       {
         "kind": "bullet",
-        "text": "Header: campaign name, **Table** / **VTT**, and Campaign. The version sits under the Tableside name. **Settings** and **Views** sit at the top-right. Campaign look lives under Settings (also on `Start Here`). DM-only — the player TV stays black. **Table mode** is the default in-person night: this console and the local player TV. **VTT mode** can **Share table**: this PC hosts the table and shares one table link for the native player client. Share controls appear only in VTT mode. Players choose a username and password, set a character name, and sign in later with that username. Signed-in players see the shared map, fog, and tokens, may pan and zoom a map, follow art as a fixed picture, and move only the PC token the DM assigned. The player client does not show dice. Internet setup is not verified."
+        "text": "Title bar: campaign name, **Table** / **VTT**, and Campaign. The version sits under the Tableside name. **Settings** and **Views** sit at the top-right. Campaign look lives under Settings (also on `Start Here`). DM-only — the player TV stays black. **Table mode** is the default in-person night: this console and the local player TV. **VTT mode** can **Share table**: this PC hosts the table and shares one table link for the native player client. Share controls appear only in VTT mode. Players choose a username and password, set a character name, and sign in later with that username. Signed-in players see the shared map, fog, and tokens, may pan and zoom a map, follow art as a fixed picture, and move only the PC token the DM assigned. The player client does not show dice. Internet setup is not verified."
       },
       {
         "kind": "bullet",

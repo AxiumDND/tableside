@@ -287,19 +287,63 @@ impl DmApp {
 
     pub(super) fn draw_slim_header(&mut self, ui: &mut egui::Ui) {
         egui::Panel::top("header")
-            .frame(theme::panel(theme::panel_fill(), 8))
+            .exact_size(36.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(Color32::from_rgb(0xC8, 0xCC, 0xD2))
+                    .inner_margin(egui::Margin::symmetric(8, 4)),
+            )
             .show(ui, |ui| {
+                let title_rect = ui.max_rect();
+                let drag = ui.interact(
+                    title_rect,
+                    egui::Id::unique("title-bar-drag"),
+                    Sense::click_and_drag(),
+                );
+                if drag.drag_started() {
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                }
+                if drag.double_clicked() {
+                    let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
+                }
+                ui.scope(|ui| {
+                let ink = Color32::from_rgb(0x1C, 0x22, 0x2C);
+                {
+                    let visuals = ui.visuals_mut();
+                    visuals.override_text_color = Some(ink);
+                    visuals.widgets.noninteractive.fg_stroke.color = ink;
+                    visuals.widgets.inactive.fg_stroke.color = ink;
+                    visuals.widgets.hovered.fg_stroke.color = ink;
+                    visuals.widgets.active.fg_stroke.color = ink;
+                    visuals.widgets.open.fg_stroke.color = ink;
+                    visuals.selection.stroke.color = ink;
+                    visuals.selection.bg_fill = Color32::from_rgb(0x9A, 0xA3, 0xB0);
+                    visuals.widgets.inactive.bg_fill = Color32::from_rgb(0xB7, 0xBD, 0xC6);
+                    visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(0xB7, 0xBD, 0xC6);
+                    visuals.widgets.hovered.bg_fill = Color32::from_rgb(0xA8, 0xB0, 0xBA);
+                    visuals.widgets.active.bg_fill = Color32::from_rgb(0x9A, 0xA3, 0xB0);
+                    visuals.widgets.open.bg_fill = Color32::from_rgb(0x9A, 0xA3, 0xB0);
+                }
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
                     if let Some(icon) = &self.header_icon {
-                        ui.image((icon.id(), Vec2::splat(22.0)));
+                        ui.image((icon.id(), Vec2::splat(20.0)));
                     }
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
-                        theme::heading(ui, APP_NAME, 18.0);
+                        ui.label(
+                            egui::RichText::new(APP_NAME)
+                                .family(theme::bold())
+                                .size(15.0)
+                                .color(Color32::from_rgb(0x1C, 0x22, 0x2C)),
+                        );
                         ui.label(
                             egui::RichText::new(APP_VERSION)
                                 .small()
-                                .color(theme::muted()),
+                                .color(Color32::from_rgb(0x4A, 0x52, 0x60)),
                         );
                     });
                     ui.separator();
@@ -308,7 +352,11 @@ impl DmApp {
                         .as_ref()
                         .map(|c| c.name.clone())
                         .unwrap_or_else(|| "No campaign".into());
-                    ui.label(egui::RichText::new(campaign_name).family(theme::bold()));
+                    ui.label(
+                        egui::RichText::new(campaign_name)
+                            .family(theme::bold())
+                            .color(Color32::from_rgb(0x1C, 0x22, 0x2C)),
+                    );
                     self.draw_campaign_menu(ui);
                     ui.separator();
                     if ui
@@ -326,7 +374,23 @@ impl DmApp {
                         self.mode = TableMode::Vtt;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if title_bar_button(ui, "×", "Close").clicked() {
+                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                        let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
+                        if title_bar_button(ui, if maximized { "❐" } else { "□" }, "Maximize")
+                            .clicked()
+                        {
+                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(
+                                !maximized,
+                            ));
+                        }
+                        if title_bar_button(ui, "–", "Minimize").clicked() {
+                            ui.ctx()
+                                .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                        }
                         ui.menu_button("Views", |ui| {
+                            *ui.visuals_mut() = ui.ctx().global_style().visuals.clone();
                             ui.label(
                                 egui::RichText::new(format!("{APP_NAME} v{APP_VERSION}"))
                                     .small()
@@ -387,7 +451,50 @@ impl DmApp {
                         }
                     });
                 });
+                });
             });
+        self.draw_window_resize_edges(ui);
+    }
+
+    fn draw_window_resize_edges(&mut self, ui: &mut egui::Ui) {
+        let rect = ui.ctx().content_rect();
+        let grip = 6.0;
+        let edges = [
+            (
+                Rect::from_min_max(rect.left_top(), Pos2::new(rect.left() + grip, rect.bottom())),
+                egui::viewport::ResizeDirection::West,
+                egui::CursorIcon::ResizeHorizontal,
+            ),
+            (
+                Rect::from_min_max(Pos2::new(rect.right() - grip, rect.top()), rect.right_bottom()),
+                egui::viewport::ResizeDirection::East,
+                egui::CursorIcon::ResizeHorizontal,
+            ),
+            (
+                Rect::from_min_max(rect.left_top(), Pos2::new(rect.right(), rect.top() + grip)),
+                egui::viewport::ResizeDirection::North,
+                egui::CursorIcon::ResizeVertical,
+            ),
+            (
+                Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - grip), rect.right_bottom()),
+                egui::viewport::ResizeDirection::South,
+                egui::CursorIcon::ResizeVertical,
+            ),
+        ];
+        for (edge, direction, cursor) in edges {
+            let response = ui.interact(
+                edge,
+                egui::Id::unique(("title-resize", format!("{direction:?}"))),
+                Sense::drag(),
+            );
+            if response.hovered() || response.dragged() {
+                ui.ctx().set_cursor_icon(cursor);
+            }
+            if response.drag_started() {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::BeginResize(direction));
+            }
+        }
     }
 
     fn draw_go_folders(&mut self, ui: &mut egui::Ui) {
@@ -1390,6 +1497,20 @@ fn shorten_label(label: &str, max_chars: usize) -> String {
     } else {
         head
     }
+}
+
+fn title_bar_button(ui: &mut egui::Ui, label: &str, hint: &str) -> egui::Response {
+    ui.add(
+        egui::Button::new(
+            egui::RichText::new(label)
+                .size(14.0)
+                .color(Color32::from_rgb(0x1C, 0x22, 0x2C)),
+        )
+        .fill(Color32::TRANSPARENT)
+        .stroke(egui::Stroke::NONE)
+        .min_size(Vec2::new(28.0, 22.0)),
+    )
+    .on_hover_text(hint)
 }
 
 fn panel_toggle(ui: &mut egui::Ui, pane: Pane, open: bool) -> egui::Response {

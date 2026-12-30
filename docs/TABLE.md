@@ -6,7 +6,7 @@ How the DM console and player window work during a session. **New to Tableside?*
 
 | Area | Role |
 | --- | --- |
-| Header | Campaign name, **Campaign** menu (recents + Open / New), **Table** / **VTT**. The version sits under the Tableside name. **Settings** and **Views** sit at the top-right. |
+| Title bar | Window title bar: Tableside with the version underneath, campaign name, **Campaign** menu (recents + Open / New), **Table** / **VTT**, and **Settings** / **Views** at the top-right. |
 | Session strip | Back / Next, **Show to players**, **Clear**, **Party**, **NPCs**, **Conditions**, **Skills**, **Lookup**, **Prep**, and **Table**. |
 | Pane header | Collapse icons sit above the library, content, and inspector. They stay visible when a pane is collapsed so you can expand it again. |
 | Library | **Players see** 16:9 preview, caption, Hide / Show, Clear, and Show player TV controls, then Search, Add, and the campaign file tree. The preview stays visible while the library is open unless you hide it. |
@@ -21,7 +21,7 @@ Two Electron windows open: the DM console, and a fullscreen **player** window on
 ## Start a session
 
 1. **Sample** — copies Greystead (the 5e level-1 one-shot) into user data and opens it (safe to edit). On install or update, the copy is replaced when the bundled `sampleRevision` is newer. First launch with no campaign folder does the same.
-2. **Campaign** (header) — one menu. Other recent folders (name + path) are listed first; the open folder is omitted. Missing folders drop off the list when you try them. **Open campaign…** picks any folder on disk. Folders without `"system"` in `campaign.json` run as D&D 5e. **New campaign…** picks a system (D&D 5e, Pathfinder 2e, or Vampire 5th), then a look, then an empty folder; Tableside scaffolds the standard layout. Changing system later is not supported. Theme can change any time from Start Here. The empty start screen uses the same **Campaign** menu next to **Sample**.
+2. **Campaign** (title bar) — one menu. Other recent folders (name + path) are listed first; the open folder is omitted. Missing folders drop off the list when you try them. **Open campaign…** picks any folder on disk. Folders without `"system"` in `campaign.json` run as D&D 5e. **New campaign…** picks a system (D&D 5e, Pathfinder 2e, or Vampire 5th), then a look, then an empty folder; Tableside scaffolds the standard layout. Changing system later is not supported. Theme can change any time from Start Here. The empty start screen uses the same **Campaign** menu next to **Sample**.
 
 With more than one display, use **Players see** in the library to put the player window on the TV/monitor facing the table. Close that window when you do not need it. The player window is built on that screen’s pixels (a 1080p TV next to a 4K laptop stays sharp after a restart or after you unplug the TV).
 
