@@ -357,6 +357,7 @@ impl DmApp {
 
     pub(super) fn draw_campaign_menu(&mut self, ui: &mut egui::Ui) {
         ui.menu_button("Campaign", |ui| {
+            *ui.visuals_mut() = ui.ctx().global_style().visuals.clone();
             let current = self
                 .campaign
                 .as_ref()

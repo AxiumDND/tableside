@@ -38,8 +38,8 @@ With no campaign yet, Tableside copies **Greystead — The Pale Well** (a level-
 | --- | --- |
 | **Sample** | Open the bundled Greystead one-shot (empty start screen only) |
 | **Table mode / VTT mode** | Header switch. **Table mode** (default) is this in-person night. **VTT mode** can **Share table**: this PC serves a local player site and one table link. Players create a username and password, or sign in later. Signed-in players see the shared map, pan and zoom it, and move the PC token the DM assigned. Art stays a fixed follow of the DM picture. Internet port forward and the 5G check are not verified. |
-| **Campaign** | Menu: recent folders, then **Open campaign…** (any folder) or **New campaign…** (system, look, empty folder) |
-| **Session strip** | One strip under the header: library toggle, Back / Next, **Show to players**, **Clear**, **Party**, **NPCs**, **Conditions**, **Skills**, **Lookup**, **Prep**, **Table**, calendar chip, **Preview**, **Dice**, **Combat**, **Music**, and the command palette |
+| **Campaign** | Title-bar menu: recent folders, then **Open campaign…** (any folder) or **New campaign…** (system, look, empty folder) |
+| **Session strip** | One strip under the header: Back / Next, **Show to players**, **Clear**, **Party**, **NPCs**, **Conditions**, **Skills**, **Lookup**, **Prep**, and **Table** |
 
 **Open** reads any folder and fills in missing standard folders. Folders without `"system"` in `campaign.json` run as D&D 5e. You can change the **look** later (Classic, Light, Sci-fi, Vampire, Cyberpunk, Digital rain) from **Help & settings** or **Start Here**. You cannot change the system pack mid-campaign.
 
@@ -50,7 +50,7 @@ With no campaign yet, Tableside copies **Greystead — The Pale Well** (a level-
 | **DM console** | Notes, combat, music, session-strip tools, dice. Only you see this. |
 | **Player view** | Fullscreen on the TV. Picture, map (crop / fog / tokens), initiative overlay, or crawl. Black when idle. |
 
-Click **Preview** on the session strip to expand **Players see**, then place the player window on the table TV. **Hide preview** leaves the chip in place. **Show to players** or picking a monitor opens the player window again.
+**Players see** sits at the top of the library: the 16:9 preview, caption, **Hide** / **Show**, and **Show player TV**. Use it to place the player window on the table TV. **Views → Preview** shows it again after Hide. **Show to players** or picking a monitor opens the player window again.
 
 **Clear** (session strip, preview, or `Alt+X`) blanks the TV. It does **not** stop music.
 
@@ -58,7 +58,7 @@ Click **Preview** on the session strip to expand **Players see**, then place the
 
 ### 1. Open tonight’s notes
 
-The left **Library** is your campaign folder. Click a note to open it in the center. The session strip under the header keeps Party AC / save DC / PP, condition text, Lookup / Prep / Table, and the in-world date one click away. Click the calendar chip for **−Day** / **◀h** / **▶h** / **+Day** / **Morning**. **Calendar settings** picks Gregorian, Forgotten Realms, Greyhawk, or a custom week. Collapse the library with the control on the left of its bar, the content pane from **Hide content**, and the inspector with the control on the right of the inspector bar. `Ctrl+B`, `Ctrl+\`, and `Ctrl+Shift+B` do the same.
+The left **Library** is your campaign folder. Click a note to open it in the center. The session strip under the header keeps Party AC / save DC / PP, condition text, and Lookup / Prep / Table one click away. **Views → Calendar** has **−Day** / **◀h** / **▶h** / **+Day** / **Morning**. **Calendar settings** picks Gregorian, Forgotten Realms, Greyhawk, or a custom week. Collapse the library, content, and inspector with the icons in the pane header above each area. Those icons stay visible when a pane is collapsed. `Ctrl+B`, `Ctrl+\`, and `Ctrl+Shift+B` do the same.
 
 - Folders start collapsed. Opening a file expands its folder.
 - Click the search icon next to Files, or press `Ctrl+F` / `/`, to find a note by name. `Esc` clears, then hides the box.
@@ -194,7 +194,7 @@ Optional PHB / DMG text dumps go in the app `Additional Books/` folder — not i
 
 ### 8. Roll dice
 
-**Dice** on the session strip opens the dice drawer. The strip keeps the last roll visible. The drawer has d4–d20 buttons, plus a custom expression (`2d6+3`). **Table → Dice** is still Box of Doom. **View log** opens every roll this session with the full breakdown. Choose the player TV **dice bag** look (Ivory resin by default, or Obsidian, Ruby translucent, and others) under Help & settings → Settings → Dice. Tray rolls and sheet chips (Init, scores, saves, attacks, damage) throw 3D dice across the player TV. Most dice land the result face flat to the screen; a d4 sits on a face as a pyramid, result at the top point. A d100 throws tens (00–90) and ones (0–9). The total and modifier stay on the right-hand card. Rolls also feed combat.
+**Views → Dice**, the command palette, or `Ctrl+K` then Dice opens the dice drawer. The drawer has d4–d20 buttons, plus a custom expression (`2d6+3`). **Table → Dice** is still Box of Doom. **View log** opens every roll this session with the full breakdown. Choose the player TV **dice bag** look (Ivory resin by default, or Obsidian, Ruby translucent, and others) under Help & settings → Settings → Dice. Tray rolls and sheet chips (Init, scores, saves, attacks, damage) throw 3D dice across the player TV. Most dice land the result face flat to the screen; a d4 sits on a face as a pyramid, result at the top point. A d100 throws tens (00–90) and ones (0–9). The total and modifier stay on the right-hand card. Rolls also feed combat.
 
 ## After the session
 

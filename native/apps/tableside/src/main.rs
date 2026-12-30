@@ -24,7 +24,8 @@ fn main() -> Result<()> {
     let mut options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([1440.0, 900.0])
-            .with_title("Tableside"),
+            .with_title("Tableside")
+            .with_decorations(false),
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };

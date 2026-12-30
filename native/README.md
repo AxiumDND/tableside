@@ -19,7 +19,7 @@ The DM console automatically reloads campaign files that change outside Tablesid
 
 ## Previews and media
 
-The **Players see** preview chip in the DM console expands to show the full player scene, including maps, fog, tokens, scenes, and overlays. Open a campaign PDF to read and zoom its pages, or open an audio file to preview it locally without changing the table mixer. SVG images are supported in notes, portraits, maps, and the player displays.
+**Players see** in the DM library shows the full player scene, including maps, fog, tokens, scenes, and overlays. **Hide** collapses that preview; **Views → Preview** or **Show** on the library heading brings it back. Open a campaign PDF to read and zoom its pages, or open an audio file to preview it locally without changing the table mixer. SVG images are supported in notes, portraits, maps, and the player displays.
 
 The built-in audio decoder also plays WebM Vorbis and Opus audio, Ogg Opus, and ALAC, and extracts supported video soundtracks, without requiring FFmpeg.
 
@@ -104,4 +104,4 @@ The Improvise, NPC, and Links panels are inspector tabs, opened from Prep, Table
 
 ## Session strip and in-world calendar
 
-The session strip below the DM console header shows party and NPC sheets, conditions, skills, lookup, dice, combat, and a compact calendar chip. The calendar reads and writes the same `Calendar/Calendar.md` note as Electron and supports Gregorian, Forgotten Realms, Greyhawk, and custom calendars. **Show sun on TV** displays only the light of day on the local TV and remote player client. Calendar presets and quick-reference data are generated with `node scripts/export-native-calendar.mjs`.
+The session strip below the DM console header shows party and NPC sheets, conditions, skills, and lookup. The in-world calendar lives in **Views → Calendar**. It reads and writes the same `Calendar/Calendar.md` note as Electron and supports Gregorian, Forgotten Realms, Greyhawk, and custom calendars. **Show sun on TV** displays only the light of day on the local TV and remote player client. Calendar presets and quick-reference data are generated with `node scripts/export-native-calendar.mjs`.
