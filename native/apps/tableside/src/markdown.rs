@@ -997,8 +997,12 @@ struct Renderer<'a, 'b, 'c> {
 impl Renderer<'_, '_, '_> {
     fn rich(&mut self, ui: &mut egui::Ui, text: &str, style: TextStyle) {
         let spans = inline(text);
+        // `horizontal_wrapped` starts at interact_size.y (26). Display headings
+        // are taller than that, so raise the row minimum to fit the type size.
+        let row_height = (style.size * 1.45).max(ui.spacing().interact_size.y);
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(0.0, 3.0);
+            ui.set_min_height(row_height);
+            ui.spacing_mut().item_spacing = Vec2::new(0.0, 4.0);
             for span in spans {
                 let mut rich = egui::RichText::new(&span.text)
                     .size(style.size)
@@ -1697,7 +1701,7 @@ impl Renderer<'_, '_, '_> {
                 }
             });
         });
-        ui.add_space(8.0);
+        ui.add_space(10.0);
     }
 
     fn scene_body(&mut self, ui: &mut egui::Ui, body: &[Block]) {

@@ -533,6 +533,8 @@ impl DmApp {
     pub(in crate::app) fn draw_files_header(&mut self, ui: &mut egui::Ui) {
         let mut actions = Vec::new();
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.spacing_mut().button_padding = Vec2::new(7.0, 3.0);
             theme::heading(ui, "Files", 18.0);
             let label = if self.show_file_search {
                 "Hide search"
