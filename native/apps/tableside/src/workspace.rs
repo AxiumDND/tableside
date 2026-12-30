@@ -88,6 +88,16 @@ pub(super) fn collapse_blocked(open: [bool; 3], pane: usize) -> bool {
     open[pane] && open.iter().filter(|flag| **flag).count() == 1
 }
 
+/// The always-on dice tray lives at the bottom of the expanded library, matching Electron.
+pub(super) fn library_hosts_dice_tray(library_expanded: bool) -> bool {
+    library_expanded
+}
+
+/// When the library is collapsed, the tray opens as a drawer from Dice on the rail, Views, or the palette.
+pub(super) fn dice_drawer_should_show(drawer_open: bool, library_expanded: bool) -> bool {
+    drawer_open && !library_expanded
+}
+
 impl DmApp {
     pub(super) fn restore_workspace(&mut self) {
         let prefs = &self.console.prefs;
@@ -240,7 +250,10 @@ impl DmApp {
                     serde_json::Value::Null
                 },
             ),
-            ("lastRightPanel", serde_json::json!(panel_name_for(self.right))),
+            (
+                "lastRightPanel",
+                serde_json::json!(panel_name_for(self.right)),
+            ),
         ];
         if self.show_right && panel_name_for(self.right) == "tools" {
             let tab = match self.right {
@@ -307,8 +320,7 @@ impl DmApp {
                     Sense::click_and_drag(),
                 );
                 if drag.drag_started() {
-                    ui.ctx()
-                        .send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
                 if drag.double_clicked() {
                     let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
@@ -316,149 +328,151 @@ impl DmApp {
                         .send_viewport_cmd(egui::ViewportCommand::Maximized(!maximized));
                 }
                 ui.scope(|ui| {
-                let ink = if ornate {
-                    theme::ink()
-                } else {
-                    Color32::from_rgb(0x1C, 0x22, 0x2C)
-                };
-                if !ornate {
-                    let visuals = ui.visuals_mut();
-                    visuals.override_text_color = Some(ink);
-                    visuals.widgets.noninteractive.fg_stroke.color = ink;
-                    visuals.widgets.inactive.fg_stroke.color = ink;
-                    visuals.widgets.hovered.fg_stroke.color = ink;
-                    visuals.widgets.active.fg_stroke.color = ink;
-                    visuals.widgets.open.fg_stroke.color = ink;
-                    visuals.selection.stroke.color = ink;
-                    visuals.selection.bg_fill = Color32::from_rgb(0x9A, 0xA3, 0xB0);
-                    visuals.widgets.inactive.bg_fill = Color32::from_rgb(0xB7, 0xBD, 0xC6);
-                    visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(0xB7, 0xBD, 0xC6);
-                    visuals.widgets.hovered.bg_fill = Color32::from_rgb(0xA8, 0xB0, 0xBA);
-                    visuals.widgets.active.bg_fill = Color32::from_rgb(0x9A, 0xA3, 0xB0);
-                    visuals.widgets.open.bg_fill = Color32::from_rgb(0x9A, 0xA3, 0xB0);
-                }
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    if let Some(icon) = &self.header_icon {
-                        ui.image((icon.id(), Vec2::splat(20.0)));
+                    let ink = if ornate {
+                        theme::ink()
+                    } else {
+                        Color32::from_rgb(0x1C, 0x22, 0x2C)
+                    };
+                    if !ornate {
+                        let visuals = ui.visuals_mut();
+                        visuals.override_text_color = Some(ink);
+                        visuals.widgets.noninteractive.fg_stroke.color = ink;
+                        visuals.widgets.inactive.fg_stroke.color = ink;
+                        visuals.widgets.hovered.fg_stroke.color = ink;
+                        visuals.widgets.active.fg_stroke.color = ink;
+                        visuals.widgets.open.fg_stroke.color = ink;
+                        visuals.selection.stroke.color = ink;
+                        visuals.selection.bg_fill = Color32::from_rgb(0x9A, 0xA3, 0xB0);
+                        visuals.widgets.inactive.bg_fill = Color32::from_rgb(0xB7, 0xBD, 0xC6);
+                        visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(0xB7, 0xBD, 0xC6);
+                        visuals.widgets.hovered.bg_fill = Color32::from_rgb(0xA8, 0xB0, 0xBA);
+                        visuals.widgets.active.bg_fill = Color32::from_rgb(0x9A, 0xA3, 0xB0);
+                        visuals.widgets.open.bg_fill = Color32::from_rgb(0x9A, 0xA3, 0xB0);
                     }
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        ui.label(
-                            egui::RichText::new(APP_NAME)
-                                .family(theme::bold())
-                                .size(15.0)
-                                .color(if ornate { theme::gold() } else { ink }),
-                        );
-                        ui.label(
-                            egui::RichText::new(APP_VERSION)
-                                .small()
-                                .color(if ornate {
-                                    theme::muted()
-                                } else {
-                                    Color32::from_rgb(0x4A, 0x52, 0x60)
-                                }),
-                        );
-                    });
-                    theme::separator(ui);
-                    let campaign_name = self
-                        .campaign
-                        .as_ref()
-                        .map(|c| c.name.clone())
-                        .unwrap_or_else(|| "No campaign".into());
-                    ui.label(
-                        egui::RichText::new(campaign_name)
-                            .family(theme::bold())
-                            .color(if ornate { theme::identity() } else { ink }),
-                    );
-                    self.draw_campaign_menu(ui);
-                    theme::separator(ui);
-                    if theme::tab(ui, self.mode == TableMode::Table, "Table").clicked() {
-                        self.mode = TableMode::Table;
-                        self.host.end_share();
-                        self.runtime.block_on(self.host.stop());
-                    }
-                    if theme::tab(ui, self.mode == TableMode::Vtt, "VTT").clicked() {
-                        self.mode = TableMode::Vtt;
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if title_bar_button(ui, "×", "Close", ornate).clicked() {
-                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if let Some(icon) = &self.header_icon {
+                            ui.image((icon.id(), Vec2::splat(20.0)));
                         }
-                        let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
-                        if title_bar_button(ui, if maximized { "❐" } else { "□" }, "Maximize", ornate)
-                            .clicked()
-                        {
-                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(
-                                !maximized,
-                            ));
-                        }
-                        if title_bar_button(ui, "–", "Minimize", ornate).clicked() {
-                            ui.ctx()
-                                .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                        }
-                        ui.menu_button("Views", |ui| {
-                            *ui.visuals_mut() = ui.ctx().global_style().visuals.clone();
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 0.0;
                             ui.label(
-                                egui::RichText::new(format!("{APP_NAME} v{APP_VERSION}"))
-                                    .small()
-                                    .color(theme::muted()),
+                                egui::RichText::new(APP_NAME)
+                                    .family(theme::bold())
+                                    .size(15.0)
+                                    .color(if ornate { theme::gold() } else { ink }),
                             );
-                            if ui.button("Command palette (Ctrl+K)").clicked() {
-                                self.palette_open = true;
-                                ui.close();
+                            ui.label(
+                                egui::RichText::new(APP_VERSION)
+                                    .small()
+                                    .color(if ornate {
+                                        theme::muted()
+                                    } else {
+                                        Color32::from_rgb(0x4A, 0x52, 0x60)
+                                    }),
+                            );
+                        });
+                        theme::separator(ui);
+                        let campaign_name = self
+                            .campaign
+                            .as_ref()
+                            .map(|c| c.name.clone())
+                            .unwrap_or_else(|| "No campaign".into());
+                        ui.label(
+                            egui::RichText::new(campaign_name)
+                                .family(theme::bold())
+                                .color(if ornate { theme::identity() } else { ink }),
+                        );
+                        self.draw_campaign_menu(ui);
+                        theme::separator(ui);
+                        if theme::tab(ui, self.mode == TableMode::Table, "Table").clicked() {
+                            self.mode = TableMode::Table;
+                            self.host.end_share();
+                            self.runtime.block_on(self.host.stop());
+                        }
+                        if theme::tab(ui, self.mode == TableMode::Vtt, "VTT").clicked() {
+                            self.mode = TableMode::Vtt;
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if title_bar_button(ui, "×", "Close", ornate).clicked() {
+                                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                             }
-                            for mode in [SessionMode::Prep, SessionMode::Session, SessionMode::Map] {
-                                if ui.button(format!("{} mode", mode.label())).clicked() {
-                                    self.apply_session_mode(mode);
+                            let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
+                            if title_bar_button(ui, if maximized { "❐" } else { "□" }, "Maximize", ornate)
+                                .clicked()
+                            {
+                                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(
+                                    !maximized,
+                                ));
+                            }
+                            if title_bar_button(ui, "–", "Minimize", ornate).clicked() {
+                                ui.ctx()
+                                    .send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                            }
+                            ui.menu_button("Views", |ui| {
+                                *ui.visuals_mut() = ui.ctx().global_style().visuals.clone();
+                                ui.label(
+                                    egui::RichText::new(format!("{APP_NAME} v{APP_VERSION}"))
+                                        .small()
+                                        .color(theme::muted()),
+                                );
+                                if ui.button("Command palette (Ctrl+K)").clicked() {
+                                    self.palette_open = true;
                                     ui.close();
                                 }
-                            }
-                            if ui.button("Web sheet").clicked() {
-                                self.toggle_web_sheet();
-                                ui.close();
-                            }
-                            ui.separator();
-                            if ui.button("Dice").clicked() {
-                                self.dice_drawer_open = true;
-                                ui.close();
-                            }
-                            if ui.button("Combat").clicked() {
-                                self.open_inspector(RightPanel::Combat);
-                                ui.close();
-                            }
-                            if ui.button("Music").clicked() {
-                                self.open_inspector(RightPanel::Music);
-                                ui.close();
-                            }
-                            if ui.button("Preview").clicked() {
-                                self.show_player_preview();
-                                ui.close();
-                            }
-                            let ctx = ui.ctx().clone();
-                            ui.menu_button("Calendar", |ui| {
-                                self.draw_calendar_controls(ui, &ctx);
+                                for mode in
+                                    [SessionMode::Prep, SessionMode::Session, SessionMode::Map]
+                                {
+                                    if ui.button(format!("{} mode", mode.label())).clicked() {
+                                        self.apply_session_mode(mode);
+                                        ui.close();
+                                    }
+                                }
+                                if ui.button("Web sheet").clicked() {
+                                    self.toggle_web_sheet();
+                                    ui.close();
+                                }
+                                ui.separator();
+                                if ui.button("Dice").clicked() {
+                                    self.reveal_dice();
+                                    ui.close();
+                                }
+                                if ui.button("Combat").clicked() {
+                                    self.open_inspector(RightPanel::Combat);
+                                    ui.close();
+                                }
+                                if ui.button("Music").clicked() {
+                                    self.open_inspector(RightPanel::Music);
+                                    ui.close();
+                                }
+                                if ui.button("Preview").clicked() {
+                                    self.show_player_preview();
+                                    ui.close();
+                                }
+                                let ctx = ui.ctx().clone();
+                                ui.menu_button("Calendar", |ui| {
+                                    self.draw_calendar_controls(ui, &ctx);
+                                });
+                                ui.separator();
+                                ui.label(egui::RichText::new("Go").small().color(theme::muted()));
+                                self.draw_go_folders(ui);
                             });
-                            ui.separator();
-                            ui.label(egui::RichText::new("Go").small().color(theme::muted()));
-                            self.draw_go_folders(ui);
-                        });
-                        if theme::tab(
-                            ui,
-                            self.show_right && self.right == RightPanel::Settings,
-                            "Settings",
-                        )
+                            if theme::tab(
+                                ui,
+                                self.show_right && self.right == RightPanel::Settings,
+                                "Settings",
+                            )
                             .on_hover_text("Help & settings (Ctrl+,)")
                             .clicked()
-                        {
-                            if self.show_right && self.right == RightPanel::Settings {
-                                self.toggle_inspector();
-                            } else {
-                                self.open_inspector(RightPanel::Settings);
+                            {
+                                if self.show_right && self.right == RightPanel::Settings {
+                                    self.toggle_inspector();
+                                } else {
+                                    self.open_inspector(RightPanel::Settings);
+                                }
                             }
-                        }
+                        });
                     });
-                });
                 });
             });
         if ornate {
@@ -472,12 +486,18 @@ impl DmApp {
         let grip = 6.0;
         let edges = [
             (
-                Rect::from_min_max(rect.left_top(), Pos2::new(rect.left() + grip, rect.bottom())),
+                Rect::from_min_max(
+                    rect.left_top(),
+                    Pos2::new(rect.left() + grip, rect.bottom()),
+                ),
                 egui::viewport::ResizeDirection::West,
                 egui::CursorIcon::ResizeHorizontal,
             ),
             (
-                Rect::from_min_max(Pos2::new(rect.right() - grip, rect.top()), rect.right_bottom()),
+                Rect::from_min_max(
+                    Pos2::new(rect.right() - grip, rect.top()),
+                    rect.right_bottom(),
+                ),
                 egui::viewport::ResizeDirection::East,
                 egui::CursorIcon::ResizeHorizontal,
             ),
@@ -487,7 +507,10 @@ impl DmApp {
                 egui::CursorIcon::ResizeVertical,
             ),
             (
-                Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - grip), rect.right_bottom()),
+                Rect::from_min_max(
+                    Pos2::new(rect.left(), rect.bottom() - grip),
+                    rect.right_bottom(),
+                ),
                 egui::viewport::ResizeDirection::South,
                 egui::CursorIcon::ResizeVertical,
             ),
@@ -532,20 +555,22 @@ impl DmApp {
                         .data_mut(|d| d.insert_temp(egui::Id::unique("create-new-map"), true));
                     ui.close();
                 }
-                egui::ScrollArea::vertical().max_height(400.0).show(ui, |ui| {
-                    for file in &files {
-                        if ui
-                            .selectable_label(
-                                self.open_path.as_deref() == Some(file.as_str()),
-                                display_file_name(file),
-                            )
-                            .clicked()
-                        {
-                            open = Some(file.clone());
-                            ui.close();
+                egui::ScrollArea::vertical()
+                    .max_height(400.0)
+                    .show(ui, |ui| {
+                        for file in &files {
+                            if ui
+                                .selectable_label(
+                                    self.open_path.as_deref() == Some(file.as_str()),
+                                    display_file_name(file),
+                                )
+                                .clicked()
+                            {
+                                open = Some(file.clone());
+                                ui.close();
+                            }
                         }
-                    }
-                });
+                    });
             });
         }
         if let Some(file) = open {
@@ -663,7 +688,9 @@ impl DmApp {
         }
         self.draw_calendar_settings(&ctx);
         self.draw_quick_table_tools(&ctx);
-        if ui.ctx().data_mut(|d| d.remove_temp::<bool>(egui::Id::unique("create-new-map")))
+        if ui
+            .ctx()
+            .data_mut(|d| d.remove_temp::<bool>(egui::Id::unique("create-new-map")))
             .unwrap_or(false)
         {
             self.open_new_map(None);
@@ -743,7 +770,10 @@ impl DmApp {
     fn draw_calendar_controls(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let Some(clock) = self.quick.calendar.clone() else {
             if ui
-                .add_enabled(self.campaign.is_some(), egui::Button::new("Calendar settings"))
+                .add_enabled(
+                    self.campaign.is_some(),
+                    egui::Button::new("Calendar settings"),
+                )
                 .clicked()
             {
                 self.open_calendar_settings();
@@ -848,6 +878,12 @@ impl DmApp {
         }
     }
 
+    pub(super) fn reveal_dice(&mut self) {
+        if !self.show_left {
+            self.dice_drawer_open = true;
+        }
+    }
+
     pub(super) fn draw_preview_card(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             theme::heading(ui, "Players see", 16.0);
@@ -887,11 +923,7 @@ impl DmApp {
         );
         let caption = self.player_preview_caption();
         if !caption.is_empty() {
-            ui.label(
-                egui::RichText::new(caption)
-                    .small()
-                    .color(theme::muted()),
-            );
+            ui.label(egui::RichText::new(caption).small().color(theme::muted()));
         }
         ui.horizontal_wrapped(|ui| {
             if ui
@@ -935,7 +967,7 @@ impl DmApp {
     }
 
     pub(super) fn draw_dice_drawer(&mut self, ui: &mut egui::Ui) {
-        if !self.dice_drawer_open {
+        if !dice_drawer_should_show(self.dice_drawer_open, self.show_left) {
             return;
         }
         egui::Panel::bottom("dice-drawer")
@@ -1006,8 +1038,22 @@ impl DmApp {
     pub(super) fn draw_library_pane(&mut self, ui: &mut egui::Ui, expanded: bool) {
         self.draw_digital_rain(ui);
         if !expanded {
-            if rail_button(ui, "Files", "Expand library (Ctrl+B)") {
+            let dice_height = 88.0_f32.min((ui.available_height() * 0.28).max(64.0));
+            let files_height = (ui.available_height() - dice_height).max(48.0);
+            if rail_button_sized(ui, "Files", "Expand library (Ctrl+B)", files_height) {
                 self.set_pane(Pane::Library, true);
+            }
+            let dice_hint = format!(
+                "{} — {}",
+                self.last_roll_label(),
+                if self.dice_drawer_open {
+                    "Close dice drawer"
+                } else {
+                    "Open dice drawer"
+                }
+            );
+            if rail_button_sized(ui, "Dice", &dice_hint, ui.available_height().max(1.0)) {
+                self.dice_drawer_open = !self.dice_drawer_open;
             }
             return;
         }
@@ -1015,12 +1061,23 @@ impl DmApp {
         self.draw_preview_card(ui);
         theme::separator(ui);
         self.draw_files_header(ui);
+        let dice_height = if library_hosts_dice_tray(expanded) {
+            self.dice_panel_height()
+        } else {
+            0.0
+        };
+        let tree_height = (ui.available_height() - dice_height).max(80.0);
         egui::ScrollArea::vertical()
             .id_salt("tree")
+            .max_height(tree_height)
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 self.draw_file_tree(ui);
             });
+        if library_hosts_dice_tray(expanded) {
+            theme::separator(ui);
+            self.draw_dice_tray(ui);
+        }
     }
 
     pub(super) fn draw_inspector_pane(&mut self, ui: &mut egui::Ui, expanded: bool) {
@@ -1089,21 +1146,12 @@ impl DmApp {
         let ctx = ui.ctx().clone();
         self.apply_pane_motion(&ctx);
         let time = ctx.global_style().animation_time;
-        let lib_t = ctx.animate_bool_with_time(
-            egui::Id::unique("pane-library"),
-            self.show_left,
-            time,
-        );
-        let content_t = ctx.animate_bool_with_time(
-            egui::Id::unique("pane-content"),
-            self.show_center,
-            time,
-        );
-        let insp_t = ctx.animate_bool_with_time(
-            egui::Id::unique("pane-inspector"),
-            self.show_right,
-            time,
-        );
+        let lib_t =
+            ctx.animate_bool_with_time(egui::Id::unique("pane-library"), self.show_left, time);
+        let content_t =
+            ctx.animate_bool_with_time(egui::Id::unique("pane-content"), self.show_center, time);
+        let insp_t =
+            ctx.animate_bool_with_time(egui::Id::unique("pane-inspector"), self.show_right, time);
 
         let full = ui.available_rect_before_wrap();
         ui.allocate_rect(full, Sense::hover());
@@ -1131,7 +1179,11 @@ impl DmApp {
         let used = lib_w + content_w + insp_w + SPLIT * 2.0;
         let leftover = (total - used).max(0.0);
         let (lib_w, content_w, insp_w) = if leftover > 0.5 && content_t < 1.0 {
-            let lib_share = if self.show_left || lib_t > 0.0 { 0.5 } else { 0.0 };
+            let lib_share = if self.show_left || lib_t > 0.0 {
+                0.5
+            } else {
+                0.0
+            };
             let insp_share = if self.show_right || insp_t > 0.0 {
                 1.0 - lib_share
             } else {
@@ -1145,19 +1197,27 @@ impl DmApp {
             (
                 lib_w + leftover * lib_share,
                 content_w,
-                insp_w + leftover * if insp_share == 0.0 && lib_share == 0.5 {
-                    0.5
-                } else {
-                    insp_share
-                },
+                insp_w
+                    + leftover
+                        * if insp_share == 0.0 && lib_share == 0.5 {
+                            0.5
+                        } else {
+                            insp_share
+                        },
             )
         } else {
-            (lib_w, (total - lib_w - insp_w - SPLIT * 2.0).max(RAIL), insp_w)
+            (
+                lib_w,
+                (total - lib_w - insp_w - SPLIT * 2.0).max(RAIL),
+                insp_w,
+            )
         };
 
         let mut x = full.left();
-        let lib_header =
-            Rect::from_min_size(Pos2::new(x, header_rect.top()), Vec2::new(lib_w, PANE_HEADER));
+        let lib_header = Rect::from_min_size(
+            Pos2::new(x, header_rect.top()),
+            Vec2::new(lib_w, PANE_HEADER),
+        );
         let lib_rect =
             Rect::from_min_size(Pos2::new(x, body.top()), Vec2::new(lib_w, body.height()));
         x += lib_w;
@@ -1168,15 +1228,19 @@ impl DmApp {
             Pos2::new(x, header_rect.top()),
             Vec2::new(content_w, PANE_HEADER),
         );
-        let content_rect =
-            Rect::from_min_size(Pos2::new(x, body.top()), Vec2::new(content_w, body.height()));
+        let content_rect = Rect::from_min_size(
+            Pos2::new(x, body.top()),
+            Vec2::new(content_w, body.height()),
+        );
         x += content_w;
         let split_insp =
             Rect::from_min_size(Pos2::new(x, full.top()), Vec2::new(SPLIT, full.height()));
         x += SPLIT;
         let insp_w = insp_w.max(full.right() - x);
-        let insp_header =
-            Rect::from_min_size(Pos2::new(x, header_rect.top()), Vec2::new(insp_w, PANE_HEADER));
+        let insp_header = Rect::from_min_size(
+            Pos2::new(x, header_rect.top()),
+            Vec2::new(insp_w, PANE_HEADER),
+        );
         let insp_rect =
             Rect::from_min_size(Pos2::new(x, body.top()), Vec2::new(insp_w, body.height()));
 
@@ -1246,15 +1310,13 @@ impl DmApp {
         } else {
             Vec2::new(2.0, 4.0)
         };
-        let mut child = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(rect.shrink2(inset))
-                .layout(if left {
-                    egui::Layout::left_to_right(egui::Align::Center)
-                } else {
-                    egui::Layout::right_to_left(egui::Align::Center)
-                }),
-        );
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(inset)).layout(
+            if left {
+                egui::Layout::left_to_right(egui::Align::Center)
+            } else {
+                egui::Layout::right_to_left(egui::Align::Center)
+            },
+        ));
         child.set_clip_rect(rect);
         if panel_toggle(&mut child, pane, open).clicked() {
             match pane {
@@ -1364,27 +1426,37 @@ impl DmApp {
                 );
                 response.request_focus();
                 let query = self.palette_query.trim().to_lowercase();
-                egui::ScrollArea::vertical().max_height(360.0).show(ui, |ui| {
-                    for (label, action) in palette_commands() {
-                        if query.is_empty() || label.to_lowercase().contains(&query) {
-                            if ui.selectable_label(false, label).clicked() {
-                                chosen = Some(action);
+                egui::ScrollArea::vertical()
+                    .max_height(360.0)
+                    .show(ui, |ui| {
+                        for (label, action) in palette_commands() {
+                            if query.is_empty() || label.to_lowercase().contains(&query) {
+                                if ui.selectable_label(false, label).clicked() {
+                                    chosen = Some(action);
+                                }
                             }
                         }
-                    }
-                    if let Some(campaign) = &self.campaign {
-                        ui.separator();
-                        for file in campaign.files.iter().filter(|f| {
-                            query.is_empty()
-                                || display_file_name(f).to_lowercase().contains(&query)
-                                || f.to_lowercase().contains(&query)
-                        }).take(12) {
-                            if ui.selectable_label(false, display_file_name(file)).clicked() {
-                                chosen = Some(PaletteAction::Open(file.clone()));
+                        if let Some(campaign) = &self.campaign {
+                            ui.separator();
+                            for file in campaign
+                                .files
+                                .iter()
+                                .filter(|f| {
+                                    query.is_empty()
+                                        || display_file_name(f).to_lowercase().contains(&query)
+                                        || f.to_lowercase().contains(&query)
+                                })
+                                .take(12)
+                            {
+                                if ui
+                                    .selectable_label(false, display_file_name(file))
+                                    .clicked()
+                                {
+                                    chosen = Some(PaletteAction::Open(file.clone()));
+                                }
                             }
                         }
-                    }
-                });
+                    });
             });
         if !open {
             self.palette_open = false;
@@ -1416,7 +1488,7 @@ impl DmApp {
             PaletteAction::Lookup => self.open_inspector(RightPanel::Lookup),
             PaletteAction::Combat => self.open_inspector(RightPanel::Combat),
             PaletteAction::Music => self.open_inspector(RightPanel::Music),
-            PaletteAction::Dice => self.dice_drawer_open = true,
+            PaletteAction::Dice => self.reveal_dice(),
             PaletteAction::Preview => self.show_player_preview(),
             PaletteAction::ToggleLibrary => self.toggle_library(),
             PaletteAction::ToggleContent => self.toggle_content(),
@@ -1451,7 +1523,10 @@ impl DmApp {
                 self.toggle_library();
             }
         }
-        if command && ctx.input(|i| i.key_pressed(egui::Key::Backslash) || i.key_pressed(egui::Key::IntlBackslash))
+        if command
+            && ctx.input(|i| {
+                i.key_pressed(egui::Key::Backslash) || i.key_pressed(egui::Key::IntlBackslash)
+            })
         {
             self.toggle_content();
         }
@@ -1514,8 +1589,12 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 }
 
 fn rail_button(ui: &mut egui::Ui, label: &str, hint: &str) -> bool {
+    rail_button_sized(ui, label, hint, ui.available_height().max(80.0))
+}
+
+fn rail_button_sized(ui: &mut egui::Ui, label: &str, hint: &str, height: f32) -> bool {
     let width = ui.available_width().max(1.0);
-    let height = ui.available_height().max(80.0);
+    let height = height.max(1.0);
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     let response = response.on_hover_text(hint);
     let painter = ui.painter();
@@ -1637,36 +1716,38 @@ fn draw_party_menu(app: &mut DmApp, ui: &mut egui::Ui, open: &mut Option<String>
         ui.label("No Party sheets yet.");
         return;
     }
-    egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-        egui::Grid::new("quick-party")
-            .num_columns(4)
-            .striped(true)
-            .spacing([12.0, 5.0])
-            .show(ui, |ui| {
-                ui.strong("Name");
-                ui.strong("AC");
-                ui.strong("DC");
-                ui.strong("PP");
-                ui.end_row();
-                for row in &party {
-                    if ui
-                        .add(
-                            egui::Button::new(&row.name)
-                                .frame(false)
-                                .min_size(Vec2::new(230.0, 22.0)),
-                        )
-                        .clicked()
-                    {
-                        *open = Some(row.path.clone());
-                        ui.close();
-                    }
-                    ui.label(dash(&row.ac));
-                    ui.label(dash(&row.save_dc));
-                    ui.label(dash(&row.passive_perception));
+    egui::ScrollArea::vertical()
+        .max_height(320.0)
+        .show(ui, |ui| {
+            egui::Grid::new("quick-party")
+                .num_columns(4)
+                .striped(true)
+                .spacing([12.0, 5.0])
+                .show(ui, |ui| {
+                    ui.strong("Name");
+                    ui.strong("AC");
+                    ui.strong("DC");
+                    ui.strong("PP");
                     ui.end_row();
-                }
-            });
-    });
+                    for row in &party {
+                        if ui
+                            .add(
+                                egui::Button::new(&row.name)
+                                    .frame(false)
+                                    .min_size(Vec2::new(230.0, 22.0)),
+                            )
+                            .clicked()
+                        {
+                            *open = Some(row.path.clone());
+                            ui.close();
+                        }
+                        ui.label(dash(&row.ac));
+                        ui.label(dash(&row.save_dc));
+                        ui.label(dash(&row.passive_perception));
+                        ui.end_row();
+                    }
+                });
+        });
 }
 
 fn draw_npc_menu(
@@ -1699,46 +1780,48 @@ fn draw_npc_menu(
         ui.label("No matching NPCs");
     }
     let folder = app.campaign.as_ref().map(|c| c.folder.clone());
-    egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-        for row in shown {
-            ui.horizontal(|ui| {
-                let texture = match (&folder, &row.portrait) {
-                    (Some(folder), Some(image)) => app.textures.get(ui.ctx(), &folder.join(image)),
-                    _ => None,
-                };
-                if let Some(tex) = texture {
-                    ui.add(egui::Image::new((tex.id(), Vec2::splat(28.0))).corner_radius(3.0));
-                }
-                let hint = if row.portrait.is_some() {
-                    format!("Show {} on the player TV", row.name)
-                } else {
-                    format!("{} has no portrait — open the sheet", row.name)
-                };
-                if ui
-                    .add(
-                        egui::Button::new(&row.name)
-                            .frame(false)
-                            .min_size(Vec2::new(190.0, 28.0)),
-                    )
-                    .on_hover_text(hint)
-                    .clicked()
-                {
-                    if let Some(image) = &row.portrait {
-                        *portrait = Some((image.clone(), row.name.clone()));
-                    } else {
-                        *open = Some(row.path.clone());
+    egui::ScrollArea::vertical()
+        .max_height(320.0)
+        .show(ui, |ui| {
+            for row in shown {
+                ui.horizontal(|ui| {
+                    let texture = match (&folder, &row.portrait) {
+                        (Some(folder), Some(image)) => {
+                            app.textures.get(ui.ctx(), &folder.join(image))
+                        }
+                        _ => None,
+                    };
+                    if let Some(tex) = texture {
+                        ui.add(egui::Image::new((tex.id(), Vec2::splat(28.0))).corner_radius(3.0));
                     }
-                    ui.close();
-                }
-                if row.portrait.is_some()
-                    && ui.small_button("Open").clicked()
-                {
-                    *open = Some(row.path.clone());
-                    ui.close();
-                }
-            });
-        }
-    });
+                    let hint = if row.portrait.is_some() {
+                        format!("Show {} on the player TV", row.name)
+                    } else {
+                        format!("{} has no portrait — open the sheet", row.name)
+                    };
+                    if ui
+                        .add(
+                            egui::Button::new(&row.name)
+                                .frame(false)
+                                .min_size(Vec2::new(190.0, 28.0)),
+                        )
+                        .on_hover_text(hint)
+                        .clicked()
+                    {
+                        if let Some(image) = &row.portrait {
+                            *portrait = Some((image.clone(), row.name.clone()));
+                        } else {
+                            *open = Some(row.path.clone());
+                        }
+                        ui.close();
+                    }
+                    if row.portrait.is_some() && ui.small_button("Open").clicked() {
+                        *open = Some(row.path.clone());
+                        ui.close();
+                    }
+                });
+            }
+        });
 }
 
 fn draw_conditions_menu(app: &mut DmApp, ui: &mut egui::Ui) {
@@ -1762,7 +1845,12 @@ fn draw_conditions_menu(app: &mut DmApp, ui: &mut egui::Ui) {
         }
         if selected && !item.desc.is_empty() {
             ui.add(
-                egui::Label::new(egui::RichText::new(&item.desc).small().color(theme::muted())).wrap(),
+                egui::Label::new(
+                    egui::RichText::new(&item.desc)
+                        .small()
+                        .color(theme::muted()),
+                )
+                .wrap(),
             );
         }
     }
@@ -1798,15 +1886,19 @@ fn draw_skills_menu(app: &mut DmApp, ui: &mut egui::Ui) {
             };
         }
         if selected {
-            ui.label(egui::RichText::new(&item.used_for).small().color(theme::muted()));
+            ui.label(
+                egui::RichText::new(&item.used_for)
+                    .small()
+                    .color(theme::muted()),
+            );
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::SessionMode;
     use super::collapse_blocked;
+    use super::SessionMode;
 
     #[test]
     fn last_open_pane_cannot_collapse() {
@@ -1826,5 +1918,19 @@ mod tests {
         ] {
             assert_eq!(SessionMode::from_id(mode.id()), mode);
         }
+    }
+
+    #[test]
+    fn expanded_library_hosts_the_dice_tray() {
+        assert!(super::library_hosts_dice_tray(true));
+        assert!(!super::library_hosts_dice_tray(false));
+    }
+
+    #[test]
+    fn dice_drawer_covers_a_collapsed_library() {
+        assert!(super::dice_drawer_should_show(true, false));
+        assert!(!super::dice_drawer_should_show(true, true));
+        assert!(!super::dice_drawer_should_show(false, false));
+        assert!(!super::dice_drawer_should_show(false, true));
     }
 }

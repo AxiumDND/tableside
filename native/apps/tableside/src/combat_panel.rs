@@ -68,6 +68,21 @@ enum CombatAction {
     Remove(String),
 }
 
+/// Previous rolls shown under the latest result in the tray, matching Electron.
+pub(super) const DICE_TRAY_HISTORY: usize = 4;
+
+pub(super) fn dice_tray_reserved_height(has_roll: bool, has_error: bool) -> f32 {
+    // Tray chrome plus four previous-roll lines.
+    let mut height = 308.0;
+    if has_roll {
+        height += 30.0;
+    }
+    if has_error {
+        height += 22.0;
+    }
+    height
+}
+
 fn entry_summary(entry: &DiceEntry) -> String {
     if entry.source.is_empty() || entry.source == "Dice tray" {
         entry.result.expr.clone()
@@ -284,6 +299,10 @@ impl DmApp {
         }
     }
 
+    pub(in crate::app) fn dice_panel_height(&self) -> f32 {
+        dice_tray_reserved_height(!self.combat_ui.dice.is_empty(), !self.combat_ui.dice_error.is_empty())
+    }
+
     pub(in crate::app) fn last_roll_label(&self) -> String {
         match self.combat_ui.dice.first() {
             Some(entry) => format!("{} = {}", entry.result.expr, entry.result.total),
@@ -409,7 +428,7 @@ impl DmApp {
                     );
                 }
             }
-            for entry in self.combat_ui.dice.iter().skip(1).take(2) {
+            for entry in self.combat_ui.dice.iter().skip(1).take(DICE_TRAY_HISTORY) {
                 ui.horizontal(|ui| {
                     ui.add(
                         egui::Label::new(egui::RichText::new(entry_summary(entry)).small())
@@ -1800,5 +1819,17 @@ mod dice_sound_tests {
             &dir
         )));
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn dice_tray_keeps_four_previous_rolls() {
+        assert_eq!(DICE_TRAY_HISTORY, 4);
+    }
+
+    #[test]
+    fn dice_panel_reserves_room_for_the_tray() {
+        assert_eq!(dice_tray_reserved_height(false, false), 308.0);
+        assert_eq!(dice_tray_reserved_height(true, false), 338.0);
+        assert_eq!(dice_tray_reserved_height(true, true), 360.0);
     }
 }

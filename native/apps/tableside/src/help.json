@@ -16,7 +16,7 @@
       },
       {
         "kind": "4.",
-        "text": "The session strip under the header holds Show to players, Clear, Party, NPCs, Conditions, Skills, Lookup, Prep, and Table. Dice, Combat, Music, Preview, Calendar, pane presets, Go, and the command palette are in **Views**. Ctrl+K also opens the command palette. Collapse icons sit in the pane header above the library, content, and inspector, and stay visible when a pane is collapsed. Ctrl+B, Ctrl+\\, and Ctrl+Shift+B toggle them. Dice opens as a drawer. **Players see** stays in the open library as a 16:9 preview with caption, Hide / Show, and Show player TV."
+        "text": "The session strip under the header holds Show to players, Clear, Party, NPCs, Conditions, Skills, Lookup, Prep, and Table. Combat, Music, Preview, Calendar, pane presets, Go, and the command palette are in **Views**. Ctrl+K also opens the command palette. Collapse icons sit in the pane header above the library, content, and inspector, and stay visible when a pane is collapsed. Ctrl+B, Ctrl+\\, and Ctrl+Shift+B toggle them. The dice tray sits at the bottom of the library. When the library is collapsed, Dice on the library rail, **Views → Dice**, or the command palette opens that tray as a drawer. **Players see** stays in the open library as a 16:9 preview with caption, Hide / Show, and Show player TV."
       },
       {
         "kind": "muted",
@@ -45,7 +45,7 @@
       },
       {
         "kind": "bullet",
-        "text": "Left library: **Players see** 16:9 preview, caption, Hide / Show, and Show player TV, then search, file tree, and Add — open by default. The preview stays visible while the library is open unless you hide it. **Views → Preview** shows it again. Collapse the library from the icon in the pane header above it. Drag the splitter to resize, or drag past the minimum to collapse."
+        "text": "Left library: **Players see** 16:9 preview, caption, Hide / Show, and Show player TV, then search, file tree, Add, and the dice tray at the bottom — open by default. The preview stays visible while the library is open unless you hide it. **Views → Preview** shows it again. Collapse the library from the icon in the pane header above it. Drag the splitter to resize, or drag past the minimum to collapse."
       },
       {
         "kind": "bullet",
@@ -53,7 +53,7 @@
       },
       {
         "kind": "bullet",
-        "text": "Right inspector: Combat, Music, Lookup, NPC, Improvise, Links, and Settings as tabs. Collapse the inspector from the icon in the pane header above it. A compact combat strip stays visible when another tab is open or the inspector is collapsed. Lookup stays on the session strip. Combat, Music, and Dice stay in **Views**, the inspector tabs, and the command palette."
+        "text": "Right inspector: Combat, Music, Lookup, NPC, Improvise, Links, and Settings as tabs. Collapse the inspector from the icon in the pane header above it. A compact combat strip stays visible when another tab is open or the inspector is collapsed. Lookup stays on the session strip. Combat and Music stay in **Views**, the inspector tabs, and the command palette. The dice tray sits at the bottom of the open library."
       },
       {
         "kind": "heading",
@@ -430,7 +430,7 @@
       },
       {
         "kind": "paragraph",
-        "text": "Bottom of the left column: d4–d100 plus a custom expression such as `2d6+3`. Use Adv or Dis for d20 rolls. Uncheck Show rolls to players to keep tray and statblock rolls off the player TV; uncheck Play roll sound to mute the clatter (one die, two dice, and a handful each have their own recording). The tray keeps the latest roll plus four lines; View log opens every roll this session with the faces and bonus. Clear log empties both. Tray rolls and sheet chips (Init, scores, saves, to-hit, damage) throw 3D dice across the player TV, including the modifier on the right-hand card. Most dice land the result face flat to the screen; a d4 sits on a face as a pyramid, with the result at the top point. A d100 throws a tens die (00–90) and a ones die (0–9). The compact Players-see preview and Box of Doom stay on the card. In 5e campaigns, damage chips on statblocks also offer Crit (double the dice)."
+        "text": "Bottom of the left library: d4–d100 plus a custom expression such as `2d6+3`. When the library is collapsed, Dice on the collapsed library rail, **Views → Dice**, or the command palette opens the same tray as a drawer. Use Adv or Dis for d20 rolls. Uncheck Show rolls to players to keep tray and statblock rolls off the player TV; uncheck Play roll sound to mute the clatter (one die, two dice, and a handful each have their own recording). The tray keeps the latest roll plus four lines; View log opens every roll this session with the faces and bonus. Clear log empties both. Tray rolls and sheet chips (Init, scores, saves, to-hit, damage) throw 3D dice across the player TV, including the modifier on the right-hand card. Most dice land the result face flat to the screen; a d4 sits on a face as a pyramid, with the result at the top point. A d100 throws a tens die (00–90) and a ones die (0–9). The compact Players-see preview and Box of Doom stay on the card. In 5e campaigns, damage chips on statblocks also offer Crit (double the dice)."
       },
       {
         "kind": "heading",
