@@ -1,16 +1,15 @@
 # Session strip
 
-The session strip is the DM console row under the header. It replaces the old Quick links bar. Controls that do not fit at the current window width move into **More**. The strip stays on whenever a campaign is open.
+The session strip is the DM console row under the header. It replaces the old Quick links bar. The strip stays on whenever a campaign is open.
 
 ## Why
 
-The header keeps campaign, Table / VTT, Settings, and overflow. Mid-session facts stay on this strip so Show to players, Clear, Lookup, Dice, and Combat stay one click away.
+The title bar keeps campaign, Table / VTT, the version under the Tableside name, and **Settings** / **Views** at the top-right. Mid-session facts stay on this strip so Show to players, Clear, and Lookup stay one click away. Combat, Music, Preview, Calendar, pane presets, the command palette, and Go live in **Views**. The dice tray sits at the bottom of the open library; **Views → Dice** still opens it when the library is collapsed.
 
 ## On the strip
 
 | Control | What it does |
 | --- | --- |
-| **Library toggle** | Collapses or expands the left library. `Ctrl+B` does the same. |
 | **Back / Next** | Previous note, or the next file in this folder. |
 | **Show to players** / **Clear** | Send the selected picture or map to the player TV, or blank it. |
 | **Party** | Every `Party/` sheet (not the roster). Name, AC, spell save DC, passive perception. Click opens the sheet. Put **Save DC** on the PC infobox when they have one. |
@@ -20,19 +19,15 @@ The header keeps campaign, Table / VTT, Settings, and overflow. Mid-session fact
 | **Lookup** | Opens the inspector on Lookup. |
 | **Prep** | NPC and Links — opens that page on the inspector. |
 | **Table** | Dice (Box of Doom), Timer, and Improvise. |
-| **Calendar chip** | Short date. Opens −Day / hour / +Day / Morning, the calendar note, **Show sun on TV**, hide the chip, and Calendar settings. Setup is `Calendar/Calendar.md`. Notes: [CALENDAR.md](CALENDAR.md). |
-| **Preview** | Opens Players see. Hover shows the current caption. The expanded card has Hide preview, Clear, Show player TV, Windowed / Fullscreen, and Display. |
-| **Dice** | After a roll, the strip shows the last result. With the library collapsed, this opens the dice tray as a drawer. |
-| **Combat** / **Music** | Opens that inspector tab. |
-| **Prep / Session / Map** | Pane presets. Prep opens the library and content. Session keeps content and Combat. Map keeps the battlemap large. |
-| **⌘K** | Command palette (`Ctrl+K`). |
 
 ## Panes
 
-- Library, content, and inspector each collapse. At least one stays open.
+- Library, content, and inspector each collapse from the pane header above that area. The icons stay visible when a pane is collapsed. At least one pane stays open.
 - Drag the splitters to resize. Drag past the minimum to collapse. Double-click a splitter to toggle that pane.
 - `Ctrl+Shift+B` toggles the inspector. `Ctrl+\` toggles content.
 - Collapsed state and widths are remembered.
+- **Players see** lives in the library: 16:9 preview, caption, Hide / Show, Clear, Show player TV, Windowed / Fullscreen, and Display. It stays visible while the library is open unless you hide it. **Views → Preview** shows it again.
+- The **dice tray** sits at the bottom of the open library. When the library is collapsed, **Dice** on the library rail, **Views → Dice**, or `Ctrl+K` then Dice opens that tray as a drawer.
 
 ## Out of scope
 

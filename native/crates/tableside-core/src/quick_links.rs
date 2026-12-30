@@ -260,7 +260,11 @@ pub fn party(campaign: &Campaign) -> Vec<QuickSheet> {
     let mut rows: Vec<QuickSheet> = campaign_notes(campaign)
         .into_iter()
         .filter(|p| {
-            in_folder(p, "party") && !strip_ext(basename(p)).to_lowercase().contains("roster")
+            in_folder(p, "party")
+                && crate::combat_sheet::is_pc_sheet(
+                    &read_note(&campaign.folder, p).unwrap_or_default(),
+                    p,
+                )
         })
         .map(|p| {
             let mut row = sheet(&p);
@@ -290,6 +294,12 @@ pub fn npcs(campaign: &Campaign) -> Vec<QuickSheet> {
                 strip_ext(basename(p)).to_lowercase().as_str(),
                 "npcs" | "index" | "readme" | "roster"
             )
+        })
+        .filter(|p| {
+            crate::combat_sheet::classify_note(
+                &read_note(&campaign.folder, p).unwrap_or_default(),
+                p,
+            ) == crate::combat_sheet::NoteKind::Npc
         })
         .map(|p| {
             let mut row = sheet(p);

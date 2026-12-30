@@ -262,7 +262,7 @@ impl DmApp {
             library_width: 264.0,
             inspector_width: 320.0,
             session_mode: SessionMode::Prep,
-            preview_expanded: false,
+            preview_expanded: true,
             dice_drawer_open: false,
             palette_open: false,
             palette_query: String::new(),
@@ -281,6 +281,7 @@ impl DmApp {
             quick: quick_links::QuickState::default(),
             file_preview: file_preview::FilePreview::default(),
         };
+        crate::windows_icon::apply_window_icons();
         app.init_window_state(cc);
         app.restore_or_open_sample();
         app.tick_file_sync(&cc.egui_ctx);
@@ -582,6 +583,7 @@ impl DmApp {
         if let Some(folder) = self.campaign.as_ref().map(|c| c.folder.clone()) {
             if let Ok(campaign) = load_campaign(&folder) {
                 self.console.search_cache = None;
+                self.console.file_kinds.clear();
                 self.audio_lib = scan_audio(&campaign.folder);
                 self.host.set_campaign(Some(folder));
                 self.campaign = Some(campaign);
@@ -967,13 +969,6 @@ impl DmApp {
             };
             ui.horizontal_wrapped(|ui| {
                 theme::heading(ui, display_file_name(&path), 18.0).on_hover_text(&path);
-                if ui
-                    .small_button("Hide content")
-                    .on_hover_text("Collapse content (Ctrl+\\)")
-                    .clicked()
-                {
-                    self.toggle_content();
-                }
                 if self.editing {
                     if ui.button("Save").clicked() {
                         self.save_note();
@@ -1255,6 +1250,7 @@ impl eframe::App for DmApp {
         while gtk::events_pending() {
             gtk::main_iteration_do(false);
         }
+        crate::windows_icon::apply_window_icons();
         let monitors = monitor_count();
         if monitors != self.monitors {
             self.monitors = monitors;
@@ -1326,6 +1322,7 @@ impl eframe::App for DmApp {
                 egui::ViewportId::from_hash_of("tableside-tv"),
                 tv,
                 |ui, _class| {
+                    crate::windows_icon::apply_window_icons();
                     close = ui.input(|i| i.viewport().close_requested());
                     toggle_fullscreen = ui.input(|i| {
                         i.key_pressed(egui::Key::F11)

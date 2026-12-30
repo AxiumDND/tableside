@@ -1,3 +1,5 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 #[path = "../../tableside/src/animation.rs"]
 mod animation;
 mod app;
@@ -12,10 +14,13 @@ mod crawl;
 mod mixer;
 mod net;
 mod update;
+#[path = "../../tableside/src/windows_icon.rs"]
+mod windows_icon;
 
 use anyhow::Result;
 
 fn main() -> Result<()> {
+    windows_icon::prepare_process(windows_icon::PLAYER_APP_ID);
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();

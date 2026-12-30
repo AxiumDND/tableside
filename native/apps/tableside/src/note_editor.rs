@@ -2211,7 +2211,7 @@ impl DmApp {
         if tableside_core::layout::is_start_here_path(path) {
             self.draw_start_here_look(ui);
         }
-        let sheet_art = tableside_core::combat_sheet::is_art_sheet_path(path);
+        let sheet_art = tableside_core::combat_sheet::is_art_sheet(path, &self.note_text);
         let mut showed_art = false;
         if let Some(campaign) = self.campaign.as_ref() {
             use std::hash::{Hash, Hasher};

@@ -2,11 +2,14 @@
 
 use crate::files::re;
 
-pub fn can_link(path: &str) -> bool {
+pub fn can_link(path: &str, markdown: &str) -> bool {
     crate::layout::is_note_ext(&crate::files::extension(path))
-        && ["party", "npcs", "bestiary"]
-            .iter()
-            .any(|kind| crate::wiki::path_has_folder(path, kind))
+        && matches!(
+            crate::combat_sheet::classify_note(markdown, path),
+            crate::combat_sheet::NoteKind::Pc
+                | crate::combat_sheet::NoteKind::Npc
+                | crate::combat_sheet::NoteKind::Monster
+        )
 }
 
 fn is_label(label: &str) -> bool {
@@ -199,7 +202,14 @@ mod tests {
         assert!(removed.contains("See her sheet."));
         assert!(removed.contains("https://example.com"));
         assert!(parse("https://example.com/characters/123").is_none());
-        assert!(can_link("Party/PC — Mara.md"));
-        assert!(!can_link("Places/Tower.md"));
+        assert!(can_link(
+            "Party/PC — Mara.md",
+            "# Mara\n[!pc]\n| **AC** | 14 |\n[!/pc]\n"
+        ));
+        assert!(!can_link(
+            "Party/Party Notes.md",
+            "# Party Notes\n\nNeed torches.\n"
+        ));
+        assert!(!can_link("Places/Tower.md", "# Tower\n"));
     }
 }

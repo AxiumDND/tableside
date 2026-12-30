@@ -16,7 +16,7 @@
       },
       {
         "kind": "4.",
-        "text": "The session strip under the header holds Show to players, Clear, Party, NPCs, Conditions, Skills, Lookup, Prep, Table, the calendar chip, Preview, Dice, Combat, and Music. Ctrl+K opens the command palette. The library, content, and inspector panes each collapse; Ctrl+B, Ctrl+\\, and Ctrl+Shift+B toggle them. The dice tray sits at the bottom of the library. When the library is collapsed, Dice on the strip opens that tray as a drawer. Players see is a preview chip."
+        "text": "The session strip under the header holds Show to players, Clear, Party, NPCs, Conditions, Skills, Lookup, Prep, and Table. Combat, Music, Preview, Calendar, pane presets, Go, and the command palette are in **Views**. Ctrl+K also opens the command palette. Collapse icons sit in the pane header above the library, content, and inspector, and stay visible when a pane is collapsed. Ctrl+B, Ctrl+\\, and Ctrl+Shift+B toggle them. The dice tray sits at the bottom of the library. When the library is collapsed, Dice on the library rail, **Views → Dice**, or the command palette opens that tray as a drawer. **Players see** stays in the open library as a 16:9 preview with caption, Hide / Show, and Show player TV."
       },
       {
         "kind": "muted",
@@ -41,19 +41,19 @@
       },
       {
         "kind": "bullet",
-        "text": "Header: campaign name, **Table** / **VTT**, Campaign, **Settings**, and More. Campaign look lives under Settings (also on `Start Here`). DM-only — the player TV stays black. **Table mode** is the default in-person night: this console and the local player TV. **VTT mode** can **Share table**: this PC hosts the table and shares one table link for the native player client. Share controls appear only in VTT mode. Players choose a username and password, set a character name, and sign in later with that username. Signed-in players see the shared map, fog, and tokens, may pan and zoom a map, follow art as a fixed picture, and move only the PC token the DM assigned. The player client does not show dice. Internet setup is not verified."
+        "text": "Title bar: campaign name, **Table** / **VTT**, and Campaign. The version sits under the Tableside name. **Settings** and **Views** sit at the top-right. Campaign look lives under Settings (also on `Start Here`). DM-only — the player TV stays black. **Table mode** is the default in-person night: this console and the local player TV. **VTT mode** can **Share table**: this PC hosts the table and shares one table link for the native player client. Share controls appear only in VTT mode. Players choose a username and password, set a character name, and sign in later with that username. Signed-in players see the shared map, fog, and tokens, may pan and zoom a map, follow art as a fixed picture, and move only the PC token the DM assigned. The player client does not show dice. Internet setup is not verified."
       },
       {
         "kind": "bullet",
-        "text": "Left library: search, file tree, Add, and the dice tray at the bottom — open by default. The collapse control sits on the left of the library bar. Drag the splitter to resize, or drag past the minimum to collapse. **Players see** is a preview chip on the session strip; click it to expand the 16:9 card."
+        "text": "Left library: **Players see** 16:9 preview, caption, Hide / Show, and Show player TV, then search, file tree, Add, and the dice tray at the bottom — open by default. The preview stays visible while the library is open unless you hide it. **Views → Preview** shows it again. Collapse the library from the icon in the pane header above it. Drag the splitter to resize, or drag past the minimum to collapse."
       },
       {
         "kind": "bullet",
-        "text": "Center: the open note, image, or PDF."
+        "text": "Center: the open note, image, or PDF. Collapse content from the icon in the pane header above it."
       },
       {
         "kind": "bullet",
-        "text": "Right inspector: Combat, Music, Lookup, NPC, Improvise, Links, and Settings as tabs. The collapse control sits on the right edge of the inspector bar. A compact combat strip stays visible when another tab is open or the inspector is collapsed. Lookup, Combat, Music, and Dice stay on the session strip."
+        "text": "Right inspector: Combat, Music, Lookup, NPC, Improvise, Links, and Settings as tabs. Collapse the inspector from the icon in the pane header above it. A compact combat strip stays visible when another tab is open or the inspector is collapsed. Lookup stays on the session strip. Combat and Music stay in **Views**, the inspector tabs, and the command palette. The dice tray sits at the bottom of the open library."
       },
       {
         "kind": "heading",
@@ -195,7 +195,7 @@
       },
       {
         "kind": "bullet",
-        "text": "Right-click a folder to add a player, party roster, NPC, monster, spell, gear, game night sheet, session recap, map, place, shop, or faction — the sheet comes in ready to fill. On a Party, NPC, or monster sheet, Add web sheet stores a character or monster page URL and lets you flip between the note and the live page in this pane (sign in on that page if asked). Tableside does not import stats from the web page. Add art… on Party, NPCs, Bestiary, Places, Factions, Spells, Sessions, Maps, Handouts, a Gear subsection, or the `Art/` folder itself — pictures go in that folder's `Art/`. Name them like the sheet (`Ghoul.webp`) so portraits attach. Add files… still imports notes and PDFs into the folder you clicked. Player, NPC, and monster sheets show a portrait frame — click it for Load art… or campaign art, or add art when you create the sheet."
+        "text": "Right-click a folder to add a player, party roster, NPC, monster, spell, gear, game night sheet, session recap, map, place, shop, or faction — the sheet comes in ready to fill. On a Party, NPC, or monster sheet, the web icon stores a character or monster page URL. If the link is empty, click the icon to fill it in; if it is filled, click the icon to load the live page in this pane (sign in on that page if asked). Tableside does not import stats from the web page. Add art… on Party, NPCs, Bestiary, Places, Factions, Spells, Sessions, Maps, Handouts, a Gear subsection, or the `Art/` folder itself — pictures go in that folder's `Art/`. Name them like the sheet (`Ghoul.webp`) so portraits attach. Add files… still imports notes and PDFs into the folder you clicked. Player, NPC, and monster sheets show a portrait frame — click it for Load art… or campaign art, or add art when you create the sheet."
       },
       {
         "kind": "bullet",
@@ -227,7 +227,7 @@
       },
       {
         "kind": "bullet",
-        "text": "`Calendar/Calendar.md` holds the in-world clock as `[!calendar]…[!/calendar]`. The session-strip calendar chip shows the date. Open it for hour, day, and Morning; those buttons write back to that note. Hide calendar chip collapses it. Show sun on TV puts sunrise, morning, afternoon, sunset, or night on the top-right of the player TV — a symbol, not the clock."
+        "text": "`Calendar/Calendar.md` holds the in-world clock as `[!calendar]…[!/calendar]`. **Views → Calendar** shows the date. Open it for hour, day, and Morning; those buttons write back to that note. Show sun on TV puts sunrise, morning, afternoon, sunset, or night on the top-right of the player TV — a symbol, not the clock."
       },
       {
         "kind": "bullet",
@@ -430,7 +430,7 @@
       },
       {
         "kind": "paragraph",
-        "text": "Bottom of the left library: d4–d100 plus a custom expression such as `2d6+3`. When the library is collapsed, Dice on the session strip opens the same tray as a drawer. Use Adv or Dis for d20 rolls. Uncheck Show rolls to players to keep tray and statblock rolls off the player TV; uncheck Play roll sound to mute the clatter (one die, two dice, and a handful each have their own recording). The tray keeps the latest roll plus four lines; View log opens every roll this session with the faces and bonus. Clear log empties both. Tray rolls and sheet chips (Init, scores, saves, to-hit, damage) throw 3D dice across the player TV, including the modifier on the right-hand card. Most dice land the result face flat to the screen; a d4 sits on a face as a pyramid, with the result at the top point. A d100 throws a tens die (00–90) and a ones die (0–9). The compact Players-see preview and Box of Doom stay on the card. In 5e campaigns, damage chips on statblocks also offer Crit (double the dice)."
+        "text": "Bottom of the left library: d4–d100 plus a custom expression such as `2d6+3`. When the library is collapsed, Dice on the collapsed library rail, **Views → Dice**, or the command palette opens the same tray as a drawer. Use Adv or Dis for d20 rolls. Uncheck Show rolls to players to keep tray and statblock rolls off the player TV; uncheck Play roll sound to mute the clatter (one die, two dice, and a handful each have their own recording). The tray keeps the latest roll plus four lines; View log opens every roll this session with the faces and bonus. Clear log empties both. Tray rolls and sheet chips (Init, scores, saves, to-hit, damage) throw 3D dice across the player TV, including the modifier on the right-hand card. Most dice land the result face flat to the screen; a d4 sits on a face as a pyramid, with the result at the top point. A d100 throws a tens die (00–90) and a ones die (0–9). The compact Players-see preview and Box of Doom stay on the card. In 5e campaigns, damage chips on statblocks also offer Crit (double the dice)."
       },
       {
         "kind": "heading",

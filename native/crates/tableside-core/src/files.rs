@@ -361,7 +361,8 @@ pub(crate) fn find_template(root: &Path, system: SystemId, template: &str) -> St
 }
 
 fn party_stems(root: &Path) -> Vec<String> {
-    let dir = root.join(layout_folder(root, "party", "Party"));
+    let folder = layout_folder(root, "party", "Party");
+    let dir = root.join(&folder);
     let mut stems = Vec::new();
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
@@ -371,7 +372,11 @@ fn party_stems(root: &Path) -> Vec<String> {
                 && !crate::layout::is_hidden_campaign_file(&name)
                 && !name.to_lowercase().contains("roster")
             {
-                stems.push(stem(&name));
+                let relative = format!("{folder}/{name}");
+                let text = fs::read_to_string(entry.path()).unwrap_or_default();
+                if crate::combat_sheet::is_pc_sheet(&text, &relative) {
+                    stems.push(stem(&name));
+                }
             }
         }
     }

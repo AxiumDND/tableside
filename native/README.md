@@ -19,13 +19,13 @@ The DM console automatically reloads campaign files that change outside Tablesid
 
 ## Previews and media
 
-The **Players see** preview chip in the DM console expands to show the full player scene, including maps, fog, tokens, scenes, and overlays. Open a campaign PDF to read and zoom its pages, or open an audio file to preview it locally without changing the table mixer. SVG images are supported in notes, portraits, maps, and the player displays.
+**Players see** in the DM library shows the full player scene, including maps, fog, tokens, scenes, and overlays. **Hide** collapses that preview; **Views → Preview** or **Show** on the library heading brings it back. Open a campaign PDF to read and zoom its pages, or open an audio file to preview it locally without changing the table mixer. SVG images are supported in notes, portraits, maps, and the player displays.
 
 The built-in audio decoder also plays WebM Vorbis and Opus audio, Ogg Opus, and ALAC, and extracts supported video soundtracks, without requiring FFmpeg.
 
 ## DM web sheets
 
-Open a Party, NPC, or Bestiary note to add, update, or remove its D&D Beyond character or monster link. **Show web sheet** opens the saved page in the DM web-sheet pane, and **Show note** returns to the note. Scene controls stay on the note toolbar while the web sheet is open.
+Open a Party, NPC, or Bestiary sheet. The web icon stores a D&D Beyond character or monster link: click it to fill in an empty link, or to load a saved page in the DM web-sheet pane. Right-click the icon to edit or remove a saved link. **Show note** returns to the note. Scene controls stay on the note toolbar while the web sheet is open. The Files tree uses a different icon for PC, NPC, monster, map, and note files.
 
 In D&D campaigns, **New shop** saves the chosen shop type and generates stock and services. Opening crawls, campfire chronicles, galleries, videos, phone calls, and hyperspace jumps have forms for choosing callers, importing media, and reordering slides. Older Party and NPCs folders keep their JSON character files, root Equipment or Magic Items folders are used as Gear, and notes show unfenced `layout: Basic 5e Layout` statblocks.
 
@@ -96,7 +96,7 @@ The DM Windows installer uses `native/apps/tableside/installer/installer.nsi`, b
 
 ## DM console management
 
-The native DM console includes Help & settings, recent campaigns, file creation from templates, file import and organization, full-text campaign search, and system-specific Lookup with additional books. The keyboard shortcuts are listed under **Settings → Keyboard shortcuts**.
+The native DM console includes Help & settings, recent campaigns, file creation from templates, file import and organization, full-text campaign search, and system-specific Lookup with additional books. The Files tree marks PC sheets, NPC sheets, monster sheets, maps, and notes with small icons. Party, NPC, and Bestiary notes that are not sheets stay notes. The keyboard shortcuts are listed under **Settings → Keyboard shortcuts**.
 
 The bundled templates and reference data in `native/crates/tableside-core/data/console.json` are generated from the original app with `node scripts/export-native-console.mjs`.
 
@@ -104,4 +104,4 @@ The Improvise, NPC, and Links panels are inspector tabs, opened from Prep, Table
 
 ## Session strip and in-world calendar
 
-The session strip below the DM console header shows party and NPC sheets, conditions, skills, lookup, dice, combat, and a compact calendar chip. The calendar reads and writes the same `Calendar/Calendar.md` note as Electron and supports Gregorian, Forgotten Realms, Greyhawk, and custom calendars. **Show sun on TV** displays only the light of day on the local TV and remote player client. Calendar presets and quick-reference data are generated with `node scripts/export-native-calendar.mjs`.
+The session strip below the DM console header shows party and NPC sheets, conditions, skills, and lookup. The in-world calendar lives in **Views → Calendar**. It reads and writes the same `Calendar/Calendar.md` note as Electron and supports Gregorian, Forgotten Realms, Greyhawk, and custom calendars. **Show sun on TV** displays only the light of day on the local TV and remote player client. Calendar presets and quick-reference data are generated with `node scripts/export-native-calendar.mjs`.

@@ -1,6 +1,6 @@
 //! DM console settings, campaign management, files, search, and shortcuts.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
 use tableside_core::files::{self, ArtChoice, FileSearchHit, NewNote};
@@ -79,6 +79,7 @@ pub(in crate::app) struct ConsoleState {
     last_mode: Option<bool>,
     pub(super) art_textures: HashMap<PathBuf, Option<egui::TextureHandle>>,
     pub(super) classic_style: Option<Arc<egui::Style>>,
+    pub(super) file_kinds: HashMap<String, tableside_core::combat_sheet::NoteKind>,
 }
 
 impl Default for ConsoleState {
@@ -103,6 +104,7 @@ impl Default for ConsoleState {
             last_mode: None,
             art_textures: HashMap::new(),
             classic_style: None,
+            file_kinds: HashMap::new(),
         }
     }
 }
@@ -161,6 +163,7 @@ impl DmApp {
 
     pub(super) fn console_campaign_loaded(&mut self) {
         self.console.search_cache = None;
+        self.console.file_kinds.clear();
         self.console.expanded.clear();
         self.console.collapsed.clear();
         self.console.revealed = None;
@@ -357,6 +360,7 @@ impl DmApp {
 
     pub(super) fn draw_campaign_menu(&mut self, ui: &mut egui::Ui) {
         ui.menu_button("Campaign", |ui| {
+            *ui.visuals_mut() = ui.ctx().global_style().visuals.clone();
             let current = self
                 .campaign
                 .as_ref()
@@ -507,6 +511,7 @@ impl DmApp {
     fn refresh_files(&mut self) {
         self.reload_campaign();
         self.console.search_cache = None;
+        self.console.file_kinds.clear();
         self.textures.inner.clear();
         let Some(campaign) = &self.campaign else {
             return;
@@ -844,6 +849,9 @@ impl DmApp {
                 } else {
                     file_badge(ui, &ext);
                 }
+            } else if is_note_ext(&ext) || ext.eq_ignore_ascii_case(".json") {
+                let kind = self.file_tree_kind(&node.relative_path);
+                file_kind_icon(ui, kind, &ext);
             } else {
                 file_badge(ui, &ext);
             }
@@ -1652,6 +1660,131 @@ impl DmApp {
         self.console.art_textures.insert(key, texture.clone());
         texture
     }
+}
+
+impl DmApp {
+    fn file_tree_kind(&mut self, path: &str) -> tableside_core::combat_sheet::NoteKind {
+        if self.open_path.as_deref() == Some(path) {
+            return tableside_core::combat_sheet::classify_campaign_file(path, &self.note_text);
+        }
+        if let Some(kind) = self.console.file_kinds.get(path).copied() {
+            return kind;
+        }
+        let text = self
+            .campaign
+            .as_ref()
+            .and_then(|campaign| read_note(&campaign.folder, path).ok())
+            .unwrap_or_default();
+        let kind = tableside_core::combat_sheet::classify_campaign_file(path, &text);
+        self.console.file_kinds.insert(path.to_string(), kind);
+        kind
+    }
+}
+
+fn file_kind_icon(ui: &mut egui::Ui, kind: tableside_core::combat_sheet::NoteKind, ext: &str) {
+    use tableside_core::combat_sheet::NoteKind;
+    if !is_note_ext(ext) && kind == NoteKind::Note {
+        file_badge(ui, ext);
+        return;
+    }
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(28.0, 20.0), Sense::hover());
+    let color = match kind {
+        NoteKind::Pc => theme::gold(),
+        NoteKind::Npc => theme::ink(),
+        NoteKind::Monster => theme::blood(),
+        NoteKind::Map => theme::moss(),
+        NoteKind::Note => theme::muted(),
+    };
+    let stroke = egui::Stroke::new(1.2, color);
+    let c = rect.center();
+    let painter = ui.painter();
+    match kind {
+        NoteKind::Pc | NoteKind::Npc => {
+            painter.circle_stroke(egui::pos2(c.x, c.y - 3.2), 3.1, stroke);
+            painter.line_segment(
+                [
+                    egui::pos2(c.x - 5.0, c.y + 6.0),
+                    egui::pos2(c.x - 3.4, c.y + 1.4),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(c.x + 5.0, c.y + 6.0),
+                    egui::pos2(c.x + 3.4, c.y + 1.4),
+                ],
+                stroke,
+            );
+            painter.hline((c.x - 5.0)..=(c.x + 5.0), c.y + 6.0, stroke);
+            if kind == NoteKind::Pc {
+                painter.circle_filled(egui::pos2(c.x, c.y - 3.2), 1.3, color);
+            }
+        }
+        NoteKind::Monster => {
+            painter.circle_stroke(c, 5.4, stroke);
+            painter.line_segment(
+                [
+                    egui::pos2(c.x - 3.2, c.y - 4.6),
+                    egui::pos2(c.x - 5.4, c.y - 7.2),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(c.x + 3.2, c.y - 4.6),
+                    egui::pos2(c.x + 5.4, c.y - 7.2),
+                ],
+                stroke,
+            );
+            painter.circle_filled(egui::pos2(c.x - 1.8, c.y - 0.6), 0.9, color);
+            painter.circle_filled(egui::pos2(c.x + 1.8, c.y - 0.6), 0.9, color);
+        }
+        NoteKind::Map => {
+            let map = Rect::from_center_size(c, Vec2::new(12.0, 10.0));
+            painter.rect_stroke(map, 1.0, stroke, egui::StrokeKind::Inside);
+            painter.line_segment(
+                [
+                    egui::pos2(map.left() + 2.0, map.bottom() - 2.5),
+                    egui::pos2(map.center().x, map.top() + 2.5),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    egui::pos2(map.center().x, map.top() + 2.5),
+                    egui::pos2(map.right() - 2.0, map.bottom() - 3.0),
+                ],
+                stroke,
+            );
+        }
+        NoteKind::Note => {
+            let page = Rect::from_center_size(c, Vec2::new(10.0, 13.0));
+            painter.rect_stroke(page, 1.0, stroke, egui::StrokeKind::Inside);
+            painter.hline(
+                (page.left() + 2.0)..=(page.right() - 2.0),
+                page.top() + 4.0,
+                stroke,
+            );
+            painter.hline(
+                (page.left() + 2.0)..=(page.right() - 2.0),
+                page.top() + 7.0,
+                stroke,
+            );
+            painter.hline(
+                (page.left() + 2.0)..=(page.right() - 3.5),
+                page.top() + 10.0,
+                stroke,
+            );
+        }
+    }
+    let label = match kind {
+        NoteKind::Pc => "PC sheet",
+        NoteKind::Npc => "NPC sheet",
+        NoteKind::Monster => "Monster sheet",
+        NoteKind::Map => "Map",
+        NoteKind::Note => "Note",
+    };
+    response.on_hover_text(label);
 }
 
 fn file_badge(ui: &mut egui::Ui, ext: &str) {

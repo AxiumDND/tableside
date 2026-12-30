@@ -276,6 +276,18 @@ fn parse_legacy_character(path: &str, text: &str, kind: CombatantKind) -> Option
 }
 
 fn parse_sheet(path: &str, markdown: &str, kind: CombatantKind) -> Option<Character> {
+    let sheet = crate::combat_sheet::classify_note(markdown, path);
+    let allowed = match kind {
+        CombatantKind::Pc => sheet == crate::combat_sheet::NoteKind::Pc,
+        CombatantKind::Npc => matches!(
+            sheet,
+            crate::combat_sheet::NoteKind::Npc | crate::combat_sheet::NoteKind::Pc
+        ),
+        CombatantKind::Monster => sheet == crate::combat_sheet::NoteKind::Monster,
+    };
+    if !allowed {
+        return None;
+    }
     let name = sheet_name(path, markdown);
     let (ac, hp) = parse_stat_numbers(markdown);
     Some(Character {
@@ -599,11 +611,17 @@ mod tests {
         fs::write(root.join("Party/Unnamed.json"), "{}").unwrap();
         fs::write(root.join("NPCs/Pell.json"), r#"{"name":"Pell","maxHp":9}"#).unwrap();
         fs::write(root.join("Bestiary/Other.json"), r#"{"name":"Other"}"#).unwrap();
-        fs::write(root.join("NPCs/Alden.md"), "# Alden\n").unwrap();
+        fs::write(root.join("NPCs/Alden.md"), "# Alden\n[!npc]\nA local guide.\n[!/npc]\n").unwrap();
         fs::write(root.join("NPCs/Alden.json"), r#"{"name":"Alden","hp":1}"#).unwrap();
+        fs::write(root.join("NPCs/Rumor Log.md"), "# Rumor Log\n\nThe mill is quiet.\n").unwrap();
+        fs::write(root.join("Party/Party Notes.md"), "# Party Notes\n\nNeed torches.\n").unwrap();
 
         let campaign = load_campaign(root).unwrap();
         assert_eq!(campaign.party.len(), 1);
+        assert!(!campaign
+            .party
+            .iter()
+            .any(|c| c.relative_path == "Party/Party Notes.md"));
         let c = &campaign.party[0];
         assert_eq!(
             (c.id.as_str(), c.name.as_str(), c.ac, c.hp, c.max_hp),
@@ -617,6 +635,10 @@ mod tests {
             .npcs
             .iter()
             .any(|c| c.relative_path == "NPCs/Alden.md"));
+        assert!(!campaign
+            .npcs
+            .iter()
+            .any(|c| c.relative_path == "NPCs/Rumor Log.md"));
 
         let combatant = crate::combat_sheet::combatant_from_character(&campaign, c);
         assert_eq!((combatant.hp, combatant.max_hp, combatant.ac), (7, 12, 15));
