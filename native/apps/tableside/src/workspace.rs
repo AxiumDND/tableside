@@ -368,7 +368,7 @@ impl DmApp {
                                     .color(if ornate { theme::gold() } else { ink }),
                             );
                             ui.label(egui::RichText::new(APP_VERSION).small().color(if ornate {
-                                theme::muted()
+                                theme::ink()
                             } else {
                                 Color32::from_rgb(0x4A, 0x52, 0x60)
                             }));
@@ -482,7 +482,11 @@ impl DmApp {
                 });
             });
         if ornate {
-            theme::paint_pane_frame(ui.painter(), shown.response.rect, theme::frame_color());
+            if theme::active() == "classic" {
+                theme::paint_bar_rule(ui.painter(), shown.response.rect, theme::frame_color());
+            } else {
+                theme::paint_pane_frame(ui.painter(), shown.response.rect, theme::frame_color());
+            }
         }
         self.draw_window_resize_edges(ui);
     }
@@ -690,7 +694,11 @@ impl DmApp {
                 });
             });
         if theme::ornate() {
-            theme::paint_pane_frame(ui.painter(), shown.response.rect, theme::frame_color());
+            if theme::active() == "classic" {
+                theme::paint_bar_rule(ui.painter(), shown.response.rect, theme::frame_color());
+            } else {
+                theme::paint_pane_frame(ui.painter(), shown.response.rect, theme::frame_color());
+            }
         }
         self.draw_calendar_settings(&ctx);
         self.draw_quick_table_tools(&ctx);
