@@ -1627,10 +1627,13 @@ impl Renderer<'_, '_, '_> {
                     } else {
                         format!("GM only · {}", plain(title))
                     };
-                    egui::CollapsingHeader::new(egui::RichText::new(label).color(blood()))
-                        .id_salt(&id)
-                        .default_open(true)
-                        .show(ui, |ui| self.blocks(ui, body, false));
+                    egui::CollapsingHeader::new(
+                        egui::RichText::new(label)
+                            .color(theme::callout_label_color("gmonly", blood())),
+                    )
+                    .id_salt(&id)
+                    .default_open(true)
+                    .show(ui, |ui| self.blocks(ui, body, false));
                 } else if kind == "quote" {
                     self.blocks(ui, body, true);
                 } else {
@@ -1642,7 +1645,10 @@ impl Renderer<'_, '_, '_> {
                         return;
                     }
                     let label = block_label(kind);
-                    let color = if accent == line() { gold() } else { accent };
+                    let color = theme::callout_label_color(
+                        kind,
+                        if accent == line() { gold() } else { accent },
+                    );
                     ui.horizontal_wrapped(|ui| {
                         ui.label(
                             egui::RichText::new(label.to_uppercase())
@@ -1993,12 +1999,12 @@ impl Renderer<'_, '_, '_> {
                             },
                         );
                         if level <= 2 {
-                            ui.separator();
+                            theme::note_rule(ui);
                         }
                         continue;
                     }
                     if matches!(t, "---" | "***" | "___") {
-                        ui.separator();
+                        theme::note_rule(ui);
                         continue;
                     }
                     let indent = line.len() - line.trim_start().len();

@@ -867,7 +867,7 @@ impl DmApp {
                     let condition = campaign_condition(row, system);
                     let row_id = row.id.clone();
                     ui.push_id(row_id, |ui| {
-                        egui::Frame::new()
+                        let painted = egui::Frame::new()
                             .fill(if active || viewed {
                                 theme::raised()
                             } else {
@@ -875,9 +875,15 @@ impl DmApp {
                             })
                             .stroke(egui::Stroke::new(
                                 1.0,
-                                if active { theme::gold() } else { theme::line() },
+                                if active {
+                                    theme::selected_accent()
+                                } else if theme::ornate() {
+                                    theme::frame_color()
+                                } else {
+                                    theme::line()
+                                },
                             ))
-                            .corner_radius(5)
+                            .corner_radius(if theme::active() == "cyberpunk" { 0 } else { 5 })
                             .inner_margin(6)
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
@@ -894,7 +900,15 @@ impl DmApp {
                                     }
                                     let mut name = egui::RichText::new(&row.name)
                                         .family(theme::bold())
-                                        .color(if active || viewed { theme::gold() } else { theme::ink() });
+                                        .color(if active || viewed {
+                                            if theme::ornate() {
+                                                theme::selected_accent()
+                                            } else {
+                                                theme::gold()
+                                            }
+                                        } else {
+                                            theme::ink()
+                                        });
                                     if row.hp <= 0 {
                                         name = name.strikethrough();
                                     }
@@ -1101,6 +1115,13 @@ impl DmApp {
                                     });
                                 }
                             });
+                        if active || viewed {
+                            theme::paint_selected_rail(
+                                ui.painter(),
+                                painted.response.rect,
+                                theme::selected_accent(),
+                            );
+                        }
                     });
                 }
 

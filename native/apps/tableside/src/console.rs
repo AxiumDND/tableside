@@ -863,6 +863,14 @@ impl DmApp {
                             .sense(Sense::click_and_drag()),
                     )
                     .on_hover_text(&node.relative_path);
+                if selected && theme::ornate() {
+                    let color = if theme::active() == "scifi" {
+                        theme::gold()
+                    } else {
+                        theme::selected_accent()
+                    };
+                    theme::paint_selected_rail(ui.painter(), response.rect, color);
+                }
                 if response.clicked() {
                     actions.push(FileAction::Open(node.relative_path.clone()));
                 }
