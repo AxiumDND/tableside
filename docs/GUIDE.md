@@ -194,7 +194,7 @@ Optional PHB / DMG text dumps go in the app `Additional Books/` folder — not i
 
 ### 8. Roll dice
 
-**Views → Dice**, the command palette, or `Ctrl+K` then Dice opens the dice drawer. The drawer has d4–d20 buttons, plus a custom expression (`2d6+3`). **Table → Dice** is still Box of Doom. **View log** opens every roll this session with the full breakdown. Choose the player TV **dice bag** look (Ivory resin by default, or Obsidian, Ruby translucent, and others) under Help & settings → Settings → Dice. Tray rolls and sheet chips (Init, scores, saves, attacks, damage) throw 3D dice across the player TV. Most dice land the result face flat to the screen; a d4 sits on a face as a pyramid, result at the top point. A d100 throws tens (00–90) and ones (0–9). The total and modifier stay on the right-hand card. Rolls also feed combat.
+The **dice tray** sits at the bottom of the left library: d4–d100 plus a custom expression (`2d6+3`). When the library is collapsed, **Dice** on the collapsed library rail, **Views → Dice**, or `Ctrl+K` then Dice opens the same tray as a drawer. **Table → Dice** is still Box of Doom. **View log** opens every roll this session with the full breakdown. Choose the player TV **dice bag** look (Ivory resin by default, or Obsidian, Ruby translucent, and others) under Help & settings → Settings → Dice. Tray rolls and sheet chips (Init, scores, saves, attacks, damage) throw 3D dice across the player TV. Most dice land the result face flat to the screen; a d4 sits on a face as a pyramid, result at the top point. A d100 throws tens (00–90) and ones (0–9). The total and modifier stay on the right-hand card. Rolls also feed combat.
 
 ## After the session
 

@@ -4,7 +4,7 @@ The session strip is the DM console row under the header. It replaces the old Qu
 
 ## Why
 
-The title bar keeps campaign, Table / VTT, the version under the Tableside name, and **Settings** / **Views** at the top-right. Mid-session facts stay on this strip so Show to players, Clear, and Lookup stay one click away. Dice, Combat, Music, Preview, Calendar, pane presets, the command palette, and Go live in **Views**.
+The title bar keeps campaign, Table / VTT, the version under the Tableside name, and **Settings** / **Views** at the top-right. Mid-session facts stay on this strip so Show to players, Clear, and Lookup stay one click away. Combat, Music, Preview, Calendar, pane presets, the command palette, and Go live in **Views**. The dice tray sits at the bottom of the open library; **Views → Dice** still opens it when the library is collapsed.
 
 ## On the strip
 
@@ -27,6 +27,7 @@ The title bar keeps campaign, Table / VTT, the version under the Tableside name,
 - `Ctrl+Shift+B` toggles the inspector. `Ctrl+\` toggles content.
 - Collapsed state and widths are remembered.
 - **Players see** lives in the library: 16:9 preview, caption, Hide / Show, Clear, Show player TV, Windowed / Fullscreen, and Display. It stays visible while the library is open unless you hide it. **Views → Preview** shows it again.
+- The **dice tray** sits at the bottom of the open library. When the library is collapsed, **Dice** on the library rail, **Views → Dice**, or `Ctrl+K` then Dice opens that tray as a drawer.
 
 ## Out of scope
 
