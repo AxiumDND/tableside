@@ -5951,7 +5951,7 @@ dependencies = [
 
 [[package]]
 name = "tableside"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -5983,7 +5983,7 @@ dependencies = [
 
 [[package]]
 name = "tableside-core"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -6006,7 +6006,7 @@ dependencies = [
 
 [[package]]
 name = "tableside-host"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -6036,7 +6036,7 @@ dependencies = [
 
 [[package]]
 name = "tableside-player"
-version = "2.2.0"
+version = "2.2.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
