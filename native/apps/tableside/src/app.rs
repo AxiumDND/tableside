@@ -281,6 +281,7 @@ impl DmApp {
             quick: quick_links::QuickState::default(),
             file_preview: file_preview::FilePreview::default(),
         };
+        crate::windows_icon::apply_window_icons();
         app.init_window_state(cc);
         app.restore_or_open_sample();
         app.tick_file_sync(&cc.egui_ctx);
@@ -1255,6 +1256,7 @@ impl eframe::App for DmApp {
         while gtk::events_pending() {
             gtk::main_iteration_do(false);
         }
+        crate::windows_icon::apply_window_icons();
         let monitors = monitor_count();
         if monitors != self.monitors {
             self.monitors = monitors;
@@ -1326,6 +1328,7 @@ impl eframe::App for DmApp {
                 egui::ViewportId::from_hash_of("tableside-tv"),
                 tv,
                 |ui, _class| {
+                    crate::windows_icon::apply_window_icons();
                     close = ui.input(|i| i.viewport().close_requested());
                     toggle_fullscreen = ui.input(|i| {
                         i.key_pressed(egui::Key::F11)

@@ -95,6 +95,7 @@ impl PlayerApp {
             let _ = gtk::init();
         }
         let _ = std::fs::create_dir_all(player_data_dir());
+        crate::windows_icon::apply_window_icons();
         let mut app = Self {
             client: TableClient::new(),
             link: std::env::var("TABLESIDE_TABLE_LINK")
@@ -298,6 +299,7 @@ impl eframe::App for PlayerApp {
         while gtk::events_pending() {
             gtk::main_iteration_do(false);
         }
+        crate::windows_icon::apply_window_icons();
         self.poll();
         self.audio.tick();
         self.poll_updates(false);
