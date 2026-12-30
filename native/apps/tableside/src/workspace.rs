@@ -10,6 +10,8 @@ pub(super) const LIB_DEFAULT: f32 = 264.0;
 pub(super) const INSP_DEFAULT: f32 = 320.0;
 const SPLIT: f32 = 6.0;
 const PANE_HEADER: f32 = 32.0;
+/// Tall enough for the app name, version, and ornate title-bar frames.
+const TITLE_BAR: f32 = 48.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum SessionMode {
@@ -305,14 +307,16 @@ impl DmApp {
         } else {
             Color32::from_rgb(0xC8, 0xCC, 0xD2)
         };
+        let header_margin_y = if ornate { 8 } else { 6 };
         let shown = egui::Panel::top("header")
-            .exact_size(36.0)
+            .exact_size(TITLE_BAR)
             .frame(
                 egui::Frame::new()
                     .fill(header_fill)
-                    .inner_margin(egui::Margin::symmetric(8, 4)),
+                    .inner_margin(egui::Margin::symmetric(10, header_margin_y)),
             )
             .show(ui, |ui| {
+                ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
                 let title_rect = ui.max_rect();
                 let drag = ui.interact(
                     title_rect,
@@ -349,28 +353,25 @@ impl DmApp {
                         visuals.widgets.active.bg_fill = Color32::from_rgb(0x9A, 0xA3, 0xB0);
                         visuals.widgets.open.bg_fill = Color32::from_rgb(0x9A, 0xA3, 0xB0);
                     }
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.horizontal_centered(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        ui.set_min_height(ui.available_height());
                         if let Some(icon) = &self.header_icon {
-                            ui.image((icon.id(), Vec2::splat(20.0)));
+                            ui.image((icon.id(), Vec2::splat(22.0)));
                         }
                         ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 0.0;
+                            ui.spacing_mut().item_spacing.y = 1.0;
                             ui.label(
                                 egui::RichText::new(APP_NAME)
                                     .family(theme::bold())
                                     .size(15.0)
                                     .color(if ornate { theme::gold() } else { ink }),
                             );
-                            ui.label(
-                                egui::RichText::new(APP_VERSION)
-                                    .small()
-                                    .color(if ornate {
-                                        theme::muted()
-                                    } else {
-                                        Color32::from_rgb(0x4A, 0x52, 0x60)
-                                    }),
-                            );
+                            ui.label(egui::RichText::new(APP_VERSION).small().color(if ornate {
+                                theme::muted()
+                            } else {
+                                Color32::from_rgb(0x4A, 0x52, 0x60)
+                            }));
                         });
                         theme::separator(ui);
                         let campaign_name = self
@@ -398,8 +399,13 @@ impl DmApp {
                                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                             }
                             let maximized = ui.input(|i| i.viewport().maximized.unwrap_or(false));
-                            if title_bar_button(ui, if maximized { "❐" } else { "□" }, "Maximize", ornate)
-                                .clicked()
+                            if title_bar_button(
+                                ui,
+                                if maximized { "❐" } else { "□" },
+                                "Maximize",
+                                ornate,
+                            )
+                            .clicked()
                             {
                                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(
                                     !maximized,
@@ -1090,6 +1096,8 @@ impl DmApp {
         }
         theme::heading(ui, "Inspector", 16.0);
         ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(4.0, 6.0);
+            ui.spacing_mut().button_padding = Vec2::new(8.0, 4.0);
             for (panel, label) in [
                 (RightPanel::Combat, "Combat"),
                 (RightPanel::Music, "Music"),

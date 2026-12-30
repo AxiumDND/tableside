@@ -73,7 +73,7 @@ pub(super) const DICE_TRAY_HISTORY: usize = 4;
 
 pub(super) fn dice_tray_reserved_height(has_roll: bool, has_error: bool) -> f32 {
     // Tray chrome plus four previous-roll lines.
-    let mut height = 308.0;
+    let mut height = 328.0;
     if has_roll {
         height += 30.0;
     }
@@ -312,8 +312,8 @@ impl DmApp {
 
     pub(in crate::app) fn draw_dice_tray(&mut self, ui: &mut egui::Ui) {
         ui.scope(|ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(4.0, 5.0);
-            ui.spacing_mut().button_padding = Vec2::new(5.0, 3.0);
+            ui.spacing_mut().item_spacing = Vec2::new(6.0, 6.0);
+            ui.spacing_mut().button_padding = Vec2::new(7.0, 4.0);
             ui.horizontal(|ui| {
                 theme::heading(ui, "Dice tray", 18.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -354,14 +354,15 @@ impl DmApp {
                     .on_hover_text("Double the number of dice for critical damage");
             });
             ui.horizontal(|ui| {
-                ui.spacing_mut().button_padding = Vec2::new(2.0, 3.0);
-                ui.spacing_mut().item_spacing.x = 2.0;
-                let width = ((ui.available_width() - 12.0) / 7.0).max(24.0);
+                ui.spacing_mut().button_padding = Vec2::new(4.0, 4.0);
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let gap = ui.spacing().item_spacing.x;
+                let width = ((ui.available_width() - gap * 6.0) / 7.0).max(26.0);
                 for sides in [4, 6, 8, 10, 12, 20, 100] {
                     if ui
                         .add_sized(
-                            [width, 23.0],
-                            egui::Button::new(egui::RichText::new(format!("d{sides}")).size(11.5)),
+                            [width, 26.0],
+                            egui::Button::new(egui::RichText::new(format!("d{sides}")).size(12.0)),
                         )
                         .on_hover_text(format!("Roll 1d{sides}"))
                         .clicked()
@@ -1828,8 +1829,8 @@ mod dice_sound_tests {
 
     #[test]
     fn dice_panel_reserves_room_for_the_tray() {
-        assert_eq!(dice_tray_reserved_height(false, false), 308.0);
-        assert_eq!(dice_tray_reserved_height(true, false), 338.0);
-        assert_eq!(dice_tray_reserved_height(true, true), 360.0);
+        assert_eq!(dice_tray_reserved_height(false, false), 328.0);
+        assert_eq!(dice_tray_reserved_height(true, false), 358.0);
+        assert_eq!(dice_tray_reserved_height(true, true), 380.0);
     }
 }
