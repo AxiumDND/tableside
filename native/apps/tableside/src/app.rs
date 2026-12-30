@@ -262,7 +262,7 @@ impl DmApp {
             library_width: 264.0,
             inspector_width: 320.0,
             session_mode: SessionMode::Prep,
-            preview_expanded: false,
+            preview_expanded: true,
             dice_drawer_open: false,
             palette_open: false,
             palette_query: String::new(),
@@ -967,13 +967,6 @@ impl DmApp {
             };
             ui.horizontal_wrapped(|ui| {
                 theme::heading(ui, display_file_name(&path), 18.0).on_hover_text(&path);
-                if ui
-                    .small_button("Hide content")
-                    .on_hover_text("Collapse content (Ctrl+\\)")
-                    .clicked()
-                {
-                    self.toggle_content();
-                }
                 if self.editing {
                     if ui.button("Save").clicked() {
                         self.save_note();
