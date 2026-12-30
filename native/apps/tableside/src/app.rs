@@ -582,6 +582,7 @@ impl DmApp {
         if let Some(folder) = self.campaign.as_ref().map(|c| c.folder.clone()) {
             if let Ok(campaign) = load_campaign(&folder) {
                 self.console.search_cache = None;
+                self.console.file_kinds.clear();
                 self.audio_lib = scan_audio(&campaign.folder);
                 self.host.set_campaign(Some(folder));
                 self.campaign = Some(campaign);
