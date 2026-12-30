@@ -9,10 +9,10 @@ How the DM console and player window work during a session. **New to Tableside?*
 | Header | Campaign name, **Campaign** menu (recents + Open / New), **Table** / **VTT**. The version sits under the Tableside name. **Settings** and **Views** sit at the top-right. |
 | Session strip | Back / Next, **Show to players**, **Clear**, **Party**, **NPCs**, **Conditions**, **Skills**, **Lookup**, **Prep**, and **Table**. |
 | Pane header | Collapse icons sit above the library, content, and inspector. They stay visible when a pane is collapsed so you can expand it again. |
-| Library | **Players see** 16:9 preview, caption, and Show player TV controls, then Search, Add, and the campaign file tree. The preview stays visible while the library is open. |
+| Library | **Players see** 16:9 preview, caption, Hide / Show, Clear, and Show player TV controls, then Search, Add, and the campaign file tree. The preview stays visible while the library is open unless you hide it. |
 | Center | Open note, image, PDF, map, or audio preview. |
 | Inspector | Combat, Music, Lookup, NPC, Improvise, Links, and Settings as tabs. |
-| Views | Command palette, Prep / Session / Map, Web sheet, Dice, Combat, Music, Calendar, and Go. Calendar opens −Day / hour / +Day / Morning; **Show sun on TV** is a sun / moon mark, not the open file. |
+| Views | Command palette, Prep / Session / Map, Web sheet, Dice, Combat, Music, Preview, Calendar, and Go. Preview shows **Players see**. Calendar opens −Day / hour / +Day / Morning; **Show sun on TV** is a sun / moon mark, not the open file. |
 
 **Table mode** is the default. It is the in-person night below: this console plus the local player TV. **VTT mode** is the remote-table path. **Share table** starts a local HTTPS player site on this PC and shows one table link. A new player opens that link in a laptop browser, chooses a username and password, and sets a character name they can change later. Returning players sign in with the same username and password. Accounts and password hashes stay in Tableside user data on this PC, not in the campaign folder. The DM can kick or remove a seat, reset a password, and rotate the table link. After **Show to players** on a battle map, signed-in players see that map, fog, and tokens. They may pan and zoom the map. When the DM shows art, the player view stays fixed on that picture. The DM assigns each seat a PC token; a player can move only that token. The host snaps the drop to the 5 ft grid, writes the map note, and updates the other seats and the local TV. Players cannot paint fog or move someone else’s token. Switching back to **Table mode** ends the share and stops the player site. House port forward, a public hostname, and the 5G login-page check are setup only and are not verified. The last chosen mode is remembered; the public host does not start until **Share table**.
 
@@ -32,7 +32,7 @@ With more than one display, use **Players see** in the library to put the player
 3. Press **Show to players** — the player screen fades in over ~5 seconds on black. Stills scale up or down to fit by width or height with a black inset (Help & settings → **Picture padding**, default 4%). Maps stay edge-to-edge. On Gear, Spells, Places, and Factions sheets: **Show art to players** (`Alt+S`) is picture only; **Show item to players** (`Alt+I`) adds the title, facts, and player-facing notes (`[!gmonly]` stays hidden unless you **Shift+click** / **Alt+Shift+I**).
 4. **Clear** (header or preview) blanks the player screen.
 
-**Players see** in the library mirrors the player window: the 16:9 preview, caption, **Show player TV**, Windowed / Fullscreen, and Display.
+**Players see** in the library mirrors the player window: the 16:9 preview, caption, **Hide** / **Show**, **Show player TV**, Windowed / Fullscreen, and Display. **Views → Preview** shows it again after Hide.
 
 PDFs open in the center pane for you; they are not sent to the player display as images. Export or screenshot maps you want to show, or use image files under `Maps/Art/`.
 

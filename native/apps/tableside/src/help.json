@@ -16,7 +16,7 @@
       },
       {
         "kind": "4.",
-        "text": "The session strip under the header holds Show to players, Clear, Party, NPCs, Conditions, Skills, Lookup, Prep, and Table. Dice, Combat, Music, Calendar, pane presets, Go, and the command palette are in **Views**. Ctrl+K also opens the command palette. Collapse icons sit in the pane header above the library, content, and inspector, and stay visible when a pane is collapsed. Ctrl+B, Ctrl+\\, and Ctrl+Shift+B toggle them. Dice opens as a drawer. **Players see** stays in the open library as a 16:9 preview with caption and Show player TV."
+        "text": "The session strip under the header holds Show to players, Clear, Party, NPCs, Conditions, Skills, Lookup, Prep, and Table. Dice, Combat, Music, Preview, Calendar, pane presets, Go, and the command palette are in **Views**. Ctrl+K also opens the command palette. Collapse icons sit in the pane header above the library, content, and inspector, and stay visible when a pane is collapsed. Ctrl+B, Ctrl+\\, and Ctrl+Shift+B toggle them. Dice opens as a drawer. **Players see** stays in the open library as a 16:9 preview with caption, Hide / Show, and Show player TV."
       },
       {
         "kind": "muted",
@@ -45,7 +45,7 @@
       },
       {
         "kind": "bullet",
-        "text": "Left library: **Players see** 16:9 preview, caption, and Show player TV, then search, file tree, and Add — open by default. The preview stays visible while the library is open. Collapse the library from the icon in the pane header above it. Drag the splitter to resize, or drag past the minimum to collapse."
+        "text": "Left library: **Players see** 16:9 preview, caption, Hide / Show, and Show player TV, then search, file tree, and Add — open by default. The preview stays visible while the library is open unless you hide it. **Views → Preview** shows it again. Collapse the library from the icon in the pane header above it. Drag the splitter to resize, or drag past the minimum to collapse."
       },
       {
         "kind": "bullet",

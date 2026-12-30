@@ -50,7 +50,7 @@ With no campaign yet, Tableside copies **Greystead — The Pale Well** (a level-
 | **DM console** | Notes, combat, music, session-strip tools, dice. Only you see this. |
 | **Player view** | Fullscreen on the TV. Picture, map (crop / fog / tokens), initiative overlay, or crawl. Black when idle. |
 
-**Players see** sits at the top of the library: the 16:9 preview, caption, and **Show player TV**. Use it to place the player window on the table TV. **Show to players** or picking a monitor opens the player window again.
+**Players see** sits at the top of the library: the 16:9 preview, caption, **Hide** / **Show**, and **Show player TV**. Use it to place the player window on the table TV. **Views → Preview** shows it again after Hide. **Show to players** or picking a monitor opens the player window again.
 
 **Clear** (session strip, preview, or `Alt+X`) blanks the TV. It does **not** stop music.
 

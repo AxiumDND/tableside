@@ -4,7 +4,7 @@ The session strip is the DM console row under the header. It replaces the old Qu
 
 ## Why
 
-The header keeps campaign, Table / VTT, the version under the Tableside name, and **Settings** / **Views** at the top-right. Mid-session facts stay on this strip so Show to players, Clear, and Lookup stay one click away. Dice, Combat, Music, Calendar, pane presets, the command palette, and Go live in **Views**.
+The header keeps campaign, Table / VTT, the version under the Tableside name, and **Settings** / **Views** at the top-right. Mid-session facts stay on this strip so Show to players, Clear, and Lookup stay one click away. Dice, Combat, Music, Preview, Calendar, pane presets, the command palette, and Go live in **Views**.
 
 ## On the strip
 
@@ -26,7 +26,7 @@ The header keeps campaign, Table / VTT, the version under the Tableside name, an
 - Drag the splitters to resize. Drag past the minimum to collapse. Double-click a splitter to toggle that pane.
 - `Ctrl+Shift+B` toggles the inspector. `Ctrl+\` toggles content.
 - Collapsed state and widths are remembered.
-- **Players see** lives in the library: 16:9 preview, caption, Clear, Show player TV, Windowed / Fullscreen, and Display. It stays visible while the library is open.
+- **Players see** lives in the library: 16:9 preview, caption, Hide / Show, Clear, Show player TV, Windowed / Fullscreen, and Display. It stays visible while the library is open unless you hide it. **Views → Preview** shows it again.
 
 ## Out of scope
 

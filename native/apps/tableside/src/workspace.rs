@@ -359,6 +359,10 @@ impl DmApp {
                                 self.open_inspector(RightPanel::Music);
                                 ui.close();
                             }
+                            if ui.button("Preview").clicked() {
+                                self.show_player_preview();
+                                ui.close();
+                            }
                             let ctx = ui.ctx().clone();
                             ui.menu_button("Calendar", |ui| {
                                 self.draw_calendar_controls(ui, &ctx);
@@ -713,13 +717,30 @@ impl DmApp {
         }
     }
 
+    pub(super) fn show_player_preview(&mut self) {
+        self.preview_expanded = true;
+        if !self.show_left {
+            self.set_pane(Pane::Library, true);
+        }
+    }
+
     pub(super) fn draw_preview_card(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             theme::heading(ui, "Players see", 16.0);
+            if self.preview_expanded {
+                if ui.small_button("Hide").clicked() {
+                    self.preview_expanded = false;
+                }
+            } else if ui.small_button("Show").clicked() {
+                self.preview_expanded = true;
+            }
             if ui.small_button("Clear").clicked() {
                 self.clear_display();
             }
         });
+        if !self.preview_expanded {
+            return;
+        }
         let width = ui.available_width();
         let (preview, _) =
             ui.allocate_exact_size(Vec2::new(width, width * 9.0 / 16.0), Sense::hover());
@@ -1242,6 +1263,7 @@ impl DmApp {
             PaletteAction::Combat => self.open_inspector(RightPanel::Combat),
             PaletteAction::Music => self.open_inspector(RightPanel::Music),
             PaletteAction::Dice => self.dice_drawer_open = true,
+            PaletteAction::Preview => self.show_player_preview(),
             PaletteAction::ToggleLibrary => self.toggle_library(),
             PaletteAction::ToggleContent => self.toggle_content(),
             PaletteAction::ToggleInspector => self.toggle_inspector(),
@@ -1292,6 +1314,7 @@ enum PaletteAction {
     Combat,
     Music,
     Dice,
+    Preview,
     ToggleLibrary,
     ToggleContent,
     ToggleInspector,
@@ -1312,6 +1335,7 @@ fn palette_commands() -> Vec<(&'static str, PaletteAction)> {
         ("Combat", PaletteAction::Combat),
         ("Music", PaletteAction::Music),
         ("Dice", PaletteAction::Dice),
+        ("Preview", PaletteAction::Preview),
         ("Toggle library", PaletteAction::ToggleLibrary),
         ("Toggle content", PaletteAction::ToggleContent),
         ("Toggle inspector", PaletteAction::ToggleInspector),

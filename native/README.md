@@ -19,7 +19,7 @@ The DM console automatically reloads campaign files that change outside Tablesid
 
 ## Previews and media
 
-**Players see** in the DM library shows the full player scene, including maps, fog, tokens, scenes, and overlays. Open a campaign PDF to read and zoom its pages, or open an audio file to preview it locally without changing the table mixer. SVG images are supported in notes, portraits, maps, and the player displays.
+**Players see** in the DM library shows the full player scene, including maps, fog, tokens, scenes, and overlays. **Hide** collapses that preview; **Views → Preview** or **Show** on the library heading brings it back. Open a campaign PDF to read and zoom its pages, or open an audio file to preview it locally without changing the table mixer. SVG images are supported in notes, portraits, maps, and the player displays.
 
 The built-in audio decoder also plays WebM Vorbis and Opus audio, Ogg Opus, and ALAC, and extracts supported video soundtracks, without requiring FFmpeg.
 
