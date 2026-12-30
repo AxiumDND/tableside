@@ -430,20 +430,12 @@ pub fn paint_pane_frame(painter: &egui::Painter, rect: Rect, color: Color32) {
     }
     match active() {
         "classic" => {
-            let outer = rect.shrink(1.0);
             painter.rect_stroke(
-                outer,
-                2.0,
-                Stroke::new(1.2, color),
-                egui::StrokeKind::Inside,
-            );
-            painter.rect_stroke(
-                outer.shrink(3.0),
+                rect.shrink(1.0),
                 1.0,
-                Stroke::new(1.0, inner_frame()),
+                Stroke::new(1.0, color),
                 egui::StrokeKind::Inside,
             );
-            paint_corner_ticks(painter, outer, color, 7.0);
         }
         "scifi" => {
             painter.rect_stroke(
@@ -456,6 +448,18 @@ pub fn paint_pane_frame(painter: &egui::Painter, rect: Rect, color: Color32) {
         "cyberpunk" => paint_chamfer(painter, rect.shrink(1.0), color, 8.0),
         _ => {}
     }
+}
+
+/// Single gold rule under a title or session bar, closer to the light theme's simple bars.
+pub fn paint_bar_rule(painter: &egui::Painter, rect: Rect, color: Color32) {
+    if rect.width() < 8.0 || rect.height() < 4.0 {
+        return;
+    }
+    painter.hline(
+        (rect.left() + 1.0)..=(rect.right() - 1.0),
+        rect.bottom() - 1.0,
+        Stroke::new(1.0, color),
+    );
 }
 
 pub fn paint_selected_rail(painter: &egui::Painter, rect: Rect, color: Color32) {
